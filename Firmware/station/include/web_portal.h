@@ -110,6 +110,7 @@ class WebPortal {
   LoginThrottle loginThrottle_{};
   char csrfToken_[33]{};
   SensorView* sensorViews_ = nullptr;
+  char* statusChunkBuf_ = nullptr;
   DashboardLayout dashboardLayout_{};
   bool dashboardLayoutLoaded_ = false;
   bool otaUploadSeen_ = false;

@@ -1,14 +1,18 @@
 #include "espnow_transport.h"
 #include "station_assignment.h"
 
+#ifndef ESP_PLATFORM
 #include <WiFi.h>
+#endif
 #include <esp_random.h>
 #include <esp_wifi.h>
 #include <freertos/task.h>
 
 #ifdef ESP_PLATFORM
+#include <esp_timer.h>
 #include "low_power_wait.h"
 #endif
+#include "sensor_timing.h"
 #include "sensor_log.h"
 #include "radio_benchmark.h"
 
@@ -27,8 +31,18 @@ constexpr TickType_t radioTicks(uint32_t ms) {
   return pdMS_TO_TICKS(ms);
 }
 
+// Fast 32-bit monotonic ms avoiding Arduino millis()'s ROM __udivdi3 call.
+inline uint32_t radioNowMs() {
+#ifdef ESP_PLATFORM
+  return static_cast<uint32_t>(lil::timing::signedUsToMs(esp_timer_get_time()));
+#else
+  return millis();
+#endif
+}
+
 constexpr uint32_t kSendWaitMs = 180;
 constexpr uint32_t kResponseWaitMs = 260;
+constexpr uint32_t kDiscoveryResponseWaitMs = 90;
 constexpr uint32_t kLiveResponseWaitMs = 60;
 constexpr uint8_t kOtaAttempts = 5;
 #ifdef ESP_PLATFORM
@@ -41,6 +55,8 @@ constexpr TickType_t kOtaMacFailGrace = pdMS_TO_TICKS(60);
 constexpr TickType_t kRecordingResponseWait = pdMS_TO_TICKS(500);
 constexpr TickType_t kRecordingMacFailGrace = pdMS_TO_TICKS(60);
 constexpr int8_t kWeakRssiThresholdDbm = -80;
+constexpr int8_t kStrongRssiThresholdDbm = -70;
+constexpr uint8_t kRateRecoverStreak = 8;
 constexpr int8_t kWeakTxPowerThresholdQuarterDbm = 60;
 constexpr uint8_t kDiscoveryChannelStride = 4;
 constexpr uint8_t kKnownChannelAttempts = 2;
@@ -76,6 +92,33 @@ bool EspNowTransport::begin() {
   }
 #endif
   instance_.store(this, std::memory_order_release);
+#ifdef ESP_PLATFORM
+  // Use direct ESP-IDF Wi-Fi APIs without Arduino WiFi/esp_netif/lwIP,
+  // saving ~240 KiB of flash and avoiding TCP/IP tasks and NVS reads per wake.
+  static bool wifiDriverInitialized = false;
+  if (!wifiDriverInitialized) {
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    cfg.nvs_enable = 0;  // PHY cal still uses CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE.
+    cfg.ampdu_rx_enable = 0;
+    cfg.ampdu_tx_enable = 0;
+    cfg.static_rx_buf_num = 4;
+    cfg.dynamic_rx_buf_num = 6;
+    cfg.dynamic_tx_buf_num = 6;
+    const esp_err_t initErr = esp_wifi_init(&cfg);
+    if (initErr != ESP_OK && initErr != ESP_ERR_INVALID_STATE) {
+      end();
+      return false;
+    }
+    wifiDriverInitialized = true;
+  }
+  if (esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK ||
+      esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK ||
+      esp_wifi_start() != ESP_OK) {
+    end();
+    return false;
+  }
+  (void)esp_wifi_set_ps(WIFI_PS_NONE);
+#else
   WiFi.persistent(false);
   if (!WiFi.mode(WIFI_STA)) {
     end();
@@ -83,6 +126,7 @@ bool EspNowTransport::begin() {
   }
   WiFi.disconnect(false, false);
   WiFi.setSleep(false);
+#endif
   if (esp_now_init() != ESP_OK) {
     end();
     return false;
@@ -278,12 +322,12 @@ bool EspNowTransport::sendStalled(uint32_t nowMs, uint32_t timeoutMs) const {
 
 bool EspNowTransport::waitForAuxiliarySend(uint32_t maxWaitMs,
                                            bool relativeToSendStart) {
-  const uint32_t waitStarted = relativeToSendStart ? sendStartedMs_ : millis();
+  const uint32_t waitStarted = relativeToSendStart ? sendStartedMs_ : radioNowMs();
 #ifdef ESP_PLATFORM
   const TaskHandle_t current = xTaskGetCurrentTaskHandle();
   auxWaiter_.store(current, std::memory_order_release);
   while (sendPending()) {
-    const uint32_t elapsed = millis() - waitStarted;
+    const uint32_t elapsed = radioNowMs() - waitStarted;
     if (elapsed >= maxWaitMs) {
       auxWaiter_.store(nullptr, std::memory_order_release);
       return false;
@@ -296,7 +340,7 @@ bool EspNowTransport::waitForAuxiliarySend(uint32_t maxWaitMs,
   return true;
 #else
   while (sendPending()) {
-    if (millis() - waitStarted >= maxWaitMs) return false;
+    if (radioNowMs() - waitStarted >= maxWaitMs) return false;
     delay(1);
   }
   return true;
@@ -321,16 +365,17 @@ void EspNowTransport::setTxPowerCached(int8_t txPowerQuarterDbm) {
   }
 }
 
-void EspNowTransport::setPeerRate(const uint8_t mac[6], bool highRate) {
-  if (peerHighRate_ == highRate && memcmp(ratedPeerMac_, mac, 6) == 0) return;
+void EspNowTransport::setPeerRate(const uint8_t mac[6], uint8_t rateTier) {
+  if (peerRateTier_ == rateTier && memcmp(ratedPeerMac_, mac, 6) == 0) return;
   if (memcmp(mac, kBroadcastMac, 6) == 0) return;
   esp_now_rate_config_t cfg{};
-  cfg.phymode = highRate ? WIFI_PHY_MODE_11G : WIFI_PHY_MODE_11B;
-  cfg.rate = highRate ? WIFI_PHY_RATE_6M : WIFI_PHY_RATE_1M_L;
+  cfg.phymode = rateTier == 0 ? WIFI_PHY_MODE_11B : WIFI_PHY_MODE_11G;
+  cfg.rate = rateTier >= 2 ? WIFI_PHY_RATE_12M :
+             rateTier == 1 ? WIFI_PHY_RATE_6M : WIFI_PHY_RATE_1M_L;
   cfg.ersu = false;
   cfg.dcm = false;
   if (esp_now_set_peer_rate_config(mac, &cfg) == ESP_OK) {
-    peerHighRate_ = highRate;
+    peerRateTier_ = rateTier;
     memcpy(ratedPeerMac_, mac, 6);
   }
 }
@@ -352,7 +397,7 @@ bool EspNowTransport::configureLink(uint8_t channel, int8_t txPowerQuarterDbm) {
 
 bool EspNowTransport::sendFrame(const uint8_t destination[6], const void* data,
                                 size_t size, SendState mode) {
-  sendStartedMs_ = millis();
+  sendStartedMs_ = radioNowMs();
   sendState_.store(mode, std::memory_order_release);
   esp_err_t err = esp_now_send(destination, static_cast<const uint8_t*>(data), size);
   if (err == ESP_ERR_ESPNOW_NOT_FOUND && ensurePeer(destination)) {
@@ -373,7 +418,7 @@ void EspNowTransport::waitForTelemetrySend(ExchangeResult& result,
   for (;;) {
     const auto state = sendState_.load(std::memory_order_acquire);
     if (state < SendState::kTelemetry) return;
-    const uint32_t elapsed = millis() - sendStartedMs_;
+    const uint32_t elapsed = radioNowMs() - sendStartedMs_;
     if (elapsed >= kSendWaitMs) return;
     // Telemetry completion wakes this queue even if no application ACK arrives.
     // An earlier OTA/recording send does not post to this queue.
@@ -399,8 +444,8 @@ ExchangeResult EspNowTransport::exchange(
                  config.txPowerQuarterDbm, stream ? 1 : kKnownChannelAttempts, false,
                  stream ? kLiveResponseWaitMs : 0, stream ? liveFailures : 0) || !trialBoot) return result;
   // A trial boot requires an application ACK before confirming the image.
-  const uint32_t started = millis();
-  while (millis() - started < 5000UL && !sendPending()) {
+  const uint32_t started = radioNowMs();
+  while (radioNowMs() - started < 5000UL && !sendPending()) {
     if (receiveResponse(result, config.stationMac, pdMS_TO_TICKS(50)) ||
         tryChannel(config.wifiChannel, config.stationMac, packet, result,
                    config.txPowerQuarterDbm, 1)) break;
@@ -428,7 +473,8 @@ void EspNowTransport::discover(const lil::protocol::TelemetryPacket& packet,
     return false;
   };
   if (tryChannel(preferred, kBroadcastMac, packet, result,
-                 config.txPowerQuarterDbm, kBroadcastAttempts) && selectReply()) return;
+                 config.txPowerQuarterDbm, kBroadcastAttempts, false,
+                 kDiscoveryResponseWaitMs) && selectReply()) return;
   const uint8_t scanStart = (sequence * kDiscoveryChannelStride) % 13U + 1U;
   // An unprovisioned sensor scans the complete 2.4 GHz channel range during
   // every discovery wake. Only the wake interval becomes slower after the
@@ -440,7 +486,7 @@ void EspNowTransport::discover(const lil::protocol::TelemetryPacket& packet,
     }
     if (tryChannel(channel, kBroadcastMac, packet, result,
                    config.txPowerQuarterDbm, kBroadcastAttempts, false,
-                   pendingReply.configReceived ? kLiveResponseWaitMs : 0) && selectReply()) return;
+                   pendingReply.configReceived ? kLiveResponseWaitMs : kDiscoveryResponseWaitMs) && selectReply()) return;
   }
   if (pendingReply.configReceived) result = pendingReply;
 }
@@ -480,7 +526,7 @@ ExchangeResult EspNowTransport::exchangeLpChannel(
 
 void EspNowTransport::PreparedTelemetry::prepare(
     const lil::protocol::TelemetryPacket& packet) {
-  startedMs = millis();
+  startedMs = radioNowMs();
   ready = false;
   // Environmental telemetry never needs the IMU suffix. Preserve the V5
   // wire size so an existing 4.0.0 station can acknowledge a trial boot.
@@ -545,13 +591,20 @@ bool EspNowTransport::tryChannel(
     const int8_t txPower = forceMaximumPower ? kMaximumTxPowerQuarterDbm :
         txPowerForAttempt(baseTxPower_, attempt + priorFailures, broadcast);
     setTxPowerCached(txPower);
-    if (!broadcast) setPeerRate(destination, attempt == 0 && !weakLinkHint);
+    if (!broadcast) {
+      uint8_t tier = 0;
+      if (attempt == 0 && !weakLinkHint) {
+        tier = (packet.payload.lastStationRssi != 0 &&
+                packet.payload.lastStationRssi > kStrongRssiThresholdDbm) ? 2U : 1U;
+      }
+      setPeerRate(destination, tier);
+    }
     const bool refreshAge = prepared_.refreshAge;
     auto& wirePacket = prepared_.frame;
     // Short frames have no ages and remain byte-identical on every retry.
     if (!prepared_.ready) memcpy(&wirePacket, &packet, wireSize);
     if (refreshAge) {
-      const uint32_t waitMs = min(uint32_t(65534), uint32_t(millis() - prepared_.startedMs));
+      const uint32_t waitMs = min(uint32_t(65534), uint32_t(radioNowMs() - prepared_.startedMs));
       auto addAge = [waitMs](uint16_t age) { return age == UINT16_MAX ? age : static_cast<uint16_t>(min(uint32_t(65534), uint32_t(age) + waitMs)); };
       auto setAge = [&](size_t offset, uint16_t age) {
         const uint16_t updated = addAge(age);
@@ -583,9 +636,9 @@ bool EspNowTransport::tryChannel(
     // short grace window after failure, and the full window after delivery.
     const uint32_t configuredWaitMs = maxResponseWaitMs > 0 ? maxResponseWaitMs : kResponseWaitMs;
     const uint32_t responseWaitMs = !broadcast && state == SendState::kFailure ? min<uint32_t>(30, configuredWaitMs) : configuredWaitMs;
-    const uint32_t responseStarted = millis();
+    const uint32_t responseStarted = radioNowMs();
     for (;;) {
-      const uint32_t elapsed = millis() - responseStarted;
+      const uint32_t elapsed = radioNowMs() - responseStarted;
       if (elapsed >= responseWaitMs) break;
       const uint32_t remaining = responseWaitMs - elapsed;
       if (receiveResponse(result, destination,
@@ -612,6 +665,7 @@ bool EspNowTransport::ensurePeer(const uint8_t mac[6]) {
   peer.ifidx = WIFI_IF_STA;
   peer.encrypt = false;
   // A re-added peer has no cached rate configuration.
+  peerRateTier_ = 0xFF;
   memset(ratedPeerMac_, 0, sizeof(ratedPeerMac_));
   const esp_err_t result = esp_now_add_peer(&peer);
   return result == ESP_OK || result == ESP_ERR_ESPNOW_EXIST;
@@ -648,13 +702,19 @@ void EspNowTransport::end() {
   baseTxPower_ = 52;
   otaTxPower_ = 0;
   recordingFailures_ = 0;
-  peerHighRate_ = false;
+  peerRateTier_ = 0xFF;
   otaLowRate_ = false;
   recordingLowRate_ = false;
+  otaHighRateStreak_ = 0;
+  recordingHighRateStreak_ = 0;
   memset(ratedPeerMac_, 0, sizeof(ratedPeerMac_));
+#ifdef ESP_PLATFORM
+  (void)esp_wifi_stop();
+#else
   if (WiFi.getMode() != WIFI_OFF) {
     WiFi.mode(WIFI_OFF);
   }
+#endif
 #ifdef ESP_PLATFORM
   if (lightSleepInhibited_) {
     popLowPowerWaitInhibit();
@@ -710,16 +770,22 @@ bool EspNowTransport::otaExchange(const uint8_t mac[6],
       if (receiveReply(otaRetryTicks())) return true;
 #endif
       otaLowRate_ = true;
+      otaHighRateStreak_ = 0;
     }
     const int8_t attemptPower = txPowerForAttempt(startPower, attempt, false);
     setTxPowerCached(attemptPower);
-    setPeerRate(mac, !otaLowRate_);
+    setPeerRate(mac, otaLowRate_ ? 0U : 1U);
     if (!sendFrame(mac, &request, requestLength, SendState::kOta)) {
       if (attempt + 1 < kOtaAttempts) delay(20);
       continue;
     }
     if (receiveReply(kOtaResponseWait)) {
-      if (attempt) otaTxPower_ = attemptPower;
+      if (attempt) {
+        otaTxPower_ = attemptPower;
+      } else if (otaLowRate_ && ++otaHighRateStreak_ >= kRateRecoverStreak) {
+        otaLowRate_ = false;
+        otaHighRateStreak_ = 0;
+      }
       return true;
     }
   }
@@ -760,10 +826,11 @@ bool EspNowTransport::otaExchangeLarge(const uint8_t mac[6],
       (void)ulTaskNotifyTake(pdTRUE, otaRetryTicks());
       if (ready()) break;
       otaLowRate_ = true;
+      otaHighRateStreak_ = 0;
     }
     const int8_t attemptPower = txPowerForAttempt(startPower, attempt, false);
     setTxPowerCached(attemptPower);
-    setPeerRate(mac, !otaLowRate_);
+    setPeerRate(mac, otaLowRate_ ? 0U : 1U);
     if (!sendFrame(mac, &request, requestLength, SendState::kAuxiliary)) {
       if (attempt + 1 < kOtaAttempts) delay(20);
       continue;
@@ -783,7 +850,12 @@ bool EspNowTransport::otaExchangeLarge(const uint8_t mac[6],
       ulTaskNotifyTake(pdTRUE, waitLimit - elapsed);
     }
     if (ready()) {
-      if (attempt) otaTxPower_ = attemptPower;
+      if (attempt) {
+        otaTxPower_ = attemptPower;
+      } else if (otaLowRate_ && ++otaHighRateStreak_ >= kRateRecoverStreak) {
+        otaLowRate_ = false;
+        otaHighRateStreak_ = 0;
+      }
       break;
     }
   }
@@ -807,7 +879,7 @@ bool EspNowTransport::recordingExchange(const SensorRuntimeConfig& config,
     uint32_t crc, lil::recording::Ack& response, uint32_t responseWaitMs) {
   if (!responses_ || !hasStationAssignment(config) ||
       !request || length < sizeof(lil::protocol::PacketHeader) ||
-      length > lil::protocol::kMaxPacketSize) return false;
+      length > lil::protocol::kMaxLargePacketSize) return false;
   // An application ACK can arrive before our MAC callback. Give that send
   // its remaining time before retuning or issuing the next archive request.
   if (!waitForAuxiliarySend(kSendWaitMs, true)) return false;
@@ -824,8 +896,8 @@ bool EspNowTransport::recordingExchange(const SensorRuntimeConfig& config,
   const int8_t txPower =
       txPowerForAttempt(config.txPowerQuarterDbm, recordingFailures_, false);
   setTxPowerCached(txPower);
-  setPeerRate(config.stationMac, !recordingLowRate_ && recordingFailures_ == 0 &&
-                                     txPower < kWeakTxPowerThresholdQuarterDbm);
+  setPeerRate(config.stationMac, (!recordingLowRate_ && recordingFailures_ == 0 &&
+                                  txPower < kWeakTxPowerThresholdQuarterDbm) ? 1U : 0U);
   RecordingEvent event{};
 #ifdef ESP_PLATFORM
   xQueueReset(responses);
@@ -835,6 +907,7 @@ bool EspNowTransport::recordingExchange(const SensorRuntimeConfig& config,
   if (!sendFrame(config.stationMac, request, length, SendState::kRecording)) {
     if (recordingFailures_ < 4) ++recordingFailures_;
     recordingLowRate_ = true;
+    recordingHighRateStreak_ = 0;
     return false;
   }
   const TickType_t started = xTaskGetTickCount();
@@ -852,12 +925,18 @@ bool EspNowTransport::recordingExchange(const SensorRuntimeConfig& config,
     if (!memcmp(event.mac, config.stationMac, 6) &&
         event.packet.header.sequence == requestHeader.sequence && ack.session == session &&
         ack.sampleMs == sampleMs && ack.recordCrc == crc) {
+      if (recordingFailures_ == 0 && recordingLowRate_ &&
+          ++recordingHighRateStreak_ >= kRateRecoverStreak) {
+        recordingLowRate_ = false;
+        recordingHighRateStreak_ = 0;
+      }
       recordingFailures_ = 0;
       response = ack; return true;
     }
   }
   if (recordingFailures_ < 4) ++recordingFailures_;
   recordingLowRate_ = true;
+  recordingHighRateStreak_ = 0;
   return false;
 }
 

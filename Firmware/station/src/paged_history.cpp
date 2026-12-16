@@ -134,17 +134,22 @@ bool validHeader(const Header& h) {
     h.width == widthFor(h.kind) && h.width &&
     h.crc == lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&h), offsetof(Header, crc));
 }
+// Inline single-precision rounding avoids out-of-line libm lroundf/roundf
+// calls on Xtensa LX7 while preserving half-away-from-zero semantics.
+inline int32_t fastRoundI32(float v) {
+  return static_cast<int32_t>(v >= 0.0F ? v + 0.5F : v - 0.5F);
+}
 uint16_t boundedU16(float value, float scale) {
   if (!std::isfinite(value) || value <= 0.0F) return 0;
   const float scaled = value * scale;
   if (scaled >= static_cast<float>(UINT16_MAX)) return UINT16_MAX;
-  return static_cast<uint16_t>(lroundf(scaled));
+  return static_cast<uint16_t>(scaled + 0.5F);
 }
 uint32_t boundedU32(float value) {
   if (!std::isfinite(value) || value <= 0.0F) return 0;
   // Largest exact IEEE-754 float strictly below 2^32 avoids float-to-uint32 UB.
   if (value >= 4294967040.0F) return UINT32_MAX;
-  return static_cast<uint32_t>(std::roundf(value));
+  return static_cast<uint32_t>(value + 0.5F);
 }
 void encodeEnvironment(EnvironmentRow& row, uint32_t timestamp, const lil::protocol::TelemetryPayload& t) {
   auto& s = row.sample;
@@ -153,7 +158,7 @@ void encodeEnvironment(EnvironmentRow& row, uint32_t timestamp, const lil::proto
   if (t.flags & lil::protocol::kBatteryReadFailed) s.capabilities &= ~lil::protocol::kBattery;
   if (t.flags & lil::protocol::kBme680RawFallback) s.capabilities &= ~lil::protocol::kIaq;
   s.temperatureCentiC = std::isfinite(t.temperatureC)
-                            ? static_cast<int16_t>(lroundf(std::max(-32768.0F, std::min(32767.0F, t.temperatureC * 100.0F))))
+                            ? static_cast<int16_t>(fastRoundI32(std::max(-32768.0F, std::min(32767.0F, t.temperatureC * 100.0F))))
                             : 0;
   s.humidityCentiPercent = boundedU16(t.humidityPercent, 100.0F);
   s.pressureDeciHpa = boundedU16(t.pressureHpa, 10.0F);
@@ -620,14 +625,17 @@ bool PagedHistory::flushNode(Node& n) {
     }
     ok = ok && !ferror(file);
     const bool closed = fclose(file) == 0;
-#ifdef ESP_PLATFORM
-    if (!create) invalidatePageCache(page.mac, page.generation);
-#endif
     if (!ok || !closed) {
+#ifdef ESP_PLATFORM
+      if (!create) invalidatePageCache(page.mac, page.generation);
+#endif
       if (create) ::remove(path);
       noteFilesystemMutation();
       return false;
     }
+#ifdef ESP_PLATFORM
+    const uint16_t previousCount = page.count;
+#endif
     if (create) ++pageCount_;
     if (!page.count) {
       page.first = firstTimestamp;
@@ -636,7 +644,11 @@ bool PagedHistory::flushNode(Node& n) {
     page.last = point.timestamp;
     page.count += count;
 #ifdef ESP_PLATFORM
-    if (create) storePageCache(page, n.buffer, count * n.width);
+    if (create) {
+      storePageCache(page, n.buffer, count * n.width);
+    } else {
+      appendPageCache(page, previousCount, n.buffer, count * n.width);
+    }
 #endif
     if (!n.durableStale) includeDurable(n, page, count);
     n.pending -= count;
@@ -801,6 +813,30 @@ void PagedHistory::storePageCache(const Page& page, const uint8_t* bytes, size_t
   slot.width = page.width;
   slot.valid = true;
 }
+
+void PagedHistory::appendPageCache(const Page& page, uint16_t previousCount,
+                                   const uint8_t* bytes, size_t addedBytes) {
+  if (!pageCacheMeta_ || !pageCacheData_ || !bytes || !addedBytes) return;
+  const size_t idx = page.generation & (kPageCacheSlots - 1U);
+  auto& slot = pageCacheMeta_[idx];
+  if (!slot.valid || slot.generation != page.generation ||
+      slot.count != previousCount || slot.width != page.width ||
+      slot.kind != page.kind || memcmp(slot.mac, page.mac, 6) != 0) {
+    // Only invalidate if this slot held a different count for the same page.
+    if (slot.valid && slot.generation == page.generation &&
+        memcmp(slot.mac, page.mac, 6) == 0) {
+      slot.valid = false;
+    }
+    return;
+  }
+  const size_t offset = size_t(previousCount) * page.width;
+  if (offset + addedBytes > kPageDataBytes) {
+    slot.valid = false;
+    return;
+  }
+  memcpy(pageCacheData_ + idx * kPageDataBytes + offset, bytes, addedBytes);
+  slot.count = page.count;
+}
 #endif
 
 size_t PagedHistory::read(const uint8_t mac[6], uint32_t after, uint32_t until,
@@ -810,7 +846,6 @@ size_t PagedHistory::read(const uint8_t mac[6], uint32_t after, uint32_t until,
   if (!mutex_ || !output) return 0;
   Guard lock(mutex_);
   if (!mounted_) { error = true; return 0; }
-  FilesystemGuard fs;
   const int index = nodeIndex(mac);
   if (index < 0) return 0;
   auto& n = nodes_[index];
@@ -837,6 +872,27 @@ size_t PagedHistory::read(const uint8_t mac[6], uint32_t after, uint32_t until,
 #ifdef ESP_PLATFORM
   uint8_t* pageBuf = nullptr;
 #endif
+  // Acquire the shared filesystem mutex lazily only on a PSRAM cache miss so
+  // cached /api/history reads never contend with background LittleFS writes.
+  bool fsHeld = false;
+  auto ensureFs = [&]() {
+    if (!fsHeld) {
+      SemaphoreHandle_t m = filesystemMutex();
+      if (m) {
+        xSemaphoreTake(m, portMAX_DELAY);
+        fsHeld = true;
+      }
+    }
+  };
+  struct FsRelease {
+    bool& held;
+    ~FsRelease() {
+      if (held) {
+        SemaphoreHandle_t m = filesystemMutex();
+        if (m) xSemaphoreGive(m);
+      }
+    }
+  } fsRelease{fsHeld};
   for (size_t i = 0; i < pageCount_ && copied < capacity && !error; ++i) {
     const auto& page = pages_[i];
     if (page.last <= after || page.first > until || memcmp(page.mac, mac, 6)) continue;
@@ -847,6 +903,7 @@ size_t PagedHistory::read(const uint8_t mac[6], uint32_t after, uint32_t until,
     data = lookupPageCache(page);
 #endif
     if (!data) {
+      ensureFs();
       char path[kHistoryPathCapacity];
       pathFor(page.mac, page.generation, path);
       file = fopen(path, "rb");

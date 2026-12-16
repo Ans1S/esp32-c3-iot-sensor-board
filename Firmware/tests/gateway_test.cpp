@@ -53,6 +53,8 @@ OtaService otaService;
 RecordingArchive recordingArchive;
 bool RecordingArchive::begin() { return true; }
 bool RecordingArchive::append(const uint8_t*, const lil::recording::Upload&) { return false; }
+bool RecordingArchive::appendBatch(const uint8_t*, const lil::recording::BatchUploadHeader&, const uint8_t*, size_t) { return false; }
+bool OtaService::needsHello(const uint8_t*) const { return false; }
 bool OtaService::respond(const uint8_t*, const lil::ota::Packet& request, lil::ota::Packet&) {
   assert(request.payload.op == lil::ota::Op::Read && request.payload.offset == 192);
   ++otaRequests;

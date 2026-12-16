@@ -1,5 +1,34 @@
 # Firmware change inventory
 
+## 4.4.17 / 40417 — 2026-12-16
+
+- **ESP32-C3 sensor V3/V4 & shared:** Replace Arduino `<WiFi.h>` with direct
+  ESP-IDF `esp_wifi_*` bringup (`nvs_enable=0`, `ampdu_rx/tx=0`, reduced Wi-Fi
+  buffers, `WIFI_STORAGE_RAM`), cutting ~105 KiB flash and ~2 KiB static RAM
+  per sensor target. Switch both sensor boards to 160 MHz + QIO race-to-sleep.
+  Gate normal-cycle OTA checks via additive V5 `ConfigFlag` hints
+  (`kStationOtaHintSupported`, `kOtaCheckRequested`) and RTC boot-confirmation
+  cache; overlap V4 100 ms ADC settling before 64 KiB OTA battery checks.
+  Add RSSI-tiered PHY rates (12M/6M/1M_L) with streak recovery, 90 ms
+  discovery dwell, `esp_timer_get_time()` radio timing, 1.5 ms light-sleep
+  wakeup compensation, RTC calibration/probe/gain caches (BME280, auto-detect,
+  AS7341), light-sleep waiting for AS7341/VL53L1X, placement-new BSEC state,
+  packed 8-byte `Journal::Page`, cached `peekRecord_` validation, and ESP-NOW
+  v2.0 multi-record batching (`kRecordBatchMessage`, up to 16 records / 1,024 B
+  per frame with automatic single-record fallback).
+- **ESP32-S3 station:** Add adaptive per-peer TX PHY rates (6M/12M/24M OFDM
+  with 1M_L fallback), raise `espnow-gateway` priority to 19 on Core 0, move
+  persistence/archive queues (~23.3 KiB) into PSRAM, expand `PagedHistory`
+  cache from 128 to 256 slots with in-place append and lazy `FilesystemGuard`,
+  cache `RecordingArchive` free space by epoch and add batched `appendBatch()`,
+  use a 4 KiB internal DMA-SRAM buffer for hardware SHA-256 OTA verification,
+  gzip `/updates` and `/login` with `ETag`/`304`, frame `/api/status` chunks in
+  a single write from persistent internal SRAM, use deterministic SVG gradient
+  IDs, and enable `-O2 -fjump-tables` LX7 codegen.
+- Preserves ESP-NOW protocol V5, partition layouts, V4 battery protection
+  (2,800 / 2,950 mV), Bosch forced/ULP schedules, SW2 recording semantics and
+  the existing OTA signing identity.
+
 ## 4.4.16 / 40416 — 2026-12-16
 
 - **ESP32-S3 station:** Stream `/api/status` directly through a 2,920-byte

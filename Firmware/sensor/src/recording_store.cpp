@@ -49,7 +49,7 @@ bool RecordingStore::clearForReset() {
   if (flash.bytes() % sectorBytes != 0) return false;
   // A legacy layout can lack an archive partition. A damaged journal in a
   // present partition must still be clearable after changing the sensor type.
-  uint32_t words[32];
+  uint32_t words[256];  // 1 KiB chunks cut blank-partition flash reads 8x.
   for (size_t sector = 0; sector < flash.bytes(); sector += sectorBytes) {
     for (size_t offset = 0; offset < sectorBytes; offset += sizeof(words)) {
       if (!flash.read(sector + offset, words, sizeof(words))) return false;
@@ -138,6 +138,39 @@ bool RecordingStore::next(lil::recording::Upload& upload) {
 }
 bool RecordingStore::acknowledge(const lil::recording::Record& record) {
   if (!journal_.acknowledge(record)) {
+    if (journal_.fault()) state_ = State::Fault;
+    return false;
+  }
+  return journal_.pending() || markSynced();
+}
+bool RecordingStore::nextBatch(lil::recording::BatchUploadHeader& header,
+                               uint8_t* packedOut, size_t maxBytes,
+                               uint64_t& outSession, uint32_t& outLastSampleMs,
+                               uint32_t& outLastCrc) {
+  if (recording() || !available_ || state_ == State::Fault) return false;
+  lil::protocol::EnvironmentalSensorType type{};
+  uint8_t count = 0;
+  uint16_t width = 0;
+  if (!journal_.peekBatch(packedOut, maxBytes, type, count, width,
+                          outSession, outLastSampleMs, outLastCrc)) {
+    if (journal_.fault()) { state_ = State::Fault; return false; }
+    if (!journal_.pending() && (state_ == State::Pending || state_ == State::Full)) markSynced();
+    return false;
+  }
+  if (outSession != session_) {
+    state_ = State::Fault;
+    return false;
+  }
+  header.sessionEpochMs = epochMs_;
+  header.totalRecords = total_;
+  header.durationMs = durationMs_;
+  header.type = type;
+  header.recordCount = count;
+  header.recordWidth = width;
+  return true;
+}
+bool RecordingStore::acknowledgeBatch(uint8_t count) {
+  if (!journal_.acknowledgeBatch(count)) {
     if (journal_.fault()) state_ = State::Fault;
     return false;
   }

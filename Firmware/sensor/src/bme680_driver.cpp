@@ -138,7 +138,7 @@ bool Bme680Driver::begin(uint8_t address, float temperatureOffsetC, bool isBme68
   if (!validReading(temperatureOffsetC)) return false;
   temperatureOffsetC_ = lil::protocol::floatClamp(temperatureOffsetC, -10.0F, 10.0F);
   if (rtcBsecState.signature != kRtcSignature) {
-    rtcBsecState = BsecRtcState{};
+    new (&rtcBsecState) BsecRtcState{};
     rtcBsecState.signature = kRtcSignature;
     if (ensureStateStore()) {
       rtcBsecState.stateValid =
@@ -688,7 +688,7 @@ uint32_t Bme680Driver::recommendedSleepSeconds(
 bool Bme680Driver::clearInactiveState() {
   BsecStateStore store;
   if (!store.begin() || !store.clear()) return false;
-  rtcBsecState = BsecRtcState{};
+  new (&rtcBsecState) BsecRtcState{};
   return true;
 }
 
@@ -696,7 +696,7 @@ bool Bme680Driver::clearPersistentState() {
   // Do not acknowledge a reset while flash still contains the old baseline.
   // Keep the current learning usable when persistence is temporarily broken.
   if (!ensureStateStore() || !stateStore_.clear()) return false;
-  rtcBsecState = BsecRtcState{};
+  new (&rtcBsecState) BsecRtcState{};
   bsecReady_ = rawReady_ = scheduleUpdated_ = calibrationClockSeeded_ = false;
   calibrationElapsedAtBeginSeconds_ = 0;
   calibrationAwakeStartedMs_ = bootElapsedMs();

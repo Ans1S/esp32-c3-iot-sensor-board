@@ -168,12 +168,11 @@ EnvironmentalReading Lsm6dsoxDriver::read(bool pollFirst) {
   const float accelSamples = static_cast<float>(accelCount_);
   const float gyroSamples = static_cast<float>(gyroCount_);
   for (uint8_t axis = 0; axis < 3; ++axis) {
-    // Scale the exact sum at readout. The C3 has no floating-point unit;
-    // summing scaled values would use a software add for every FIFO axis.
+    // Scale the exact 32-bit sum at readout (preserves exact IEEE-754 order).
     result.motion.accelerationG[axis] =
-        accelCount_ ? float(rawSums_[0][axis]) / accelSamples * kAccelerationScale : 0.0F;
+        accelCount_ ? static_cast<float>(rawSums_[0][axis]) / accelSamples * kAccelerationScale : 0.0F;
     result.motion.angularRateDps[axis] =
-        gyroCount_ ? float(rawSums_[1][axis]) / gyroSamples * kGyroscopeScale : 0.0F;
+        gyroCount_ ? static_cast<float>(rawSums_[1][axis]) / gyroSamples * kGyroscopeScale : 0.0F;
     rawSums_[0][axis] = rawSums_[1][axis] = 0;
   }
   result.live.flags = lil::protocol::kLiveTimingKnown | (result.valid ? lil::protocol::kLiveSampleFresh : 0);

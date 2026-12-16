@@ -40,19 +40,36 @@ int main() {
       verify(20, 0);  // New verified page is cached.
     }
   }
-  assert(store.flush(config.mac));  // Extension invalidates the first copy.
+  assert(store.flush(config.mac));  // Extension updates the cached copy in-place.
+  verify(40, 0);  // Extended page stays warm in PSRAM with zero flash reads.
+  // Exercise cold-cache fallback, partial read and corruption recovery on a
+  // fresh store whose PSRAM allocation is initially denied during startup.
   testHeapAllocationFailures = 1;
-  verify(40, 3);  // Streaming fallback with a 512-byte buffer.
-  verify(10, 1);  // A partial response must not populate the cache.
+  PagedHistory cold;
+  assert(cold.begin(true));
+  cold.configure(&config, 1);
+  auto verifyCold = [&](size_t count, size_t reads) {
+    bool stale, error;
+    testFileReadCount = 0;
+    assert(cold.read(config.mac, 0, 0, epoch, points, count, stale, error) == count);
+    assert(!error && !stale && testFileReadCount == reads);
+    for (size_t i = 0; i < count; ++i) {
+      assert(points[i].timestamp == epoch + i);
+      assert(points[i].telemetry.temperatureC == float(i) / 128);
+    }
+  };
+  testHeapAllocationFailures = 1;
+  verifyCold(40, 3);  // Streaming fallback with a 512-byte buffer.
+  verifyCold(10, 1);  // A partial response must not populate the cache.
   testFileReadCount = 0;
   testFileReadCorruptAt = 1;
   testFileReadCorruptOffset = 11 * 32;
   bool stale, error;
-  assert(store.read(config.mac, 0, 0, epoch, points, 40, stale, error) == 11);
+  assert(cold.read(config.mac, 0, 0, epoch, points, 40, stale, error) == 11);
   assert(error && !stale);
   testFileReadCorruptAt = 0;
-  verify(40, 1);
-  verify(40, 0);
+  verifyCold(40, 1);
+  verifyCold(40, 0);
   PagedHistory reboot;
   assert(reboot.begin(true));
   reboot.configure(&config, 1);

@@ -7,10 +7,10 @@ import re
 def page_bytes(source, page):
     # C++ translation normalizes source line endings before parsing raw strings.
     text = source.read_text(encoding="utf-8")
-    matches = re.findall(rf'const char k{page}Page\[\].*?R"WCH\((.*?)\)WCH";', text, re.S)
+    matches = re.findall(rf'const char k{page}Page\[\].*?R"([A-Z]+)\((.*?)\)\1";', text, re.S)
     if len(matches) != 1:
         raise ValueError(f"Expected exactly one {page} raw string")
-    return matches[0].encode("utf-8")
+    return matches[0][1].encode("utf-8")
 
 
 def generate(source, destination, page="Dashboard"):
@@ -31,4 +31,6 @@ if "Import" in globals():
     build = Path(env.subst("$BUILD_DIR"))  # type: ignore[name-defined]
     generate(project / "src/web_pages.cpp", build / "dashboard_gzip.h")
     generate(project / "src/web_pages.cpp", build / "setup_gzip.h", "SetupWizard")
+    generate(project / "src/web_pages.cpp", build / "login_gzip.h", "Login")
+    generate(project / "include/ota_page.h", build / "ota_gzip.h", "Ota")
     env.Append(CPPPATH=[str(build)])  # type: ignore[name-defined]

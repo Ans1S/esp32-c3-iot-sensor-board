@@ -98,7 +98,8 @@ class PagedHistory {
   size_t pageCount_ = 0;
   size_t legacyBytes_ = 0;
 #ifdef ESP_PLATFORM
-  static constexpr size_t kPageCacheSlots = 128;
+  // 256 slots (1.03 MiB in 8 MiB PSRAM) match kMaxPages 1:1 with zero aliasing.
+  static constexpr size_t kPageCacheSlots = 256;
   static constexpr size_t kPageDataBytes = kPageBytes - kHeaderBytes;
   struct PageCacheSlot {
     uint8_t mac[6]{};
@@ -113,6 +114,8 @@ class PagedHistory {
   void invalidatePageCache(const uint8_t mac[6], uint32_t generation);
   const uint8_t* lookupPageCache(const Page& page) const;
   void storePageCache(const Page& page, const uint8_t* bytes, size_t totalBytes);
+  void appendPageCache(const Page& page, uint16_t previousCount,
+                       const uint8_t* bytes, size_t addedBytes);
   PageCacheSlot* pageCacheMeta_ = nullptr;
   uint8_t* pageCacheData_ = nullptr;
   size_t cachedFreeBytes_ = 0;

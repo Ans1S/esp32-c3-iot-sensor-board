@@ -25,6 +25,8 @@
 #include "accept_encoding.h"
 #include "dashboard_gzip.h"
 #include "setup_gzip.h"
+#include "login_gzip.h"
+#include "ota_gzip.h"
 
 namespace station {
 
@@ -396,7 +398,13 @@ bool sendResultDocument(WebServer& server, const JsonDocument& document, int sta
 }
 
 void sendPage(WebServer& server, const char* plain, const unsigned char* gzip, size_t length) {
+  static constexpr char kPageEtag[] = "\"wch-" WCH_FIRMWARE_VERSION "\"";
   server.sendHeader("Vary", "Accept-Encoding");
+  server.sendHeader("ETag", kPageEtag);
+  if (webHeader(server, "If-None-Match") == kPageEtag) {
+    server.send(304, "text/plain", "");
+    return;
+  }
   if (acceptsDashboardGzip(webHeader(server, "Accept-Encoding").c_str())) {
     server.sendHeader("Content-Encoding", "gzip");
     server.send_P(200, "text/html; charset=utf-8",
@@ -420,8 +428,8 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
   clearAuthSessions();
   store_->loadDashboardLayout(dashboardLayout_);
   dashboardLayoutLoaded_ = true;
-  const char* collectedHeaders[] = {"Cookie", "Origin", "Accept-Encoding"};
-  server_.collectHeaders(collectedHeaders, 3);
+  const char* collectedHeaders[] = {"Cookie", "Origin", "Accept-Encoding", "If-None-Match"};
+  server_.collectHeaders(collectedHeaders, 4);
   server_.enableDelay(false);
 
   server_.on("/", HTTP_GET, [this]() {
@@ -472,7 +480,8 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
   });
   server_.on("/updates", HTTP_GET, [this]() {
     if (!requireAuthentication(true)) return;
-    sendNoCache(server_); server_.send_P(200, "text/html; charset=utf-8", kOtaPage);
+    sendNoCache(server_);
+    sendPage(server_, kOtaPage, kOtaGzip, sizeof(kOtaGzip));
   });
   server_.on("/api/ota/cancel", HTTP_POST, [this]() {
     if (!requireAuthentication() || !verifyCsrf()) return;
@@ -774,7 +783,7 @@ void WebPortal::handleLogin() {
     return;
   }
   if (get) {
-    server_.send_P(200, "text/html; charset=utf-8", kLoginPage);
+    sendPage(server_, kLoginPage, kLoginGzip, sizeof(kLoginGzip));
     return;
   }
 
@@ -907,13 +916,37 @@ void WebPortal::sendDiscoveryStatus() {
 
 // Direct zero-DOM chunked JSON writer for /api/status using a 2*TCP-MSS buffer
 // to avoid per-second PSRAM ArduinoJson DOM construction and double traversal.
+// Frame HTTP/1.1 chunked transfer directly into a single contiguous write so
+// TCP_NODELAY does not split each chunk into 3 separate Wi-Fi/TCP packets
+// (header + body + CRLF) and avoids WebServer::sendContent()'s malloc(19).
+inline size_t writeFramedChunk(NetworkClient& client, char* rawBuf, size_t prefixCap,
+                               size_t payloadLen) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  char* p = rawBuf + prefixCap;
+  *--p = '\n';
+  *--p = '\r';
+  size_t v = payloadLen;
+  do {
+    *--p = kHex[v & 0xFU];
+    v >>= 4;
+  } while (v != 0);
+  char* end = rawBuf + prefixCap + payloadLen;
+  end[0] = '\r';
+  end[1] = '\n';
+  const size_t total = static_cast<size_t>((end + 2) - p);
+  return client.write(reinterpret_cast<const uint8_t*>(p), total);
+}
+
 class StatusChunkWriter {
  public:
+  static constexpr size_t kChunkPrefix = 12;
+  static constexpr size_t kChunkSuffix = 2;
   static constexpr size_t kBufBytes = 2920;  // 2 * 1460-byte TCP MSS.
+  static constexpr size_t kAllocBytes = kChunkPrefix + kBufBytes + kChunkSuffix;
   static constexpr size_t kFlushThreshold = 2400;
 
-  StatusChunkWriter(WebServer& server, char* buf, size_t cap)
-      : server_(server), buf_(buf), cap_(cap) {}
+  StatusChunkWriter(WebServer& server, char* rawBuf, size_t payloadCap)
+      : server_(server), rawBuf_(rawBuf), buf_(rawBuf + kChunkPrefix), cap_(payloadCap) {}
 
   bool failed() const { return failed_; }
 
@@ -923,24 +956,27 @@ class StatusChunkWriter {
 #ifdef ESP_PLATFORM
     (void)esp_task_wdt_reset();
 #endif
-    if (!server_.client().connected()) {
+    auto client = server_.client();
+    if (!client.connected()) {
       failed_ = true;
       used_ = 0;
       return false;
     }
     if (!started_) {
-      server_.client().setNoDelay(true);
+      client.setNoDelay(true);
       server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
       server_.send(200, "application/json", "");
       started_ = true;
     }
-    server_.sendContent(buf_, used_);
+    if (writeFramedChunk(client, rawBuf_, kChunkPrefix, used_) == 0) {
+      failed_ = true;
+    }
     used_ = 0;
-    if (!server_.client().connected()) {
+    if (!client.connected()) {
       failed_ = true;
       return false;
     }
-    return true;
+    return !failed_;
   }
 
   void finish() {
@@ -1050,6 +1086,7 @@ class StatusChunkWriter {
   }
 
   WebServer& server_;
+  char* rawBuf_;
   char* buf_;
   size_t cap_;
   size_t used_ = 0;
@@ -1278,13 +1315,17 @@ void WebPortal::sendJsonStatus() {
     }
     sensorViews_ = new (raw) SensorView[kMaxSensors]();
   }
-  auto* chunkBuf = static_cast<char*>(heap_caps_malloc(
-      StatusChunkWriter::kBufBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!chunkBuf) {
-    chunkBuf = static_cast<char*>(
-        heap_caps_malloc(StatusChunkWriter::kBufBytes, MALLOC_CAP_8BIT));
+  if (!statusChunkBuf_) {
+    // Keep the reusable 2.9 KiB chunk buffer in internal SRAM to eliminate
+    // per-second malloc/free churn and PSRAM write-allocate cache misses.
+    statusChunkBuf_ = static_cast<char*>(heap_caps_malloc(
+        StatusChunkWriter::kAllocBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (!statusChunkBuf_) {
+      statusChunkBuf_ = static_cast<char*>(heap_caps_malloc(
+          StatusChunkWriter::kAllocBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
   }
-  if (!chunkBuf) {
+  if (!statusChunkBuf_) {
     sendNoCache(server_);
     server_.send(503, "application/json",
                  "{\"success\":false,\"message\":\"Status memory temporarily unavailable\"}");
@@ -1306,7 +1347,7 @@ void WebPortal::sendJsonStatus() {
   }
 
   sendNoCache(server_);
-  StatusChunkWriter w(server_, chunkBuf, StatusChunkWriter::kBufBytes);
+  StatusChunkWriter w(server_, statusChunkBuf_, StatusChunkWriter::kBufBytes);
   w.openObj();
   w.kvU32("capacity", kMaxSensors);
   w.kvBool("storageAvailable", store_->storageAvailable());
@@ -1371,7 +1412,6 @@ void WebPortal::sendJsonStatus() {
   w.closeArr();
   w.closeObj();
   w.finish();
-  heap_caps_free(chunkBuf);
 }
 
 void WebPortal::sendRecordings() {

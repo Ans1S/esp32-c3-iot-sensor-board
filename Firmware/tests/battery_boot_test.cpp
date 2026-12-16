@@ -315,6 +315,7 @@ int main() {
   // the known channel. A missing MAC delivery still permits recovery.
   for (bool delivered : {true, false}) {
     resetBoot(); sensor::savedConfig.environmentalSensorType = lil::protocol::EnvironmentalSensorType::kTmp117;
+    sensor::savedConfig.sleepSeconds = 5;
     sensor::batteries.push_back({true, 3500}); sensor::batteries.push_back({true, 2790});
     sensor::ExchangeResult reply{}; reply.delivered = delivered;
     sensor::configurationReplies.push_back(reply);

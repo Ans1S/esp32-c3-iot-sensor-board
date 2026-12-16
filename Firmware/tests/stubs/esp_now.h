@@ -8,7 +8,7 @@ constexpr esp_err_t ESP_ERR_ESPNOW_NOT_FOUND = 5;
 constexpr esp_err_t ESP_ERR_ESPNOW_EXIST = 1;
 constexpr int WIFI_IF_STA = 0;
 enum TestPhyMode { WIFI_PHY_MODE_11G, WIFI_PHY_MODE_11B };
-enum TestRate { WIFI_PHY_RATE_6M, WIFI_PHY_RATE_1M_L };
+enum TestRate { WIFI_PHY_RATE_6M, WIFI_PHY_RATE_12M, WIFI_PHY_RATE_24M, WIFI_PHY_RATE_1M_L };
 struct esp_now_rate_config_t { TestPhyMode phymode; TestRate rate; bool ersu, dcm; };
 inline unsigned rateChanges = 0;
 inline TestRate lastRate{};

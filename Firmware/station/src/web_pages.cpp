@@ -1113,14 +1113,13 @@ function chartMove(e){
   chartReadout(svg,best.t,[{label:svg.dataset.label,v:best.v,color:'var(--brand)'}]);
   g.querySelector('.tooltip').textContent=chartTimestamp(svg,best.t)+' · '+best.v.toFixed(Number(svg.dataset.digits))+' '+svg.dataset.unit;
 }
-let chartGradSeq=0;
 function chartSvg(samples,definition,bucketSeconds,continuitySeconds,windowSeconds=86400,filter='raw',end=Date.now(),loading=false){
   const now=end,windowMs=Math.max(1,windowSeconds)*1000,start=now-windowMs;
   samples=samples.filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.v)&&p.t>=start&&p.t<=now).sort((a,b)=>a.t-b.t);
   if(!samples.length)return loading?'<div class="chartLoadingBox">Loading selected history …</div>':'<div class="muted chartEmpty">No measurements in the selected '+historyStepLabel(windowSeconds)+' window ('+esc(historyRangeLabel(start,now))+'). Sensor readings arrive every '+historyStepLabel(bucketSeconds)+'.</div>';
   let minV=Infinity,maxV=-Infinity,sumV=0;
   for(const p of samples){if(p.v<minV)minV=p.v;if(p.v>maxV)maxV=p.v;sumV+=p.v}
-  const avgV=sumV/samples.length,scale=chartScale(samples.map(p=>p.v)),span=scale.high-scale.low,lay=chartLayout(scale,definition.digits),x=t=>lay.padLeft+(t-start)*lay.plotW/windowMs,y=v=>156-(v-scale.low)*132/span,maximumGap=Math.max(350,Number(continuitySeconds||bucketSeconds||1800)*1500),segments=chartSegments(samples,maximumGap),visible=samples.length>1200?new Set(chartReducePoints(samples)):null,simplified=samples.length>1200,gradId='cg'+(++chartGradSeq),grid=[];
+  const avgV=sumV/samples.length,scale=chartScale(samples.map(p=>p.v)),span=scale.high-scale.low,lay=chartLayout(scale,definition.digits),x=t=>lay.padLeft+(t-start)*lay.plotW/windowMs,y=v=>156-(v-scale.low)*132/span,maximumGap=Math.max(350,Number(continuitySeconds||bucketSeconds||1800)*1500),segments=chartSegments(samples,maximumGap),visible=samples.length>1200?new Set(chartReducePoints(samples)):null,simplified=samples.length>1200,gradId='cg_'+String(definition.key||definition.label||'v').replace(/[^a-zA-Z0-9]/g,''),grid=[];
   for(let v=scale.low;v<=scale.high+scale.step*.1;v+=scale.step)grid.push('<line class="grid" x1="'+lay.padLeft+'" x2="'+lay.right+'" y1="'+y(v)+'" y2="'+y(v)+'"/><text x="'+(lay.padLeft-8)+'" y="'+(y(v)+4)+'" text-anchor="end">'+v.toFixed(definition.digits)+'</text>');
   for(const f of lay.xFractions){
     const t=start+f*windowMs,gx=x(t),label=f===1&&now>=Date.now()-1500?'now':windowMs>86400000?new Date(t).toLocaleDateString([],{day:'2-digit',month:'2-digit',...(windowMs>=31536000000?{year:'2-digit'}:{})}):new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',...(windowMs<=900000?{second:'2-digit'}:{})});

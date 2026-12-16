@@ -114,6 +114,13 @@ enum ConfigFlag : uint16_t {
   // Additive status bit: packet layout/version remains compatible with V5.
   kStationChannelStable = 1U << 2,
   kEnrollmentActive = 1U << 3,  // Transient operator presence, never a stored command.
+  // Additive V5 OTA gating hints: older stations leave bit 5 clear so newer
+  // sensors retain the legacy Hello probe; newer stations set bit 5 and only
+  // set bit 4 when an OTA job is active or node identity is not yet known.
+  kOtaCheckRequested = 1U << 4,
+  kStationOtaHintSupported = 1U << 5,
+  // Station supports ESP-NOW v2.0 multi-record recording batch uploads (msg 23).
+  kStationRecordBatchSupported = 1U << 6,
 };
 
 enum TelemetryFlag : uint16_t {
@@ -285,7 +292,10 @@ static_assert(sizeof(ConfigResponsePacket) <= kMaxPacketSize,
               "Config packet exceeds the ESP-NOW payload limit");
 
 constexpr size_t maxWirePacketSize(MessageType type) {
-  return type == static_cast<MessageType>(16) ? kMaxLargePacketSize : kMaxPacketSize;
+  return (type == static_cast<MessageType>(16) ||
+          type == static_cast<MessageType>(23))
+             ? kMaxLargePacketSize
+             : kMaxPacketSize;
 }
 
 // Cheap queue-admission check for radio callbacks. Full CRC and message

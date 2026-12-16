@@ -4,8 +4,12 @@
 #include "power_options.h"
 #include <Preferences.h>
 #include <esp_app_desc.h>
+#include <esp_attr.h>
 #include <esp_ota_ops.h>
 #include <esp_random.h>
+#ifdef ESP_PLATFORM
+#include <esp_sleep.h>
+#endif
 #include <esp_timer.h>
 #include <mbedtls/sha256.h>
 #include <memory>
@@ -44,6 +48,34 @@ struct Checkpoint {
   uint32_t crc = 0;
 };
 constexpr uint32_t kCheckpointMagic = 0x3150434f;
+constexpr uint32_t kRtcOtaCacheSignature = 0x4F544132UL;  // "OTA2"
+struct RtcOtaCache {
+  uint32_t signature = 0;
+  uint8_t firmwareSha[32]{};
+  uint32_t attempted = 0;
+  bool attemptedKnown = false;
+  bool bootConfirmed = false;
+};
+RTC_DATA_ATTR RtcOtaCache rtcOtaCache{};
+
+bool rtcOtaCacheMatchesApp() {
+  const esp_app_desc_t* desc = esp_app_get_description();
+  return desc != nullptr && rtcOtaCache.signature == kRtcOtaCacheSignature &&
+         memcmp(rtcOtaCache.firmwareSha, desc->app_elf_sha256,
+                sizeof(rtcOtaCache.firmwareSha)) == 0;
+}
+
+void initRtcOtaCache(bool confirmed) {
+  const esp_app_desc_t* desc = esp_app_get_description();
+  if (!desc) return;
+  rtcOtaCache.signature = 0;
+  memcpy(rtcOtaCache.firmwareSha, desc->app_elf_sha256,
+         sizeof(rtcOtaCache.firmwareSha));
+  rtcOtaCache.attempted = 0;
+  rtcOtaCache.attemptedKnown = false;
+  rtcOtaCache.bootConfirmed = confirmed;
+  rtcOtaCache.signature = kRtcOtaCacheSignature;
+}
 #if defined(__GNUC__) && !defined(__clang__)
 [[gnu::noinline]]
 #endif
@@ -83,9 +115,24 @@ bool verifyResumePrefix(const esp_partition_t* target, uint32_t prefixBytes,
 }
 }
 void beginOtaBootGuard() {
+#ifdef ESP_PLATFORM
+  // finishOtaBootGuard() forbids entering deep sleep with an unconfirmed
+  // trial image, so a timer deep-sleep wake with matching ELF SHA cannot be
+  // PENDING_VERIFY; skip the otadata flash read on warm wakes.
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER &&
+      rtcOtaCacheMatchesApp() && rtcOtaCache.bootConfirmed) {
+    pendingBoot = false;
+    return;
+  }
+#endif
   esp_ota_img_states_t state;
   pendingBoot = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
                 state == ESP_OTA_IMG_PENDING_VERIFY;
+  if (!rtcOtaCacheMatchesApp()) {
+    initRtcOtaCache(!pendingBoot);
+  } else if (!pendingBoot) {
+    rtcOtaCache.bootConfirmed = true;
+  }
   if (!pendingBoot) return;
   esp_timer_create_args_t args{};
   args.callback = [](void*) { esp_restart(); }; // Bootloader rolls back an unconfirmed image.
@@ -101,10 +148,19 @@ void finishOtaBootGuard() {
   }
 }
 bool otaBootPending() { return pendingBoot; }
+bool otaAttemptPending() {
+  if (pendingBoot) return true;
+  if (!rtcOtaCacheMatchesApp()) return true;
+  return !rtcOtaCache.attemptedKnown || rtcOtaCache.attempted != 0;
+}
 bool confirmOtaBootAfterContact() {
   if (!pendingBoot) return true;
   Preferences prefs;
-  return prefs.begin("ota_sensor", true) && confirmTrialBoot(prefs.getUInt("attempted", 0));
+  if (prefs.begin("ota_sensor", true) && confirmTrialBoot(prefs.getUInt("attempted", 0))) {
+    if (rtcOtaCacheMatchesApp()) rtcOtaCache.bootConfirmed = true;
+    return true;
+  }
+  return false;
 }
 void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
               AdcReader& adc, BatteryReading& battery) {
@@ -115,6 +171,10 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
   Preferences prefs;
   if (!prefs.begin("ota_sensor", false)) return;
   const uint32_t attempted = prefs.getUInt("attempted", 0);
+  if (rtcOtaCacheMatchesApp()) {
+    rtcOtaCache.attempted = attempted;
+    rtcOtaCache.attemptedKnown = true;
+  }
   State bootState = attempted && attempted != kRelease ? State::RolledBack : State::Success;
   if (pendingBoot && !confirmTrialBoot(attempted)) return;
   // Never start a pull on a stale channel after a failed link transition.
@@ -158,7 +218,13 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
     return exchange();
   };
   if (!sendHello()) return;
-  if (attempted && r.payload.op == Op::Idle) prefs.remove("attempted");
+  if (r.payload.op == Op::Idle) {
+    if (attempted) prefs.remove("attempted");
+    if (rtcOtaCacheMatchesApp()) {
+      rtcOtaCache.attempted = 0;
+      rtcOtaCache.attemptedKnown = true;
+    }
+  }
   if (r.payload.op != Op::Offer || r.payload.size != sizeof(Manifest)) return;
   const size_t readPayloadSize = r.payload.offset & kOfferCompactRead ?
       kCompactReadPayloadSize : sizeof(Payload);
@@ -331,8 +397,14 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
       }
     }
     if (!ok) break;
-    if (offset % 65536 < blockSize) {
-      battery = adc.readBattery(config.batteryCalibrationFactor);
+    // Start V4 ADC divider settling ahead of the 64 KiB battery check so the
+    // 100 ms RC wait overlaps OTA block transfers instead of stalling the radio.
+    const uint32_t blockRem = offset % 65536;
+    if (blockRem >= 65536 - 2 * kSectorSize && blockRem < 65536 - 2 * kSectorSize + blockSize) {
+      adc.startBatteryMeasurement();
+    }
+    if (blockRem < blockSize) {
+      battery = adc.finishBatteryMeasurement(config.batteryCalibrationFactor);
       if (!battery.valid || battery.millivolts < minimumUpdateMv) {
         interruption = State::LowBattery; ok = false; break;
       }
@@ -360,6 +432,7 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
   if (prefs.putUInt("attempted", manifest.release) != sizeof(uint32_t)) {
     status(State::Rejected, offset, Failure::BootSelection); return;
   }
+  rtcOtaCache.signature = 0;
   if (esp_ota_set_boot_partition(target) != ESP_OK) {
     prefs.remove("attempted");
     status(State::Rejected, offset, Failure::BootSelection); return;

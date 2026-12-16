@@ -24,6 +24,10 @@ class RecordingStore {
   bool append(uint64_t capturedMs, const lil::protocol::TelemetryPayload& payload);
   bool next(lil::recording::Upload& upload);
   bool acknowledge(const lil::recording::Record& record);
+  bool nextBatch(lil::recording::BatchUploadHeader& header, uint8_t* packedOut,
+                 size_t maxBytes, uint64_t& outSession,
+                 uint32_t& outLastSampleMs, uint32_t& outLastCrc);
+  bool acknowledgeBatch(uint8_t count);
   void anchor(uint64_t stationEpochMs, uint32_t elapsedAtRequestMs, uint32_t roundTripMs);
   lil::recording::Status status(uint32_t dropped) const;
   bool pendingSync() const { return state_ != lil::recording::State::Fault && journal_.pending() > 0; }

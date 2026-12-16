@@ -123,11 +123,21 @@ size_t RecordingArchive::freeBytesLocked() const {
              ? total - kReserveBytes - used
              : 0;
 }
+size_t RecordingArchive::cachedFreeBytesLocked() const {
+  const uint32_t epoch = filesystemSpaceEpoch();
+  if (!cachedFreeValid_ || cachedFreeEpoch_ != epoch) {
+    cachedFreeBytes_ = freeBytesLocked();
+    cachedFreeEpoch_ = epoch;
+    cachedFreeValid_ = true;
+  }
+  return cachedFreeBytes_;
+}
 size_t RecordingArchive::freeBytes() const {
   if (!mutex_) return 0;
   Guard guard(mutex_);
   FilesystemGuard filesystem;
-  return freeBytesLocked();
+  cachedFreeValid_ = false;
+  return cachedFreeBytesLocked();
 }
 bool RecordingArchive::append(const uint8_t mac[6], const lil::recording::Upload& upload) {
   const auto& record = upload.record;
@@ -137,7 +147,13 @@ bool RecordingArchive::append(const uint8_t mac[6], const lil::recording::Upload
   if (!mutex_ || !expected || expected > 200000 || sampleMs > duration ||
       !lil::recording::valid(record) ||
       !lil::protocol::validTelemetryValues(lil::recording::decode(record))) return false;
-  pagedHistory.reserveForArchive();
+  const auto recordWidth = lil::recording::size(record.type);
+  // Only trigger normal-history reclamation when cached space is tight or stale,
+  // avoiding a full LittleFS tree walk on every 32-128 B recording sample.
+  if (!cachedFreeValid_ || cachedFreeEpoch_ != filesystemSpaceEpoch() ||
+      cachedFreeBytes_ < sizeof(Header) + recordWidth + 65536) {
+    pagedHistory.reserveForArchive();
+  }
   Guard guard(mutex_);
   FilesystemGuard filesystem;
   if (!filesystem) return false;
@@ -147,10 +163,16 @@ bool RecordingArchive::append(const uint8_t mac[6], const lil::recording::Upload
   Header h;
   uint32_t count;
   long fileLength;
+  auto hasFreeSpace = [&](size_t needed) {
+    if (cachedFreeBytesLocked() >= needed) return true;
+    // Always re-query LittleFS before rejecting a write in case space was freed.
+    cachedFreeValid_ = false;
+    return cachedFreeBytesLocked() >= needed;
+  };
   if (!file) {
     if (errno != ENOENT) return false;
-    const auto width = lil::recording::size(record.type);
-    if (freeBytesLocked() < sizeof(Header) + width + 4096) return false;
+    const auto width = recordWidth;
+    if (!hasFreeSpace(sizeof(Header) + width + 4096)) return false;
     h = {kMagic, 1, static_cast<uint16_t>(width), session, upload.sessionEpochMs,
          expected, duration, record.type, {}, 0};
     h.crc = lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&h), offsetof(Header, crc));
@@ -191,13 +213,149 @@ bool RecordingArchive::append(const uint8_t mac[6], const lil::recording::Upload
   }
   const long committedEnd = sizeof(Header) + size_t(count)*h.width;
   if (count >= h.expected || (fileLength != committedEnd && ftruncate(fileno(file), committedEnd)) ||
-      freeBytesLocked() < size_t(h.width) + 4096 ||
+      !hasFreeSpace(size_t(h.width) + 4096) ||
       fseek(file, committedEnd, SEEK_SET) ||
       fwrite(&record, 1, h.width, file) != h.width || fflush(file) || fsync(fileno(file))) { fclose(file); return false; }
-  const bool ok = readAt(file, h, count, last) == RowRead::Valid && !memcmp(&last, &record, h.width);
+  // record was already CRC- and value-validated above; verify exact durable
+  // readback without re-decoding the payload.
+  uint8_t verifyBuf[sizeof(lil::recording::Record)];
+  const bool ok = !fseek(file, committedEnd, SEEK_SET) &&
+                  fread(verifyBuf, 1, h.width, file) == h.width &&
+                  !memcmp(verifyBuf, &record, h.width);
   const bool closed = fclose(file) == 0;
-  noteFilesystemMutation();
+  if (ok && closed) {
+    if (cachedFreeValid_) {
+      cachedFreeBytes_ = cachedFreeBytes_ > h.width ? cachedFreeBytes_ - h.width : 0;
+    }
+    noteArchiveWork();
+    if (cachedFreeValid_) cachedFreeEpoch_ = filesystemSpaceEpoch();
+  } else {
+    noteFilesystemMutation();
+  }
   return ok && closed; // Only this result permits the durable radio ACK.
+}
+bool RecordingArchive::appendBatch(const uint8_t mac[6],
+                                   const lil::recording::BatchUploadHeader& batch,
+                                   const uint8_t* packedRecords, size_t packedBytes) {
+  if (!mutex_ || !packedRecords || batch.recordCount == 0 ||
+      batch.recordCount > lil::recording::kMaxBatchRecords ||
+      !batch.totalRecords || batch.totalRecords > 200000) return false;
+  const size_t width = lil::recording::size(batch.type);
+  if (!width || batch.recordWidth != width ||
+      packedBytes != size_t(batch.recordCount) * width) return false;
+
+  // Validate every record (CRC, type, monotonic sampleMs, semantic bounds)
+  // before touching LittleFS.
+  uint64_t session = 0;
+  uint32_t prevSampleMs = 0;
+  for (uint8_t i = 0; i < batch.recordCount; ++i) {
+    const uint8_t* row = packedRecords + size_t(i) * width;
+    if (!lil::recording::validRecordBytes(row, width)) return false;
+    lil::recording::Record expanded{};
+    memcpy(&expanded, row, width);
+    if (expanded.type != batch.type || expanded.sampleMs > batch.durationMs ||
+        !lil::protocol::validTelemetryValues(lil::recording::decode(expanded))) return false;
+    if (i == 0) {
+      session = expanded.session;
+    } else if (expanded.session != session || expanded.sampleMs <= prevSampleMs) {
+      return false;
+    }
+    prevSampleMs = expanded.sampleMs;
+  }
+
+  if (!cachedFreeValid_ || cachedFreeEpoch_ != filesystemSpaceEpoch() ||
+      cachedFreeBytes_ < sizeof(Header) + packedBytes + 65536) {
+    pagedHistory.reserveForArchive();
+  }
+  Guard guard(mutex_);
+  FilesystemGuard filesystem;
+  if (!filesystem) return false;
+  auto hasFreeSpace = [&](size_t needed) {
+    if (cachedFreeBytesLocked() >= needed) return true;
+    cachedFreeValid_ = false;
+    return cachedFreeBytesLocked() >= needed;
+  };
+  char path[kRecordingPathCapacity]; pathFor(mac, session, path);
+  FILE* file = fopen(path, "r+b");
+  Header h;
+  uint32_t count;
+  long fileLength;
+  if (!file) {
+    if (errno != ENOENT) return false;
+    if (!hasFreeSpace(sizeof(Header) + packedBytes + 4096)) return false;
+    h = {kMagic, 1, static_cast<uint16_t>(width), session, batch.sessionEpochMs,
+         batch.totalRecords, batch.durationMs, batch.type, {}, 0};
+    h.crc = lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&h), offsetof(Header, crc));
+    char temporary[sizeof(path) + 4];
+    memcpy(temporary, path, sizeof(path) - 1);
+    memcpy(temporary + sizeof(path) - 1, ".tmp", 5);
+    file = fopen(temporary, "w+b");
+    if (!file) return false;
+    const bool written = fwrite(&h, 1, sizeof(h), file) == sizeof(h) && !fflush(file) && !fsync(fileno(file));
+    const bool closed = fclose(file) == 0;
+    if (!written || !closed || rename(temporary, path)) {
+      ::remove(temporary);
+      return false;
+    }
+    file = fopen(path, "r+b");
+  }
+  if (!file || !load(file, h, count, &fileLength)) { if (file) fclose(file); return false; }
+  if (h.session != session || h.type != batch.type ||
+      h.expected != batch.totalRecords || h.durationMs != batch.durationMs) {
+    fclose(file); return false;
+  }
+  lil::recording::Record last{};
+  if (!readableTail(file, h, count, last)) { fclose(file); return false; }
+
+  // Skip any already-stored prefix (e.g., lost ACK replay of an entire batch).
+  uint8_t firstNew = 0;
+  if (count) {
+    while (firstNew < batch.recordCount) {
+      uint32_t sampleMs = 0;
+      memcpy(&sampleMs, packedRecords + size_t(firstNew) * width + offsetof(lil::recording::Record, sampleMs), sizeof(sampleMs));
+      if (sampleMs > last.sampleMs) break;
+      ++firstNew;
+    }
+    if (firstNew == batch.recordCount) {
+      // Entire batch is at or below last.sampleMs: confirm exact tail match.
+      const uint8_t* tailRow = packedRecords + size_t(batch.recordCount - 1) * width;
+      const bool dup = !memcmp(&last, tailRow, width);
+      return fclose(file) == 0 && dup;
+    }
+  }
+  const uint8_t newCount = batch.recordCount - firstNew;
+  const size_t newBytes = size_t(newCount) * width;
+  const uint8_t* src = packedRecords + size_t(firstNew) * width;
+  const long committedEnd = sizeof(Header) + size_t(count) * width;
+  if (count + newCount > h.expected ||
+      (fileLength != committedEnd && ftruncate(fileno(file), committedEnd)) ||
+      !hasFreeSpace(newBytes + 4096) ||
+      fseek(file, committedEnd, SEEK_SET) ||
+      fwrite(src, 1, newBytes, file) != newBytes || fflush(file) || fsync(fileno(file))) {
+    fclose(file);
+    return false;
+  }
+  // Verify durable readback of the appended batch in 256-byte chunks.
+  bool ok = !fseek(file, committedEnd, SEEK_SET);
+  uint8_t verifyBuf[256];
+  size_t verified = 0;
+  while (ok && verified < newBytes) {
+    const size_t chunk = std::min(sizeof(verifyBuf), newBytes - verified);
+    ok = fread(verifyBuf, 1, chunk, file) == chunk &&
+         !memcmp(verifyBuf, src + verified, chunk);
+    verified += chunk;
+  }
+  const bool closed = fclose(file) == 0;
+  if (ok && closed) {
+    if (cachedFreeValid_) {
+      cachedFreeBytes_ = cachedFreeBytes_ > newBytes ? cachedFreeBytes_ - newBytes : 0;
+    }
+    noteArchiveWork();
+    if (cachedFreeValid_) cachedFreeEpoch_ = filesystemSpaceEpoch();
+  } else {
+    noteFilesystemMutation();
+  }
+  return ok && closed;
 }
 std::vector<RecordingInfo> RecordingArchive::list(const uint8_t mac[6]) {
   std::vector<RecordingInfo> result;

@@ -8,6 +8,10 @@ namespace lil::recording {
 constexpr auto kRecordMessage = static_cast<protocol::MessageType>(20);
 constexpr auto kAckMessage = static_cast<protocol::MessageType>(21);
 constexpr auto kStatusMessage = static_cast<protocol::MessageType>(22);
+// ESP-NOW v2.0 multi-record batch upload (up to 16 compact records per frame).
+constexpr auto kRecordBatchMessage = static_cast<protocol::MessageType>(23);
+constexpr uint8_t kMaxBatchRecords = 16;
+constexpr size_t kMaxBatchPayloadBytes = 1024;
 constexpr uint32_t kFormat = 1;
 
 #pragma pack(push, 1)
@@ -53,6 +57,14 @@ struct Upload {
   // UTC anchor is separate from the immutable record. Zero means unknown.
   uint64_t sessionEpochMs = 0;
   uint32_t totalRecords = 0, durationMs = 0;
+};
+struct BatchUploadHeader {
+  uint64_t sessionEpochMs = 0;
+  uint32_t totalRecords = 0;
+  uint32_t durationMs = 0;
+  protocol::EnvironmentalSensorType type{};
+  uint8_t recordCount = 0;
+  uint16_t recordWidth = 0;
 };
 enum class State : uint8_t { Unavailable, Ready, Recording, Pending, Synced, Full, Fault, Preparing };
 struct Status {

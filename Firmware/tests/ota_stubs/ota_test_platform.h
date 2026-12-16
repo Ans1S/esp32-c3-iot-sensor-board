@@ -110,7 +110,11 @@ namespace sensor {
 struct SensorRuntimeConfig { bool provisioned=true,stationKnown=true; uint8_t stationMac[6]{2}; float batteryCalibrationFactor=1; uint8_t wifiChannel=6; int8_t txPowerQuarterDbm=44; };
 struct BatteryReading { bool valid=true; uint16_t millivolts=4000; };
 inline BatteryReading updateBattery;
-struct AdcReader { BatteryReading readBattery(float) { return updateBattery; } };
+struct AdcReader {
+  void startBatteryMeasurement() {}
+  BatteryReading readBattery(float) { return updateBattery; }
+  BatteryReading finishBatteryMeasurement(float f) { return readBattery(f); }
+};
 struct Hardware { uint8_t pcbVersion=4; };
 inline Hardware kHardware;
 inline lil::ota::Manifest offer;

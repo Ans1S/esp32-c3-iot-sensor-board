@@ -106,6 +106,15 @@ struct Ccs811RtcBaseline {
 // Modes 1, 2 and 3 learn different baselines (ams AN000370).
 RTC_DATA_ATTR Ccs811RtcBaseline rtcCcs811Baselines[3]{};
 
+#ifdef ESP_PLATFORM
+constexpr uint32_t kAs7341RtcGainMagic = 0x41534731UL;  // "ASG1"
+struct As7341RtcGain {
+  uint32_t magic;
+  uint8_t gain;
+};
+RTC_DATA_ATTR As7341RtcGain rtcAs7341Gain{};
+#endif
+
 uint16_t big16(const uint8_t* b) {
   return (static_cast<uint16_t>(b[0]) << 8) | static_cast<uint16_t>(b[1]);
 }
@@ -225,9 +234,15 @@ bool ExtendedSensors::beginAs7341() {
       static_cast<uint8_t>(kAs7341Astep & 0xFFU),
       static_cast<uint8_t>(kAs7341Astep >> 8),
   };
+  uint8_t initialGain = 4;  // 8x default
+#ifdef ESP_PLATFORM
+  if (rtcAs7341Gain.magic == kAs7341RtcGainMagic && rtcAs7341Gain.gain <= 9) {
+    initialGain = rtcAs7341Gain.gain;
+  }
+#endif
   if (!writeReg8(address_, kAs7341RegAtime, kAs7341Atime) ||
       !writeReg8Burst(address_, kAs7341RegAstepL, astepBytes, 2) ||
-      !setAs7341Gain(4)) return false;  // 8x
+      !setAs7341Gain(initialGain)) return false;
   oscillatorReady_ = true;
   initialized_ = true;
   return true;
@@ -238,6 +253,10 @@ bool ExtendedSensors::setAs7341Gain(uint8_t gain) {
   if (!writeReg8(address_, kAs7341RegCfg1, gain) ||
       !readReg8(address_, kAs7341RegCfg1, &actual, 1) || (actual & 0x0F) != gain) return false;
   as7341Gain_ = gain;
+#ifdef ESP_PLATFORM
+  rtcAs7341Gain.gain = gain;
+  rtcAs7341Gain.magic = kAs7341RtcGainMagic;
+#endif
   return true;
 }
 
@@ -253,7 +272,8 @@ bool ExtendedSensors::as7341LoadSmux(const uint8_t table[20]) {
   uint8_t enable = 0x11;
   while ((enable & 0x10U) != 0U) {
     if (millis() - started >= 50U || measurementBudgetExpired()) return false;
-    measurementWaitUs(1000);
+    // DS000504 specifies SMUX RAM load < 100 us.
+    measurementWaitUs(150);
     if (!readReg8(address_, kAs7341RegEnable, &enable, 1)) return false;
   }
   return true;
@@ -264,7 +284,9 @@ bool ExtendedSensors::as7341MeasurePass(const uint8_t table[20], uint16_t out[6]
   if (!as7341LoadSmux(table)) return false;
   // Start spectral measurement (PON=1 | SP_EN=1 -> 0x03).
   if (!writeReg8(address_, kAs7341RegEnable, 0x03)) return false;
-  measurementWaitUs(static_cast<uint32_t>(kAs7341IntegrationMs) * 1000UL);
+  // Nominal integration is 50.04 ms +/- 3%; sleep 52 ms to avoid an extra
+  // active 2 ms retry poll on the first STATUS2 read.
+  measurementWaitUs(static_cast<uint32_t>(kAs7341IntegrationMs + 2U) * 1000UL);
   const uint32_t started = millis();
   uint8_t status2 = 0;
   for (;;) {
@@ -390,12 +412,23 @@ bool ExtendedSensors::vl53l1xWaitDataReady(uint32_t timeoutMs) {
   if (!readReg16(address_, kVl53l1xRegGpioHvMuxCtrl, gpio, sizeof(gpio))) return false;
   const uint8_t ready = (gpio[0] & 0x10U) == 0;
   const uint32_t started = millis();
+#ifdef ESP_PLATFORM
+  bool initialSleepDone = false;
+#endif
   while ((gpio[1] & 1U) != ready) {
     const uint32_t elapsed = millis() - started;
     if (elapsed >= timeoutMs || measurementBudgetExpired()) return false;
-    // Ranging is autonomous. A 10 ms poll interval permits timer Light-sleep.
+    // Long-mode ranging uses a 100 ms timing budget: sleep 90 ms upfront in
+    // one Light-sleep before 10 ms polling to eliminate ~16 premature wakeups.
     const uint32_t remaining = timeoutMs - elapsed;
-    measurementWaitUs(remaining < 10 ? remaining * 1000U : 10000U);
+    uint32_t stepMs = 10U;
+#ifdef ESP_PLATFORM
+    if (!initialSleepDone && timeoutMs >= 150U && remaining > 90U) {
+      stepMs = 90U;
+    }
+    initialSleepDone = true;
+#endif
+    measurementWaitUs((remaining < stepMs ? remaining : stepMs) * 1000U);
     if (!readReg16(address_, kVl53l1xRegGpioTioHvStatus, gpio + 1, 1)) return false;
   }
   return true;

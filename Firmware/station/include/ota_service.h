@@ -23,6 +23,9 @@ class OtaService {
                lil::ota::Packet& response);
   size_t respondWire(const uint8_t mac[6], const lil::ota::Packet& request,
                      uint8_t* wireOut, size_t wireCap);
+  // Non-blocking hint for telemetry replies: returns true when an active OTA
+  // job targets this node or the station has not yet recorded its firmware ID.
+  bool needsHello(const uint8_t mac[6]) const;
   void json(JsonObject output);
  private:
   struct Job {

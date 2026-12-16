@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-146c43.svg)](LICENSE)
 ![Sensor](https://img.shields.io/badge/Sensor-ESP32--C3-146c43.svg)
 ![Station](https://img.shields.io/badge/Station-ESP32--S3-146c43.svg)
-[![Firmware](https://img.shields.io/badge/Firmware-4.4.16-146c43.svg)](Firmware/releases/README.md)
+[![Firmware](https://img.shields.io/badge/Firmware-4.4.17-146c43.svg)](Firmware/releases/README.md)
 
 **[Dashboard](#one-dashboard-for-the-whole-network)** · **[Hardware](#choose-your-sensor)** · **[Get started](#from-clone-to-first-measurement)** · **[Downloads](Firmware/releases/README.md)**
 
@@ -24,16 +24,16 @@ signed sensor updates. Optional ThingSpeak export adds cloud access.
   <img src="Readme/second-life-flow.svg" alt="Recovered battery powers a sensor node that sends measurements to the station" width="960">
 </p>
 
-## Firmware 4.4.16
+## Firmware 4.4.17
 
-Release **4.4.16 / 40416** (ESP-NOW protocol V5) delivers an end-to-end assembly-verified optimization pass across the ESP32-S3 station and ESP32-C3 PCB V3/V4 nodes while preserving all partition layouts, sensor schedules, V4 battery protection (2,800 / 2,950 mV) and OTA signing identity:
+Release **4.4.17 / 40417** (ESP-NOW protocol V5) delivers end-to-end radio, power, storage and protocol optimizations across the ESP32-S3 station and ESP32-C3 PCB V3/V4 nodes while preserving all partition layouts, sensor schedules, V4 battery protection (2,800 / 2,950 mV) and OTA signing identity:
 
-- **Station (ESP32-S3):** Single-pass zero-DOM chunked streaming for `/api/status`, unified route/allocator helpers, dead-code removal (−13.8 KB flash vs 4.4.15, −47 KB vs 4.4.11), half as many runtime divisions, smaller telemetry gateway stack (`816 → 464 B`), throttled Wi-Fi channel polling, and smoother dashboard/OTA UI updates without dropdown resets or redundant DOM rewrites.
-- **Sensor nodes (ESP32-C3 V3/V4):** Exact integer-order IEEE-754 float comparisons removing 27 soft-FP library calls and the sole 64-bit `__udivdi3`, substantially smaller task stack frames (`setup`, `checkOta`, `reportBatteryAndSleep`, `LiveAcquisition::loop`, `clearForReset`), 39% fewer RV32 `fence` sites, immediate wakeup on late 1,024-byte OTA blocks, and faster word-wise flash journal scans.
+- **Sensor nodes (ESP32-C3 V3/V4):** Direct ESP-IDF `esp_wifi_*` bringup replacing Arduino `<WiFi.h>` (**−105 KiB flash**, **−2 KiB static RAM**), 160 MHz + QIO race-to-sleep, station-hinted OTA gating (skipping redundant OTA radio handshakes in normal cycles), RSSI-tiered PHY rates (12M/6M/1M_L), 90 ms discovery dwell, RTC calibration/probe/gain caches (BME280, auto-detect, AS7341), light-sleep waiting for AS7341/VL53L1X, packed 8-byte journal pages, and ESP-NOW v2.0 multi-record batching (up to 16 records per frame).
+- **Station (ESP32-S3):** Adaptive per-peer TX PHY rates (6M/12M/24M OFDM with 1M_L fallback), Core 0 `espnow-gateway` priority 19 (above lwIP), PSRAM-backed gateway/archive queues (~23 KiB freed in internal heap), 256-slot PSRAM history page cache with in-place append, DMA-SRAM SHA-256 OTA verification buffer, batched recording archive writes (`appendBatch`), gzipped `/updates` and `/login` with `ETag`/`304`, single-write chunked `/api/status` framing, and `-O2 -fjump-tables` LX7 codegen.
 
 Update an installed station with a compatible recording layout over USB first (`python Firmware/upload.py station --application-only`). Then use **Firmware updates** to send each configured node its signed package. Blank boards require the initial USB installation.
 
-[Download 4.4.16](Firmware/releases/w-charger-4.4.16.zip) · [Installation and checksums](Firmware/releases/README.md) · [Assembly review](Firmware/ASSEMBLY_REVIEW.md) · [Deletion, reset and station transfer](Firmware/sensor/README.md#discovery-and-re-adding-sensors)
+[Download 4.4.17](Firmware/releases/w-charger-4.4.17.zip) · [Installation and checksums](Firmware/releases/README.md) · [Changelog](Firmware/CHANGELOG.md) · [Deletion, reset and station transfer](Firmware/sensor/README.md#discovery-and-re-adding-sensors)
 
 ### Commissioning introduced in 4.4.11
 

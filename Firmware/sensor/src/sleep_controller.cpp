@@ -1,6 +1,10 @@
 #include "sleep_controller.h"
 
+#ifdef ESP_PLATFORM
+#include <esp_wifi.h>
+#else
 #include <WiFi.h>
+#endif
 #include <esp_sleep.h>
 
 #include "sensor_log.h"
@@ -12,9 +16,13 @@ namespace sensor {
                                              PowerController& power,
                                              uint32_t additionalMilliseconds) {
   power.prepareForDeepSleep();
+#ifdef ESP_PLATFORM
+  (void)esp_wifi_stop();
+#else
   if (WiFi.getMode() != WIFI_OFF) {
     WiFi.mode(WIFI_OFF);
   }
+#endif
   flushDiagnosticLogging();
 
   uint64_t sleepMicroseconds =

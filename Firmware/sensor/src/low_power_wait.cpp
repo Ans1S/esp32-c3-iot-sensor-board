@@ -64,7 +64,14 @@ void lowPowerSensorWaitUs(uint32_t periodUs) {
       !hasAdcEnable || gpio_hold_en(kHardware.adcEnablePin) == ESP_OK;
   bool timerEnabled = false;
   if (sensorPowerHeld && adcEnableHeld) {
-    timerEnabled = esp_sleep_enable_timer_wakeup(periodUs) == ESP_OK;
+    // Subtract ~1.5 ms for ESP32-C3 light-sleep wakeup latency so the final
+    // cooperativeDelayUs lands tightly on the requested deadline.
+    constexpr uint32_t kLightSleepWakeOverheadUs = 1500;
+    const uint32_t sleepUs =
+        periodUs > kLightSleepWakeOverheadUs + 1000
+            ? periodUs - kLightSleepWakeOverheadUs
+            : periodUs;
+    timerEnabled = esp_sleep_enable_timer_wakeup(sleepUs) == ESP_OK;
   }
   if (timerEnabled) {
     (void)esp_light_sleep_start();

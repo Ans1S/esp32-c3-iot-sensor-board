@@ -162,6 +162,8 @@ class RecordingStore {
   lil::recording::Status status(uint32_t) { return {}; }
   bool next(lil::recording::Upload&) { return false; }
   bool acknowledge(const lil::recording::Record&) { return true; }
+  bool nextBatch(lil::recording::BatchUploadHeader&, uint8_t*, size_t, uint64_t&, uint32_t&, uint32_t&) { return false; }
+  bool acknowledgeBatch(uint8_t) { return true; }
   void anchor(uint64_t, uint32_t, uint32_t) {}
 };
 struct LiveCapture { EnvironmentalReading reading; uint64_t capturedMs; bool recording = false; };
@@ -183,6 +185,7 @@ class LiveAcquisition {
 inline void beginOtaBootGuard() {}
 inline void finishOtaBootGuard() {}
 inline bool otaBootPending() { return false; }
+inline bool otaAttemptPending() { return false; }
 inline bool confirmOtaBootAfterContact() { ++otaConfirmations; return true; }
 inline bool otaReplacesBattery = false;
 inline BatteryReading otaBattery{};

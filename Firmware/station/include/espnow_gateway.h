@@ -29,6 +29,7 @@ static_assert(sizeof(lil::protocol::TelemetryPacket) <= kStationReceiveCapacity 
 
 struct EspNowRxEvent {
   bool archiveReply = false;
+  bool batchRx = false;
   uint32_t generation = 0;
   uint32_t receivedAt = 0;
   uint8_t sourceMac[6]{};
@@ -51,11 +52,18 @@ struct EspNowArchiveEvent {
   uint8_t sourceMac[6]{};
   uint32_t generation = 0;
   uint32_t sequence = 0;
+  bool isBatch = false;
   lil::recording::Upload recording{};
+  lil::recording::BatchUploadHeader batchHeader{};
+  uint16_t batchBytes = 0;
 };
 
 class EspNowGateway {
  public:
+  static constexpr size_t kBatchWireCapacity =
+      sizeof(lil::protocol::PacketHeader) +
+      sizeof(lil::recording::BatchUploadHeader) +
+      lil::recording::kMaxBatchPayloadBytes;
   bool begin(SensorRegistry& registry, ThingSpeakService& thingSpeak,
              WifiService& wifi);
   void pauseForReset();
@@ -84,9 +92,10 @@ class EspNowGateway {
   [[gnu::noinline]] void handleTelemetry(const EspNowRxEvent& event);
   void persist(const EspNowPersistenceEvent& event);
   void persistArchive(const EspNowArchiveEvent& event);
-  void sendResponse(const uint8_t mac[6], const void* packet, size_t size);
+  void sendResponse(const uint8_t mac[6], const void* packet, size_t size,
+                    int8_t rssi = 0, bool forceLowRate = false);
   bool pruneObsoletePeers();
-  bool ensurePeer(const uint8_t mac[6]);
+  bool ensurePeer(const uint8_t mac[6], int8_t rssi = 0, bool forceLowRate = false);
 
   static std::atomic<EspNowGateway*> instance_;
   SensorRegistry* registry_ = nullptr;
@@ -107,9 +116,21 @@ class EspNowGateway {
   std::atomic<uint32_t> invalidPackets_{0};
   std::atomic<uint32_t> droppedPackets_{0};
   std::atomic<bool> pausedForReset_{false};
-  uint64_t peerCache_[ESP_NOW_MAX_TOTAL_PEER_NUM]{};
+  struct PeerEntry {
+    uint64_t macKey = 0;
+    uint8_t rateTier = 0xFF;  // 0: 1M_L, 1: 6M, 2: 12M, 3: 24M, 0xFF: unset
+    uint8_t successStreak = 0;
+    uint8_t lowRateCooldown = 0;
+  };
+  PeerEntry peerCache_[ESP_NOW_MAX_TOTAL_PEER_NUM]{};
   size_t peerCacheCount_ = 0;
+  uint64_t lastSendMacKey_ = 0;
+  std::atomic<bool> lastSendFailed_{false};
   std::unique_ptr<uint8_t[]> otaWireBuffer_;
+  uint8_t* batchRxBuffer_ = nullptr;
+  std::atomic<bool> batchRxBusy_{false};
+  uint8_t* batchPersistBuffer_ = nullptr;
+  std::atomic<bool> batchPersistBusy_{false};
 };
 
 }  // namespace station

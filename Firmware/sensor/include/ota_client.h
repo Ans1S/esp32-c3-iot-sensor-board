@@ -9,6 +9,9 @@ bool confirmOtaBootAfterContact();
 class EspNowTransport;
 void beginOtaBootGuard();
 bool otaBootPending();
+// True when an unconfirmed trial boot or a recorded OTA attempt needs one
+// Op::Hello report even if the station did not flag an active update job.
+bool otaAttemptPending();
 void finishOtaBootGuard();
 void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
               AdcReader& adc, BatteryReading& battery);

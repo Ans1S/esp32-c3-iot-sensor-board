@@ -17,6 +17,9 @@ class RecordingArchive {
  public:
   bool begin();
   bool append(const uint8_t mac[6], const lil::recording::Upload& upload);
+  // Durably append a contiguous batch of compact records with one fsync.
+  bool appendBatch(const uint8_t mac[6], const lil::recording::BatchUploadHeader& header,
+                   const uint8_t* packedRecords, size_t packedBytes);
   std::vector<RecordingInfo> list(const uint8_t mac[6]);
   // The entire output buffer is scratch space. Only the returned prefix is valid.
   size_t read(const uint8_t mac[6], uint64_t session, uint32_t& offset,
@@ -26,7 +29,11 @@ class RecordingArchive {
   size_t freeBytes() const;
  private:
   size_t freeBytesLocked() const;
+  size_t cachedFreeBytesLocked() const;
   SemaphoreHandle_t mutex_ = nullptr;
+  mutable size_t cachedFreeBytes_ = 0;
+  mutable uint32_t cachedFreeEpoch_ = 0;
+  mutable bool cachedFreeValid_ = false;
 };
 extern RecordingArchive recordingArchive;
 }  // namespace station

@@ -91,7 +91,7 @@ class EspNowTransport {
   bool ensurePeer(const uint8_t mac[6]);
   bool setChannelCached(uint8_t channel);
   void setTxPowerCached(int8_t txPowerQuarterDbm);
-  void setPeerRate(const uint8_t mac[6], bool highRate);
+  void setPeerRate(const uint8_t mac[6], uint8_t rateTier);
 
   static std::atomic<EspNowTransport*> instance_;
   // The callback fills every field and FreeRTOS copies the entire event.
@@ -138,9 +138,11 @@ class EspNowTransport {
   int8_t baseTxPower_ = 52;
   int8_t otaTxPower_ = 0;
   uint8_t recordingFailures_ = 0;
-  bool peerHighRate_ = false;
+  uint8_t peerRateTier_ = 0xFF;  // 0: 1M_L, 1: 6M, 2: 12M, 0xFF: unset
   bool otaLowRate_ = false;
   bool recordingLowRate_ = false;
+  uint8_t otaHighRateStreak_ = 0;
+  uint8_t recordingHighRateStreak_ = 0;
   uint8_t ratedPeerMac_[6]{};
   PreparedTelemetry prepared_{};
 

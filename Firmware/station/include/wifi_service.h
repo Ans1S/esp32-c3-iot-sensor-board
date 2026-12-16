@@ -60,6 +60,7 @@ class WifiService {
   uint8_t stationMac_[6]{};
   char apSsid_[sizeof("W-Charger-000000")]{};
   uint32_t lastReconnectAttemptMs_ = 0;
+  uint32_t reconnectBackoffMs_ = 10000;
   uint32_t lastMdnsAttemptMs_ = 0;
   uint32_t lastRecoveryAttemptMs_ = 0;
   uint32_t disconnectedSinceMs_ = 0;

@@ -23,9 +23,17 @@ namespace {
 constexpr size_t kReceiveQueueSize = 64;
 constexpr size_t kPersistenceQueueSize = 64;
 constexpr TickType_t kResponseCompletionWait = pdMS_TO_TICKS(80);
-// 1052-byte ESP-NOW v2.0 OTA frames at 1 Mbps take ~9 ms per air attempt;
-// allow additional MAC-retry headroom under Wi-Fi AP/STA contention.
+// Adaptive per-peer station TX rates: strong indoor links use 6/12/24 Mbps OFDM
+// (cutting C3 RX time and OTA downlink airtime 5-12x) with immediate 1 Mbps
+// fallback on weak RSSI, retries, or MAC failures.
 constexpr TickType_t kLargeResponseCompletionWait = pdMS_TO_TICKS(180);
+constexpr int8_t kStationWeakRssiDbm = -80;
+constexpr int8_t kStationMediumRssiDbm = -70;
+constexpr int8_t kStationStrongRssiDbm = -62;
+
+inline void bumpSingleWriterCounter(std::atomic<uint32_t>& counter) {
+  counter.store(counter.load(std::memory_order_relaxed) + 1U, std::memory_order_relaxed);
+}
 #ifdef ESP_PLATFORM
 constexpr TickType_t kOtaBusyWait = pdMS_TO_TICKS(25);
 #endif
@@ -36,7 +44,13 @@ constexpr uint32_t kSendStallRestartMs = 10000;
 bool supportedRequest(const uint8_t* data, size_t length) {
   using namespace lil::protocol;
   MessageType type;
-  if (length > kStationReceiveCapacity || !readPacketType(data, length, type)) return false;
+  if (!readPacketType(data, length, type)) return false;
+  if (type == lil::recording::kRecordBatchMessage) {
+    constexpr size_t kMinBatch =
+        sizeof(PacketHeader) + sizeof(lil::recording::BatchUploadHeader) + 32;
+    return length >= kMinBatch && length <= EspNowGateway::kBatchWireCapacity;
+  }
+  if (length > kStationReceiveCapacity) return false;
   if (type == MessageType::kTelemetry) {
     const size_t payloadSize = length - sizeof(PacketHeader);
     return payloadSize == sizeof(TelemetryPayload) || payloadSize == kLegacyTelemetryPayloadSize ||
@@ -57,12 +71,43 @@ bool EspNowGateway::begin(SensorRegistry& registry,
   wifi_ = &wifi;
   if (!recordingArchive.begin()) return false;
   receiveQueue_ = xQueueCreate(kReceiveQueueSize, sizeof(EspNowRxEvent));
+#ifdef ESP_PLATFORM
+  // Offload task-to-task persistence/archive queues (~23.3 KiB) to PSRAM to
+  // preserve internal SRAM for Wi-Fi, lwIP and mbedTLS, with internal fallback.
+  persistenceQueue_ = xQueueCreateWithCaps(
+      kPersistenceQueueSize, sizeof(EspNowPersistenceEvent),
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!persistenceQueue_) {
+    persistenceQueue_ =
+        xQueueCreate(kPersistenceQueueSize, sizeof(EspNowPersistenceEvent));
+  }
+  archiveQueue_ = xQueueCreateWithCaps(
+      8, sizeof(EspNowArchiveEvent), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!archiveQueue_) {
+    archiveQueue_ = xQueueCreate(8, sizeof(EspNowArchiveEvent));
+  }
+#else
   persistenceQueue_ =
       xQueueCreate(kPersistenceQueueSize, sizeof(EspNowPersistenceEvent));
   archiveQueue_ = xQueueCreate(8, sizeof(EspNowArchiveEvent));
+#endif
   if (receiveQueue_ == nullptr || persistenceQueue_ == nullptr || archiveQueue_ == nullptr) {
     return false;
   }
+#ifdef ESP_PLATFORM
+  batchRxBuffer_ = static_cast<uint8_t*>(
+      heap_caps_malloc(kBatchWireCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!batchRxBuffer_) {
+    batchRxBuffer_ = static_cast<uint8_t*>(
+        heap_caps_malloc(kBatchWireCapacity, MALLOC_CAP_8BIT));
+  }
+  batchPersistBuffer_ = static_cast<uint8_t*>(
+      heap_caps_malloc(lil::recording::kMaxBatchPayloadBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!batchPersistBuffer_) {
+    batchPersistBuffer_ = static_cast<uint8_t*>(
+        heap_caps_malloc(lil::recording::kMaxBatchPayloadBytes, MALLOC_CAP_8BIT));
+  }
+#endif
 
   pausedForReset_.store(true, std::memory_order_release);
   if (esp_now_init() != ESP_OK ||
@@ -81,7 +126,9 @@ bool EspNowGateway::begin(SensorRegistry& registry,
                               &archiveTask_, 1) != pdPASS) {
     return false;
   }
-  if (xTaskCreatePinnedToCore(taskEntry, "espnow-gateway", 6144, this, 3,
+  // Keep espnow-gateway above lwIP tiT (18) and below sys_evt (20)/wifi (23)
+  // so browser HTTP/TLS traffic never delays battery-sensor replies.
+  if (xTaskCreatePinnedToCore(taskEntry, "espnow-gateway", 6144, this, 19,
                               &task_, 0) != pdPASS) return false;
 #else
   if (xTaskCreate(persistenceTaskEntry, "telemetry-store", 6144, this, 1,
@@ -113,12 +160,27 @@ void EspNowGateway::receiveCallback(const esp_now_recv_info_t* info,
     return;
   }
 
-  EspNowRxEvent event;
-  const time_t now = time(nullptr);
-  event.receivedAt = now >= 1577836800 ? static_cast<uint32_t>(now) : 0;
+  EspNowRxEvent event{};
+  event.receivedAt = 0;
   memcpy(event.sourceMac, info->src_addr, sizeof(event.sourceMac));
   event.rssi = info->rx_ctrl != nullptr ? info->rx_ctrl->rssi : 0;
   event.length = static_cast<uint16_t>(length);
+  const auto msgType = static_cast<lil::protocol::MessageType>(
+      data[offsetof(lil::protocol::PacketHeader, type)]);
+  if (msgType == lil::recording::kRecordBatchMessage) {
+    if (!self->batchRxBuffer_ ||
+        self->batchRxBusy_.exchange(true, std::memory_order_acq_rel)) {
+      self->droppedPackets_.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    memcpy(self->batchRxBuffer_, data, event.length);
+    event.batchRx = true;
+    if (xQueueSend(self->receiveQueue_, &event, 0) != pdTRUE) {
+      self->batchRxBusy_.store(false, std::memory_order_release);
+      self->droppedPackets_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return;
+  }
   memcpy(event.data, data, event.length);
   if (xQueueSend(self->receiveQueue_, &event, 0) != pdTRUE) {
     self->droppedPackets_.fetch_add(1, std::memory_order_relaxed);
@@ -132,6 +194,7 @@ void EspNowGateway::sendCallback(const wifi_tx_info_t* info,
   if (self) {
     if (status != ESP_NOW_SEND_SUCCESS) {
       self->replyMacFailures_.fetch_add(1, std::memory_order_relaxed);
+      self->lastSendFailed_.store(true, std::memory_order_release);
     }
     self->sendGuard_.complete();
     xTaskNotifyGive(self->task_);
@@ -151,6 +214,7 @@ void EspNowGateway::archiveTaskEntry(void* context) {
   (void)esp_task_wdt_add(nullptr);
 #endif
   EspNowArchiveEvent event{};
+  uint8_t burstCount = 0;
   for (;;) {
 #ifdef ESP_PLATFORM
     (void)esp_task_wdt_reset();
@@ -162,9 +226,14 @@ void EspNowGateway::archiveTaskEntry(void* context) {
       if (!gateway->pausedForReset_.load(std::memory_order_acquire)) {
         gateway->persistArchive(event);
       }
-      // Archive replay gets a separate bounded queue and yields between writes;
-      // it cannot evict BME telemetry from the normal persistence queue.
-      vTaskDelay(pdMS_TO_TICKS(1));
+      // Yield cooperatively every 8 records instead of sleeping 1 ms per row.
+      if ((++burstCount & 7U) == 0U) {
+        vTaskDelay(pdMS_TO_TICKS(1));
+      } else {
+#ifdef ESP_PLATFORM
+        taskYIELD();
+#endif
+      }
     }
   }
 }
@@ -190,7 +259,7 @@ void EspNowGateway::taskLoop() {
     }
     // There is no safe way to correlate a late callback with a newer frame.
     // Flush buffered history and serialize against flash writes before restart.
-    if (sendGuard_.stalled(millis(), kSendStallRestartMs)) {
+    if (sendGuard_.pending() && sendGuard_.stalled(millis(), kSendStallRestartMs)) {
       Serial.println("[ESP-NOW] Send callback stalled; restarting station");
       registry_->flushAllHistory();
       FilesystemGuard fsGuard;
@@ -220,18 +289,43 @@ void EspNowGateway::persistenceTaskLoop() {
 }
 
 void EspNowGateway::persistArchive(const EspNowArchiveEvent& event) {
-    if (pausedForReset_.load(std::memory_order_acquire)) return;
+    auto releaseBatch = [&]() {
+      if (event.isBatch) batchPersistBusy_.store(false, std::memory_order_release);
+    };
+    if (pausedForReset_.load(std::memory_order_acquire)) { releaseBatch(); return; }
     uint32_t generation;
-    if (!registry_->provisioned(event.sourceMac, &generation) || generation != event.generation) return;
-    if (pausedForReset_.load(std::memory_order_acquire)) return;
+    if (!registry_->provisioned(event.sourceMac, &generation) || generation != event.generation) {
+      releaseBatch();
+      return;
+    }
+    if (pausedForReset_.load(std::memory_order_acquire)) { releaseBatch(); return; }
     lil::recording::AckPacket ack{};
-    const auto& record = event.recording.record;
-    constexpr size_t identityBytes = offsetof(lil::recording::Ack, recordCrc);
-    static_assert(identityBytes == offsetof(lil::recording::Record, type) &&
-                  offsetof(lil::recording::Ack, sampleMs) == offsetof(lil::recording::Record, sampleMs));
-    memcpy(static_cast<void*>(&ack.payload), &record, identityBytes);
-    ack.payload.recordCrc = lil::recording::checksum(record);
-    ack.payload.stored = recordingArchive.append(event.sourceMac, event.recording);
+    if (event.isBatch) {
+      const size_t width = event.batchHeader.recordWidth;
+      const size_t count = event.batchHeader.recordCount;
+      const uint8_t* lastRow =
+          (batchPersistBuffer_ && count > 0 && size_t(event.batchBytes) == count * width)
+              ? (batchPersistBuffer_ + (count - 1) * width)
+              : nullptr;
+      bool stored = false;
+      if (lastRow) {
+        constexpr size_t identityBytes = offsetof(lil::recording::Ack, recordCrc);
+        memcpy(static_cast<void*>(&ack.payload), lastRow, identityBytes);
+        memcpy(&ack.payload.recordCrc, lastRow + width - sizeof(uint32_t), sizeof(uint32_t));
+        stored = recordingArchive.appendBatch(
+            event.sourceMac, event.batchHeader, batchPersistBuffer_, event.batchBytes);
+      }
+      releaseBatch();
+      ack.payload.stored = stored ? 1U : 0U;
+    } else {
+      const auto& record = event.recording.record;
+      constexpr size_t identityBytes = offsetof(lil::recording::Ack, recordCrc);
+      static_assert(identityBytes == offsetof(lil::recording::Record, type) &&
+                    offsetof(lil::recording::Ack, sampleMs) == offsetof(lil::recording::Record, sampleMs));
+      memcpy(static_cast<void*>(&ack.payload), &record, identityBytes);
+      ack.payload.recordCrc = lil::recording::checksum(record);
+      ack.payload.stored = recordingArchive.append(event.sourceMac, event.recording);
+    }
     if (pausedForReset_.load(std::memory_order_acquire)) return;
     lil::protocol::finalize(ack, lil::recording::kAckMessage, event.sequence);
     EspNowRxEvent reply;
@@ -271,6 +365,10 @@ void EspNowGateway::handle(const EspNowRxEvent& event) {
   // The callback has checked the header shape and exact size for this type.
   // Dispatch into out-of-line helpers so mutually exclusive packet buffers do
   // not stack-accumulate on the latency-sensitive gateway task.
+  if (event.batchRx) {
+    handleRecording(event, lil::recording::kRecordBatchMessage);
+    return;
+  }
   const auto type = static_cast<lil::protocol::MessageType>(
       event.data[offsetof(lil::protocol::PacketHeader, type)]);
   if (event.archiveReply || type == lil::recording::kStatusMessage ||
@@ -290,9 +388,47 @@ void EspNowGateway::handleRecording(const EspNowRxEvent& event,
   using namespace lil::recording;
   uint32_t generation;
   if (!registry_->provisioned(event.sourceMac, &generation)) return;
+  if (event.batchRx) {
+    const uint8_t* raw = batchRxBuffer_;
+    const size_t len = event.length;
+    constexpr size_t headerBytes = sizeof(lil::protocol::PacketHeader);
+    constexpr size_t batchHdrBytes = sizeof(BatchUploadHeader);
+    bool enqueued = false;
+    if (raw && len >= headerBytes + batchHdrBytes + 32 &&
+        lil::protocol::validatePacket(raw, len, kRecordBatchMessage, len - headerBytes)) {
+      BatchUploadHeader bh{};
+      memcpy(&bh, raw + headerBytes, batchHdrBytes);
+      const size_t packedBytes = len - headerBytes - batchHdrBytes;
+      if (bh.recordCount > 0 && bh.recordCount <= kMaxBatchRecords &&
+          bh.recordWidth == size(bh.type) && bh.recordWidth > 0 &&
+          packedBytes == size_t(bh.recordCount) * bh.recordWidth &&
+          packedBytes <= kMaxBatchPayloadBytes &&
+          batchPersistBuffer_ &&
+          !batchPersistBusy_.exchange(true, std::memory_order_acq_rel)) {
+        memcpy(batchPersistBuffer_, raw + headerBytes + batchHdrBytes, packedBytes);
+        EspNowArchiveEvent persistence{};
+        persistence.isBatch = true;
+        persistence.generation = generation;
+        memcpy(&persistence.sequence, raw + offsetof(lil::protocol::PacketHeader, sequence),
+               sizeof(persistence.sequence));
+        memcpy(persistence.sourceMac, event.sourceMac, 6);
+        persistence.batchHeader = bh;
+        persistence.batchBytes = static_cast<uint16_t>(packedBytes);
+        if (xQueueSend(archiveQueue_, &persistence, 0) == pdTRUE) {
+          enqueued = true;
+        } else {
+          batchPersistBusy_.store(false, std::memory_order_release);
+          bumpSingleWriterCounter(persistenceDrops_);
+        }
+      }
+    }
+    batchRxBusy_.store(false, std::memory_order_release);
+    (void)enqueued;
+    return;
+  }
   if (event.archiveReply) {
     if (event.generation == generation && event.length == sizeof(AckPacket)) {
-      sendResponse(event.sourceMac, event.data, event.length);
+      sendResponse(event.sourceMac, event.data, event.length, event.rssi, false);
     }
     return;
   }
@@ -332,7 +468,7 @@ void EspNowGateway::handleRecording(const EspNowRxEvent& event,
         static_cast<uint32_t>(now.tv_usec) / 1000U;
   }
   lil::protocol::finalize(ack, kAckMessage, sequence);
-  sendResponse(event.sourceMac, &ack, sizeof(ack));
+  sendResponse(event.sourceMac, &ack, sizeof(ack), event.rssi, false);
 }
 
 void EspNowGateway::handleOta(const EspNowRxEvent& event) {
@@ -362,13 +498,13 @@ void EspNowGateway::handleOta(const EspNowRxEvent& event) {
       const size_t wireLen = otaService.respondWire(
           event.sourceMac, request, otaWireBuffer_.get(), sizeof(lil::ota::LargePacket));
       if (wireLen > 0) {
-        sendResponse(event.sourceMac, otaWireBuffer_.get(), wireLen);
+        sendResponse(event.sourceMac, otaWireBuffer_.get(), wireLen, event.rssi, false);
       }
       return;
     }
     lil::ota::Packet response{};
     if (otaService.respond(event.sourceMac, request, response)) {
-      sendResponse(event.sourceMac, &response, sizeof(response));
+      sendResponse(event.sourceMac, &response, sizeof(response), event.rssi, false);
     }
 }
 
@@ -418,7 +554,7 @@ void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
     droppedPackets_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
-  receivedPackets_.fetch_add(1, std::memory_order_relaxed);
+  bumpSingleWriterCounter(receivedPackets_);
 
   lil::protocol::ConfigResponsePacket response{};
   response.payload.revision = responseConfig.revision;
@@ -426,7 +562,16 @@ void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
   response.payload.requestSequence = sequence;
   // pendingFlags also contains station-internal handshake state. Only actual
   // protocol commands may cross the radio boundary.
-  response.payload.flags = responseConfig.pendingFlags & (kSensorCommandFlags | lil::protocol::kEnrollmentActive);
+  response.payload.flags = (responseConfig.pendingFlags & (kSensorCommandFlags | lil::protocol::kEnrollmentActive)) |
+                           lil::protocol::kStationOtaHintSupported;
+#ifdef ESP_PLATFORM
+  if (batchRxBuffer_ && batchPersistBuffer_) {
+    response.payload.flags |= lil::protocol::kStationRecordBatchSupported;
+  }
+#endif
+  if (responseConfig.provisioned && otaService.needsHello(event.sourceMac)) {
+    response.payload.flags |= lil::protocol::kOtaCheckRequested;
+  }
   if (wifi_->stationConnected() && !wifi_->networkScanInProgress()) {
     response.payload.flags |= lil::protocol::kStationChannelStable;
   }
@@ -443,7 +588,7 @@ void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
                           lil::protocol::MessageType::kConfigResponse,
                           sequence);
 
-  sendResponse(event.sourceMac, &response, sizeof(response));
+  sendResponse(event.sourceMac, &response, sizeof(response), event.rssi, duplicate);
 
   if (duplicate) return;
   const bool liveSensor = lil::protocol::isLiveSensor(telemetry.sensorType);
@@ -451,7 +596,8 @@ void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
       !(telemetry.flags & lil::protocol::kBatteryProtectionActive) &&
       !(registry_->normalHistory() && usesNormalHistory(telemetry));
   if (!liveTelemetry || registry_->needsPersistence(event.sourceMac)) {
-    persistence.receivedAt = event.receivedAt;
+    const time_t now = time(nullptr);
+    persistence.receivedAt = now >= 1577836800 ? static_cast<uint32_t>(now) : 0;
     memcpy(persistence.sourceMac, event.sourceMac,
            sizeof(persistence.sourceMac));
     persistence.rssi = event.rssi;
@@ -467,21 +613,35 @@ void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
   }
 }
 
-void EspNowGateway::sendResponse(const uint8_t mac[6], const void* packet, size_t size) {
+void EspNowGateway::sendResponse(const uint8_t mac[6], const void* packet,
+                                 size_t size, int8_t rssi, bool forceLowRate) {
   // If the preceding send outlived its wait, keep receiving and persisting
   // data. Sensors can retry a missing application ACK with the same sequence.
   if (sendGuard_.pending()) {
-    replyBusyDrops_.fetch_add(1, std::memory_order_relaxed);
+    bumpSingleWriterCounter(replyBusyDrops_);
     return;
   }
-  if (!ensurePeer(mac)) return;
+  if (lastSendFailed_.exchange(false, std::memory_order_acq_rel) && lastSendMacKey_ != 0) {
+    for (size_t i = 0; i < peerCacheCount_; ++i) {
+      if (peerCache_[i].macKey == lastSendMacKey_) {
+        peerCache_[i].successStreak = 0;
+        peerCache_[i].lowRateCooldown = 4;
+        break;
+      }
+    }
+  }
+  if (!ensurePeer(mac, rssi, forceLowRate)) return;
+  uint64_t macKey = 0;
+  memcpy(&macKey, mac, 6);
+  lastSendMacKey_ = macKey;
+  lastSendFailed_.store(false, std::memory_order_release);
   ulTaskNotifyTake(pdTRUE, 0);
   sendGuard_.start(millis());
   esp_err_t sendErr = esp_now_send(mac, static_cast<const uint8_t*>(packet), size);
   if (sendErr == ESP_ERR_ESPNOW_NOT_FOUND) {
     // Peer cache became stale; refresh the ESP-NOW peer entry and retry once.
     peerCacheCount_ = 0;
-    if (ensurePeer(mac)) {
+    if (ensurePeer(mac, rssi, forceLowRate)) {
       sendErr = esp_now_send(mac, static_cast<const uint8_t*>(packet), size);
     }
   }
@@ -494,7 +654,7 @@ void EspNowGateway::sendResponse(const uint8_t mac[6], const void* packet, size_
   if (sendErr != ESP_OK) {
     sendGuard_.complete();
     peerCacheCount_ = 0;
-    peerFailures_.fetch_add(1, std::memory_order_relaxed);
+    bumpSingleWriterCounter(peerFailures_);
     return;
   }
   // Normally finish the reply before enqueueing flash work. A stale task
@@ -507,6 +667,21 @@ void EspNowGateway::sendResponse(const uint8_t mac[6], const void* packet, size_
     const TickType_t elapsed = xTaskGetTickCount() - started;
     if (elapsed >= completionWait) break;
     ulTaskNotifyTake(pdTRUE, completionWait - elapsed);
+  }
+  if (!sendGuard_.pending()) {
+    const bool failed = lastSendFailed_.exchange(false, std::memory_order_acq_rel);
+    for (size_t i = 0; i < peerCacheCount_; ++i) {
+      if (peerCache_[i].macKey == macKey) {
+        if (failed) {
+          peerCache_[i].successStreak = 0;
+          peerCache_[i].lowRateCooldown = 4;
+        } else {
+          if (peerCache_[i].lowRateCooldown > 0) --peerCache_[i].lowRateCooldown;
+          else if (peerCache_[i].successStreak < 8) ++peerCache_[i].successStreak;
+        }
+        break;
+      }
+    }
   }
 }
 
@@ -528,31 +703,72 @@ void EspNowGateway::sendResponse(const uint8_t mac[6], const void* packet, size_
   return true;
 }
 
-bool EspNowGateway::ensurePeer(const uint8_t mac[6]) {
+bool EspNowGateway::ensurePeer(const uint8_t mac[6], int8_t rssi,
+                               bool forceLowRate) {
   uint64_t macKey = 0;
   memcpy(&macKey, mac, 6);
+  PeerEntry* entry = nullptr;
   for (size_t i = 0; i < peerCacheCount_; ++i) {
-    if (peerCache_[i] == macKey) {
+    if (peerCache_[i].macKey == macKey) {
       // OTA and recording bursts usually address the same peer repeatedly.
       if (i) std::swap(peerCache_[0], peerCache_[i]);
-      return true;
+      entry = &peerCache_[0];
+      break;
     }
   }
-  if (!esp_now_is_peer_exist(mac)) {
-    esp_now_peer_info_t peer{};
-    memcpy(peer.peer_addr, mac, 6);
-    peer.channel = 0;  // Follow the current channel and retain the default reply rate.
-    peer.ifidx = WIFI_IF_STA;
-    esp_err_t result = esp_now_add_peer(&peer);
-    if (result == ESP_ERR_ESPNOW_FULL && pruneObsoletePeers()) {
-      result = esp_now_add_peer(&peer);
+  if (!entry) {
+    if (!esp_now_is_peer_exist(mac)) {
+      esp_now_peer_info_t peer{};
+      memcpy(peer.peer_addr, mac, 6);
+      peer.channel = 0;  // Follow the current channel.
+      peer.ifidx = WIFI_IF_STA;
+      esp_err_t result = esp_now_add_peer(&peer);
+      if (result == ESP_ERR_ESPNOW_FULL && pruneObsoletePeers()) {
+        result = esp_now_add_peer(&peer);
+      }
+      if (result != ESP_OK && result != ESP_ERR_ESPNOW_EXIST) {
+        bumpSingleWriterCounter(peerFailures_);
+        return false;
+      }
     }
-    if (result != ESP_OK && result != ESP_ERR_ESPNOW_EXIST) {
-      peerFailures_.fetch_add(1, std::memory_order_relaxed);
-      return false;
+    if (peerCacheCount_ < ESP_NOW_MAX_TOTAL_PEER_NUM) {
+      peerCache_[peerCacheCount_] = PeerEntry{macKey, 0xFF, 0, 0};
+      entry = &peerCache_[peerCacheCount_++];
     }
   }
-  if (peerCacheCount_ < ESP_NOW_MAX_TOTAL_PEER_NUM) peerCache_[peerCacheCount_++] = macKey;
+#ifdef ESP_PLATFORM
+  if (entry) {
+    uint8_t desiredTier = 0;
+    if (!forceLowRate && entry->lowRateCooldown == 0 && rssi != 0) {
+      if (rssi > kStationStrongRssiDbm && entry->successStreak >= 4) {
+        desiredTier = 3;  // 24 Mbps OFDM
+      } else if (rssi > kStationMediumRssiDbm) {
+        desiredTier = 2;  // 12 Mbps OFDM
+      } else if (rssi > kStationWeakRssiDbm) {
+        desiredTier = 1;  // 6 Mbps OFDM
+      }
+    } else if (!forceLowRate && entry->lowRateCooldown == 0 && rssi == 0 &&
+               entry->rateTier != 0xFF) {
+      // Keep the current rate when an internal archive ACK carries no RSSI.
+      desiredTier = entry->rateTier;
+    }
+    if (entry->rateTier != desiredTier) {
+      esp_now_rate_config_t cfg{};
+      cfg.phymode = desiredTier == 0 ? WIFI_PHY_MODE_11B : WIFI_PHY_MODE_11G;
+      cfg.rate = desiredTier == 3 ? WIFI_PHY_RATE_24M :
+                 desiredTier == 2 ? WIFI_PHY_RATE_12M :
+                 desiredTier == 1 ? WIFI_PHY_RATE_6M : WIFI_PHY_RATE_1M_L;
+      cfg.ersu = false;
+      cfg.dcm = false;
+      if (esp_now_set_peer_rate_config(mac, &cfg) == ESP_OK) {
+        entry->rateTier = desiredTier;
+      }
+    }
+  }
+#else
+  (void)rssi;
+  (void)forceLowRate;
+#endif
   return true;
 }
 

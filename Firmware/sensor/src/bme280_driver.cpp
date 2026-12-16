@@ -5,11 +5,30 @@
 #include <Wire.h>
 #include <math.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include <esp_attr.h>
+#endif
+#include "float_bits.h"
+#include "lil_protocol.h"
 #include "measurement_budget.h"
 #include <sensor_log.h>
 
 namespace sensor {
 namespace {
+#ifdef ESP_PLATFORM
+constexpr uint32_t kRtcBme280CalibMagic = 0x424D4331UL;  // "BMC1"
+struct RtcBme280Calib {
+  uint32_t magic;
+  uint8_t address;
+  uint8_t chipId;
+  uint8_t trim[26];
+  uint8_t humidity[7];
+  uint8_t repeated;
+  uint32_t crc;
+};
+RTC_DATA_ATTR RtcBme280Calib rtcBme280Calib{};
+#endif
+
 uint16_t little16(const uint8_t* b) { return uint16_t(b[0]) | (uint16_t(b[1]) << 8); }
 // Exact IEEE-754 power-of-two scaling via exponent adjustment avoids software
 // double multiplications (__muldf3) on FPU-less RV32IMC while preserving every
@@ -76,20 +95,47 @@ bool Bme280Driver::begin(uint8_t address) {
   measurementWaitUs(3000); // Reset/NVM copy must finish before reading trims.
   if (!waitReady(100)) return false;
 
-  uint8_t trim[26], humidity[7], check[26];
+  uint8_t trim[26]{}, humidity[7]{}, check[26];
   const uint8_t trimSize = isBmp280_ ? 24 : 26;
-  // I2C has no CRC. Check transfer success and consistency of NVM blocks.
-  if (!readBytes(0x88, trim, trimSize) || !readBytes(0x88, check, trimSize) ||
-      memcmp(trim, check, trimSize) != 0) {
-    SENSOR_LOG_PRINTLN("[BME280] Calibration transfer failed or repeated reads disagree");
-    return false;
+  bool calibLoadedFromRtc = false;
+#ifdef ESP_PLATFORM
+  if (rtcBme280Calib.magic == kRtcBme280CalibMagic &&
+      rtcBme280Calib.address == address && rtcBme280Calib.chipId == id &&
+      !rtcBme280Calib.repeated &&
+      rtcBme280Calib.crc == lil::protocol::crc32(
+          reinterpret_cast<const uint8_t*>(&rtcBme280Calib),
+          offsetof(RtcBme280Calib, crc))) {
+    // Spot-check T1 (2 bytes) to detect a swapped module without re-reading
+    // all 66 bytes of immutable factory NVM trims twice at 100 kHz.
+    uint8_t t1Check[2];
+    if (readBytes(0x88, t1Check, 2) &&
+        t1Check[0] == rtcBme280Calib.trim[0] &&
+        t1Check[1] == rtcBme280Calib.trim[1]) {
+      memcpy(trim, rtcBme280Calib.trim, trimSize);
+      if (!isBmp280_) memcpy(humidity, rtcBme280Calib.humidity, sizeof(humidity));
+      repeatedCalibration_ = false;
+      calibLoadedFromRtc = true;
+    } else {
+      rtcBme280Calib.magic = 0;
+    }
   }
-  if (!isBmp280_ &&
-      (!readBytes(0xE1, humidity, sizeof(humidity)) ||
-       !readBytes(0xE1, check, sizeof(humidity)) ||
-       memcmp(humidity, check, sizeof(humidity)) != 0)) {
-    SENSOR_LOG_PRINTLN("[BME280] Humidity calibration transfer failed or repeated reads disagree");
-    return false;
+#endif
+  if (!calibLoadedFromRtc) {
+    // I2C has no CRC. Check transfer success and consistency of NVM blocks.
+    if (!readBytes(0x88, trim, trimSize) || !readBytes(0x88, check, trimSize) ||
+        memcmp(trim, check, trimSize) != 0) {
+      SENSOR_LOG_PRINTLN("[BME280] Calibration transfer failed or repeated reads disagree");
+      return false;
+    }
+    if (!isBmp280_ &&
+        (!readBytes(0xE1, humidity, sizeof(humidity)) ||
+         !readBytes(0xE1, check, sizeof(humidity)) ||
+         memcmp(humidity, check, sizeof(humidity)) != 0)) {
+      SENSOR_LOG_PRINTLN("[BME280] Humidity calibration transfer failed or repeated reads disagree");
+      return false;
+    }
+    repeatedCalibration_ = memcmp(trim, trim + 2, trimSize - 2) == 0 &&
+                           (isBmp280_ || memcmp(humidity, trim, sizeof(humidity)) == 0);
   }
   t1_ = little16(trim); t2_ = static_cast<int16_t>(little16(trim + 2));
   t3_ = static_cast<int16_t>(little16(trim + 4)); p1_ = little16(trim + 6);
@@ -97,10 +143,20 @@ bool Bme280Driver::begin(uint8_t address) {
     SENSOR_LOG_PRINTF("[BME280] Invalid calibration: T1=%u P1=%u\n", t1_, p1_);
     return false;
   }
-  // A module returned one repeated 16-bit word across both complete trim
-  // blocks, identically on every read. Such data can yield in-range pressure.
-  repeatedCalibration_ = memcmp(trim, trim + 2, trimSize - 2) == 0 &&
-                         (isBmp280_ || memcmp(humidity, trim, sizeof(humidity)) == 0);
+#ifdef ESP_PLATFORM
+  if (!calibLoadedFromRtc && !repeatedCalibration_) {
+    rtcBme280Calib.magic = 0;
+    rtcBme280Calib.address = address;
+    rtcBme280Calib.chipId = id;
+    memcpy(rtcBme280Calib.trim, trim, trimSize);
+    if (!isBmp280_) memcpy(rtcBme280Calib.humidity, humidity, sizeof(humidity));
+    rtcBme280Calib.repeated = 0;
+    rtcBme280Calib.crc = lil::protocol::crc32(
+        reinterpret_cast<const uint8_t*>(&rtcBme280Calib),
+        offsetof(RtcBme280Calib, crc));
+    rtcBme280Calib.magic = kRtcBme280CalibMagic;
+  }
+#endif
   for (unsigned i = 0; i < 8; ++i) p_[i] = static_cast<int16_t>(little16(trim + 8 + 2*i));
   if (!isBmp280_) {
     h1_ = trim[25]; h2_ = static_cast<int16_t>(little16(humidity)); h3_ = humidity[2];
@@ -111,16 +167,17 @@ bool Bme280Driver::begin(uint8_t address) {
   }
 
   // Configure while asleep; ctrl_hum only takes effect after ctrl_meas (BME280).
-  // Do not start a redundant conversion during initialization.
-  static constexpr uint8_t config[][2] = {{0xF2, 1}, {0xF5, 0}, {0xF4, 0x24}};
-  for (size_t idx = isBmp280_ ? 1 : 0; idx < 3; ++idx) {
-    const auto& entry = config[idx];
-    uint8_t actual;
-    if (!write8(entry[0], entry[1]) || !readBytes(entry[0], &actual, 1))
+  // Verify all configuration registers in one contiguous burst readback.
+  if (isBmp280_) {
+    uint8_t actual[2];
+    if (!write8(0xF5, 0x00) || !write8(0xF4, 0x24) ||
+        !readBytes(0xF4, actual, 2) || actual[0] != 0x24 || actual[1] != 0x00) {
       return false;
-    if (actual != entry[1]) {
-      SENSOR_LOG_PRINTF("[BME280] Configuration mismatch: reg=0x%02X expected=0x%02X actual=0x%02X\n",
-                        entry[0], entry[1], actual);
+    }
+  } else {
+    uint8_t actual[4];
+    if (!write8(0xF2, 0x01) || !write8(0xF5, 0x00) || !write8(0xF4, 0x24) ||
+        !readBytes(0xF2, actual, 4) || actual[0] != 0x01 || actual[2] != 0x24 || actual[3] != 0x00) {
       return false;
     }
   }
@@ -190,8 +247,11 @@ EnvironmentalReading Bme280Driver::read() {
     if (!isfinite(h)) return reading;
     reading.humidityPercent = constrain(h, 0.0, 100.0);
   }
-  reading.valid = reading.temperatureC >= -40 && reading.temperatureC <= 85 &&
-      reading.pressureHpa >= 300 && reading.pressureHpa <= 1100;
+  reading.valid = lil::protocol::floatInRange(reading.temperatureC, -40.0F, 85.0F) &&
+                  lil::protocol::floatInRange(reading.pressureHpa, 300.0F, 1100.0F);
+#ifdef ESP_PLATFORM
+  if (!reading.valid) rtcBme280Calib.magic = 0;
+#endif
   if (reading.valid) {
     reading.capabilities = lil::protocol::kTemperature | lil::protocol::kPressure |
                            (isBmp280_ ? uint16_t(0) : static_cast<uint16_t>(lil::protocol::kHumidity));

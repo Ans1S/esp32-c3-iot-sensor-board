@@ -516,6 +516,13 @@ struct LiveModeState {
     collect();
     if (recordings.recording()) recordings.stop();
   };
+#ifdef ESP_PLATFORM
+  uint8_t syncBurstCount = 0;
+  bool stationSupportsBatch = false;
+  bool batchFallbackActive = false;
+  std::unique_ptr<uint8_t[]> batchWireBuf;
+#endif
+  bool firstHeartbeat = true;
   for (;;) {
     const uint32_t currentPresses = acquisition.presses();
     if (handledPresses != currentPresses) {
@@ -559,8 +566,15 @@ struct LiveModeState {
         }
       }
     }
+    // Scale idle keepalive heartbeats to the configured interval (capped at
+    // 60 s) when not recording or syncing, avoiding 720 Wi-Fi cold starts/hr.
+    const bool liveIdle = !recordings.recording() && !recordings.pendingSync();
+    const uint32_t heartbeatMs = liveIdle
+        ? constrain(runtimeConfig.sleepSeconds * 1000UL, 5000UL, 60000UL)
+        : 5000UL;
     if (radioBackoff.ready(now) &&
-        (haveLatest || now - lastTelemetry >= 5000)) {
+        (firstHeartbeat || haveLatest || now - lastTelemetry >= heartbeatMs)) {
+      firstHeartbeat = false;
       if (!radioReady) radioReady = espNowTransport.begin();
       const bool recording = recordings.recording();
       const auto operatingMode = recording ? mode : lil::protocol::SensorOperatingMode::kEnergySaving;
@@ -613,6 +627,11 @@ struct LiveModeState {
       WCH_RADIO_BENCHMARK_FINISH(radioReady, outgoing, exchange);
       if (exchange.configReceived) {
         rtcState.lastStationRssi = exchange.stationRssi;
+#ifdef ESP_PLATFORM
+        stationSupportsBatch =
+            (exchange.config.flags & lil::protocol::kStationRecordBatchSupported) != 0;
+        if (stationSupportsBatch) batchFallbackActive = false;
+#endif
         // Confirm an OTA trial boot on first station contact even if a manual
         // recording is running or the periodic OTA check is not due yet.
         sensor::confirmOtaBootAfterContact();
@@ -636,7 +655,12 @@ struct LiveModeState {
             stopAcquisition();
             esp_restart();
           }
-          if (!recordings.recording() &&
+          const bool stationOtaHint =
+              (exchange.config.flags & lil::protocol::kStationOtaHintSupported) != 0;
+          const bool otaNeeded = !stationOtaHint ||
+              (exchange.config.flags & lil::protocol::kOtaCheckRequested) != 0 ||
+              sensor::otaAttemptPending();
+          if (!recordings.recording() && otaNeeded &&
               (sensor::otaBootPending() || millis() - lastOta >= 30000)) {
             lastOta = millis();
             acquisition.pauseNormal(true);
@@ -695,6 +719,43 @@ struct LiveModeState {
     }
     bool synchronizedRecord = false;
     if (radioReady && !recordings.recording() && syncBackoff.ready(now)) {
+#ifdef ESP_PLATFORM
+      bool batchAttempted = false;
+      if (stationSupportsBatch && !batchFallbackActive) {
+        constexpr size_t kHdrBytes = sizeof(lil::protocol::PacketHeader);
+        constexpr size_t kBatchHdrBytes = sizeof(lil::recording::BatchUploadHeader);
+        constexpr size_t kMaxWire = kHdrBytes + kBatchHdrBytes + lil::recording::kMaxBatchPayloadBytes;
+        if (!batchWireBuf) batchWireBuf.reset(new (std::nothrow) uint8_t[kMaxWire]);
+        if (batchWireBuf) {
+          lil::recording::BatchUploadHeader bh{};
+          uint64_t bSession = 0;
+          uint32_t bLastMs = 0, bLastCrc = 0;
+          if (recordings.nextBatch(bh, batchWireBuf.get() + kHdrBytes + kBatchHdrBytes,
+                                   lil::recording::kMaxBatchPayloadBytes,
+                                   bSession, bLastMs, bLastCrc)) {
+            batchAttempted = true;
+            const size_t payloadBytes = kBatchHdrBytes + size_t(bh.recordCount) * bh.recordWidth;
+            const size_t wireBytes = kHdrBytes + payloadBytes;
+            memcpy(batchWireBuf.get() + kHdrBytes, &bh, kBatchHdrBytes);
+            lil::protocol::finalizePacket(batchWireBuf.get(), wireBytes,
+                                          lil::recording::kRecordBatchMessage,
+                                          ++rtcState.sequence, payloadBytes);
+            lil::recording::Ack ack{};
+            if (espNowTransport.recordingExchange(runtimeConfig, batchWireBuf.get(), wireBytes,
+                                                  bSession, bLastMs, bLastCrc, ack) &&
+                ack.stored && recordings.acknowledgeBatch(bh.recordCount)) {
+              syncBackoff.clear();
+              synchronizedRecord = true;
+            } else {
+              // Fall back cleanly to single-record V5 frames on RF loss.
+              batchFallbackActive = true;
+              syncBackoff.wait(millis(), 1000);
+            }
+          }
+        }
+      }
+      if (!batchAttempted)
+#endif
       if (recordings.next(upload.payload)) {
         lil::protocol::finalize(upload, lil::recording::kRecordMessage, ++rtcState.sequence);
         lil::recording::Ack ack{}; const auto& record = upload.payload.record;
@@ -732,9 +793,9 @@ struct LiveModeState {
         const uint32_t batteryIntervalMs =
             SENSOR_LOW_BATTERY_PAUSE_MV > 0 ? 10000UL : 60000UL;
         const uint32_t telemetryRemaining =
-            wakeNow - lastTelemetry >= 5000UL
+            wakeNow - lastTelemetry >= heartbeatMs
                 ? 10UL
-                : 5000UL - (wakeNow - lastTelemetry);
+                : heartbeatMs - (wakeNow - lastTelemetry);
         const uint32_t batteryRemaining =
             wakeNow - lastBattery >= batteryIntervalMs
                 ? 10UL
@@ -745,7 +806,7 @@ struct LiveModeState {
         if (pendingSync) {
           sleepMs = min(sleepMs, syncBackoff.remainingMs(wakeNow));
         }
-        sleepMs = constrain(sleepMs, 10UL, 5000UL);
+        sleepMs = constrain(sleepMs, 10UL, batteryIntervalMs);
         // GPIO9 can wake from light sleep, but not from C3 deep sleep. This path
         // exists only for manual live sensors; BME deep-sleep cadence is unchanged.
 #ifdef ESP_PLATFORM
@@ -768,8 +829,21 @@ struct LiveModeState {
       }
       acquisition.pauseNormal(false);
     }
-    // Yield between successful transfers while avoiding a fixed 5 ms per record.
-    delay(synchronizedRecord ? 1 : 5);
+    // Yield cooperatively during archive replay instead of sleeping 1 ms per
+    // record (~20 s saved over a full 30-minute IMU upload).
+    if (synchronizedRecord) {
+#ifdef ESP_PLATFORM
+      if ((++syncBurstCount & 7U) == 0U) delay(1);
+      else taskYIELD();
+#else
+      delay(1);
+#endif
+    } else {
+#ifdef ESP_PLATFORM
+      syncBurstCount = 0;
+#endif
+      delay(5);
+    }
   }
 }
 
@@ -881,7 +955,12 @@ void recoverReportChannel(lil::protocol::TelemetryPacket& packet,
             espNowTransport.end();
             esp_restart();
           }
-          if (sensor::otaBootPending() || millis() - lastOta >= 30000UL) {
+          const bool stationOtaHint =
+              (exchange.config.flags & lil::protocol::kStationOtaHintSupported) != 0;
+          const bool otaNeeded = !stationOtaHint ||
+              (exchange.config.flags & lil::protocol::kOtaCheckRequested) != 0 ||
+              sensor::otaAttemptPending();
+          if (otaNeeded && (sensor::otaBootPending() || millis() - lastOta >= 30000UL)) {
             lastOta = millis();
             const auto batteryBeforeOta = battery;
             sensor::checkOta(espNowTransport, runtimeConfig, adcReader, battery);
@@ -958,7 +1037,12 @@ void recoverReportChannel(lil::protocol::TelemetryPacket& packet,
       // an interrupted update or reboot cannot lose updated settings.
       measurementChanged = applyStationConfig(exchange.config);
     }
-    if (exchange.configReceived && exchange.config.provisioned &&
+    const bool stationOtaHint =
+        (exchange.config.flags & lil::protocol::kStationOtaHintSupported) != 0;
+    const bool otaNeeded = !stationOtaHint ||
+        (exchange.config.flags & lil::protocol::kOtaCheckRequested) != 0 ||
+        sensor::otaAttemptPending();
+    if (otaNeeded && exchange.configReceived && exchange.config.provisioned &&
         sensor::hasStationAssignment(runtimeConfig) &&
         runtimeConfig.revision == exchange.config.revision &&
         memcmp(runtimeConfig.stationMac, exchange.config.stationMac, 6) == 0) {

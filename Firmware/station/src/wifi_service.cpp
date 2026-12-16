@@ -10,6 +10,7 @@ namespace station {
 
 namespace {
 constexpr uint32_t kReconnectIntervalMs = 10000;
+constexpr uint32_t kMaxReconnectIntervalMs = 60000;
 constexpr uint32_t kPortalReconnectIntervalMs = 30000;
 constexpr uint32_t kRecoveryPortalDelayMs = 30000;
 constexpr uint32_t kRecoveryRetryIntervalMs = 15000;
@@ -35,6 +36,7 @@ bool WifiService::begin(const StationConfig& config) {
   hasDisconnectedSince_ = false;
   lastStaChannel_ = 0;
   lastChannelPollMs_ = 0;
+  reconnectBackoffMs_ = kReconnectIntervalMs;
   if (esp_read_mac(stationMac_, ESP_MAC_WIFI_STA) != ESP_OK) return false;
   snprintf(apSsid_, sizeof(apSsid_), "W-Charger-%02X%02X%02X",
            stationMac_[3], stationMac_[4], stationMac_[5]);
@@ -46,6 +48,9 @@ bool WifiService::begin(const StationConfig& config) {
   // boot (the resulting panic is reported as an MMU/cache error).
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
+  // Pre-configure WIFI_PS_NONE before STA_START so Arduino's event handler
+  // cannot enable modem sleep during startup.
+  WiFi.setSleep(false);
   // Set hostname before enabling the STA interface so DHCP includes it.
   WiFi.setHostname(config_.hostname);
   const bool setupRequired = config_.wifiSsid[0] == '\0' ||
@@ -56,7 +61,7 @@ bool WifiService::begin(const StationConfig& config) {
     Serial.println("[WiFi] Radio mode could not be initialized");
     return false;
   }
-  WiFi.setSleep(false);  // The USB-powered station prioritizes ESP-NOW latency.
+  WiFi.setSleep(false);  // Confirm WIFI_PS_NONE after driver start.
 
   if (setupRequired) {
     if (!startSetupPortalAccessPoint()) {
@@ -124,6 +129,7 @@ void WifiService::loop() {
     hasDisconnectedSince_ = false;
     lastRecoveryAttemptMs_ = 0;
     hasRecoveryAttempt_ = false;
+    reconnectBackoffMs_ = kReconnectIntervalMs;
     if (!networkScanInProgress_) {
       const uint32_t nowMs = millis();
       if (lastStaChannel_.load(std::memory_order_relaxed) == 0 ||
@@ -154,12 +160,15 @@ void WifiService::loop() {
   }
 
   const uint32_t reconnectIntervalMs =
-      setupPortalActive_ ? kPortalReconnectIntervalMs : kReconnectIntervalMs;
+      setupPortalActive_ ? kPortalReconnectIntervalMs : reconnectBackoffMs_;
   if (config_.wifiSsid[0] != '\0' && !stationConnected() &&
       !networkScanInProgress_ &&
       uint32_t(millis() - lastReconnectAttemptMs_) >= reconnectIntervalMs) {
     WiFi.disconnect(false, false);
     startStationConnection();
+    if (!setupPortalActive_ && reconnectBackoffMs_ < kMaxReconnectIntervalMs) {
+      reconnectBackoffMs_ = std::min(kMaxReconnectIntervalMs, reconnectBackoffMs_ * 2U);
+    }
   }
 
   if (!setupPortalActive_ && config_.wifiSsid[0] != '\0' &&
@@ -232,7 +241,14 @@ void WifiService::stopSetupPortal() {
 }
 
 uint8_t WifiService::channel() const {
-  // A scan can start while the driver is returning the primary channel.
+  const uint8_t cached = lastStaChannel_.load(std::memory_order_relaxed);
+  // When STA is connected and the cached channel is populated, avoid acquiring
+  // the internal Wi-Fi driver lock via esp_wifi_get_channel() on every reply.
+  if (cached >= 1 && cached <= 13 &&
+      (networkScanInProgress_.load(std::memory_order_acquire) ||
+       WiFi.status() == WL_CONNECTED)) {
+    return cached;
+  }
   if (!networkScanInProgress_.load(std::memory_order_acquire)) {
     uint8_t primary = 0;
     wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
@@ -240,7 +256,6 @@ uint8_t WifiService::channel() const {
         primary >= 1 && primary <= 13 &&
         !networkScanInProgress_.load(std::memory_order_acquire)) return primary;
   }
-  const uint8_t cached = lastStaChannel_.load(std::memory_order_relaxed);
   return cached >= 1 && cached <= 13 ? cached : config_.fallbackWifiChannel;
 }
 

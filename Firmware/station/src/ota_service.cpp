@@ -201,6 +201,19 @@ bool OtaService::finishUpload(String& error) {
             ". Build a newer release before uploading it.";
     return false;
   }
+#ifdef ESP_PLATFORM
+  // Use a 4 KiB internal DMA-capable buffer so SPI flash reads and hardware
+  // SHA-256 GDMA avoid double MSPI traffic through PSRAM.
+  constexpr size_t kVerifyChunkSize = 4096;
+  uint8_t* dmaBuf = static_cast<uint8_t*>(
+      heap_caps_malloc(kVerifyChunkSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+  const bool ok = dmaBuf
+      ? hashPartitionImage(partition_, job_.manifest.imageSize,
+                           dmaBuf, kVerifyChunkSize, job_.manifest.sha256)
+      : hashPartitionImageWithStackFallback(partition_, job_.manifest.imageSize,
+                                            job_.manifest.sha256);
+  if (dmaBuf) heap_caps_free(dmaBuf);
+#else
   constexpr size_t kVerifyChunkSize = 8192;
   std::unique_ptr<uint8_t[]> chunkBuffer(new (std::nothrow) uint8_t[kVerifyChunkSize]);
   const bool ok = chunkBuffer
@@ -208,6 +221,7 @@ bool OtaService::finishUpload(String& error) {
                            chunkBuffer.get(), kVerifyChunkSize, job_.manifest.sha256)
       : hashPartitionImageWithStackFallback(partition_, job_.manifest.imageSize,
                                             job_.manifest.sha256);
+#endif
   if (!ok) { error = "The uploaded firmware data does not match the signed SHA-256 digest. Upload the package again."; return false; }
   job_.magic = kJobMagic;
   job_.state = lil::ota::State::Waiting;
@@ -298,6 +312,18 @@ bool OtaService::readImage(uint32_t offset, uint8_t* output, size_t size) {
     if (hit) { memcpy(output, cache + (offset - readCacheOffset_), size); return true; }
   }
   return esp_partition_read(partition_, sizeof(lil::ota::Manifest) + offset, output, size) == ESP_OK;
+}
+bool OtaService::needsHello(const uint8_t mac[6]) const {
+  if (!mac || uploading_.load(std::memory_order_acquire)) return false;
+  // Never block the high-priority ESP-NOW reply path; fall back conservatively
+  // to requesting Hello if the web/upload path currently owns the OTA mutex.
+  Lock lock(mutex_, 0);
+  if (!lock.held) return true;
+  if (job_.magic == kJobMagic && active(job_.state) &&
+      memcmp(job_.mac, mac, 6) == 0) {
+    return true;
+  }
+  return findReportedNode(mac) == nullptr;
 }
 bool OtaService::respond(const uint8_t mac[6], const lil::ota::Packet& request,
                         lil::ota::Packet& response) {

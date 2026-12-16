@@ -1,6 +1,9 @@
 #include "environmental_sensor.h"
 
 #include <Wire.h>
+#ifdef ESP_PLATFORM
+#include <esp_attr.h>
+#endif
 
 #include "hardware_profile.h"
 #include "i2c_bytes.h"
@@ -39,6 +42,15 @@ constexpr uint8_t kBme280ChipId = 0x60;
 constexpr uint8_t kBme680ChipId = 0x61;
 constexpr uint8_t kBme688VariantId = 0x01;
 constexpr uint8_t kAddresses[] = {0x76, 0x77};
+#ifdef ESP_PLATFORM
+constexpr uint32_t kRtcProbeHintMagic = 0x50524231UL;  // "PRB1"
+struct RtcProbeHint {
+  uint32_t magic;
+  lil::protocol::EnvironmentalSensorType type;
+  uint8_t address;
+};
+RTC_DATA_ATTR RtcProbeHint rtcProbeHint{};
+#endif
 bool probeImu(uint8_t& detectedAddress) {
   for (uint8_t address : {uint8_t(0x6A), uint8_t(0x6B)}) {
     if (measurementBudgetExpired()) break;
@@ -177,6 +189,47 @@ lil::protocol::EnvironmentalSensorType EnvironmentalSensor::probeSensorType(
   using Type = lil::protocol::EnvironmentalSensorType;
   const Type requested = requestedType_;
   detectedAddress = 0;
+#ifdef ESP_PLATFORM
+  // Fast-path: on AutoDetect warm wakes, probe the last confirmed sensor type
+  // first to skip up to 10+ NACK transactions across absent I2C addresses.
+  if (requested == Type::kAutoDetect && !recoveryUsed_ &&
+      rtcProbeHint.magic == kRtcProbeHintMagic) {
+    const Type hint = rtcProbeHint.type;
+    if ((hint == Type::kTmp117 || hint == Type::kMax30102) &&
+        PrecisionSensors::probe(hint, detectedAddress)) {
+      return hint;
+    }
+    if (lil::protocol::hasExtendedPayload(hint) && hint != Type::kCcs811 &&
+        ExtendedSensors::probe(hint, detectedAddress)) {
+      return hint;
+    }
+    if (hint == Type::kLsm6dsox && probeImu(detectedAddress)) {
+      return hint;
+    }
+    if (hint == Type::kBme280 || hint == Type::kBmp280 ||
+        hint == Type::kBme680 || hint == Type::kBme688) {
+      uint8_t chipId = 0;
+      if (readRegister8<Wire>(rtcProbeHint.address, kChipIdRegister, &chipId, 1)) {
+        if ((hint == Type::kBme280 && chipId == kBme280ChipId) ||
+            (hint == Type::kBmp280 && chipId == kBmp280ChipId)) {
+          detectedAddress = rtcProbeHint.address;
+          return hint;
+        }
+        if ((hint == Type::kBme680 || hint == Type::kBme688) &&
+            chipId == kBme680ChipId) {
+          uint8_t variant = 0;
+          if (readRegister8<Wire>(rtcProbeHint.address, kBme68xVariantRegister, &variant, 1) &&
+              ((hint == Type::kBme688 && variant == kBme688VariantId) ||
+               (hint == Type::kBme680 && variant == 0))) {
+            detectedAddress = rtcProbeHint.address;
+            return hint;
+          }
+        }
+      }
+    }
+    rtcProbeHint.magic = 0;
+  }
+#endif
   if ((requested == Type::kTmp117 || requested == Type::kMax30102) &&
       PrecisionSensors::probe(requested, detectedAddress)) return requested;
   if (lil::protocol::hasExtendedPayload(requested) &&
@@ -256,6 +309,11 @@ bool EnvironmentalSensor::startDetectedSensor(
   if (detected == lil::protocol::EnvironmentalSensorType::kAutoDetect) {
     return false;
   }
+#ifdef ESP_PLATFORM
+  rtcProbeHint.type = detected;
+  rtcProbeHint.address = address;
+  rtcProbeHint.magic = kRtcProbeHintMagic;
+#endif
   if (requestedType != lil::protocol::EnvironmentalSensorType::kAutoDetect &&
       requestedType != detected) {
     detectedType_ = detected;

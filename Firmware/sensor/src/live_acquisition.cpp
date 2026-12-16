@@ -218,7 +218,8 @@ void LiveAcquisition::loop() {
             waitMs = static_cast<uint32_t>(pollRem);
           }
         } else {
-          waitMs = 5;
+          // Matches PrecisionSensors::poll()'s 10 ms TMP117 rate limit.
+          waitMs = 10;
         }
       }
       idleWait(waitMs);
