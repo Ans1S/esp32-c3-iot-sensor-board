@@ -5,7 +5,8 @@
 #include <vector>
 #include <cstdint>
 struct WireStub {
-  unsigned readRequests = 0;
+  unsigned readRequests = 0, pairedWrites = 0;
+  bool ignoreGyro = false;
   size_t shortFifoRequest = 0;
   std::vector<uint8_t> fifoRequests;
   uint8_t registers[256]{};
@@ -16,10 +17,15 @@ struct WireStub {
   std::deque<uint8_t> rx;
   std::deque<std::array<uint8_t, 7>> fifo;
   void beginTransmission(uint8_t a) { address = a; tx.clear(); }
-  void write(uint8_t value) { tx.push_back(value); }
+  size_t write(uint8_t value) { tx.push_back(value); return 1; }
   uint8_t endTransmission(bool = true) {
     if (fail || address != 0x6A) return 2;
     reg = tx[0];
+    if (tx.size() == 3 && reg == 0x10 && (registers[0x12] & 4)) {
+      ++pairedWrites;
+      registers[0x10] = tx[1];
+      if (!ignoreGyro) registers[0x11] = tx[2];
+    }
     if (tx.size() == 2) registers[reg] = reg == 0x12 && tx[1] == 1 && !stuckReset ? 0 : tx[1];
     if (tx.size() == 2 && reg == 0x0A && tx[1] == 0) {
       fifo.clear(); overrun = latchedOverrun = false;

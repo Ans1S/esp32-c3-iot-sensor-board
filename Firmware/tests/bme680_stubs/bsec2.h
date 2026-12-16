@@ -12,6 +12,7 @@ struct bsecOutputs {
 };
 struct BsecScript {
   bme68x_read_fptr_t readRegister = nullptr;
+  bme68x_write_fptr_t writeRegister = nullptr;
   void* context = nullptr;
   bool beginOk = true, stateOk = true, emit = true, failRun = false;
   bool includeIaq = true, invalidOutputCount = false;
@@ -30,8 +31,9 @@ class Bsec2 {
   bsec_version_t version{};
   bsec_library_return_t status = BSEC_OK;
   void allocateMemory(uint8_t (&)[BSEC_INSTANCE_SIZE]) {}
-  bool begin(bme68x_intf, bme68x_read_fptr_t readRegister, bme68x_write_fptr_t,
+  bool begin(bme68x_intf, bme68x_read_fptr_t readRegister, bme68x_write_fptr_t writeRegister,
              bme68x_delay_us_fptr_t, void* context, unsigned long (*clock)()) {
+    testBsec.writeRegister = writeRegister;
     testBsec.readRegister = readRegister; testBsec.context = context;
     clock_ = clock; outputs_ = {}; return testBsec.beginOk;
   }

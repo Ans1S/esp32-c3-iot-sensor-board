@@ -14,52 +14,58 @@ namespace station {
 
 constexpr uint32_t kHistoryWindowSeconds = 24UL * 60UL * 60UL;
 
-#pragma pack(push, 1)
-struct HistorySample {
-  uint32_t timestamp = 0;
-  uint16_t capabilities = 0;
-  int16_t temperatureCentiC = 0;
-  uint16_t humidityCentiPercent = 0;
-  uint16_t pressureDeciHpa = 0;
-  uint16_t iaqDeci = 0;
-  uint32_t gasResistanceOhms = 0;
-  uint16_t batteryMillivolts = 0;
-  uint8_t iaqAccuracy = 0;
-  uint8_t sensorType = 0;
-  uint8_t pcbVersion = 0;
-  int16_t accelerationMilliG[3]{};
-  int16_t angularRateDeciDps[3]{};
-  uint16_t peakAccelerationMilliG = 0;
-  uint16_t peakAngularRateDeciDps = 0;
-  uint8_t motionOverrun = 0;
-};
-#pragma pack(pop)
-
 struct LiveSample {
   uint32_t receivedMs = 0;
-  lil::protocol::TelemetryPayload telemetry{};
+  alignas(4) lil::protocol::TelemetryPayload telemetry{};
 };
-constexpr size_t kLiveCapacity = 1201;
+constexpr size_t liveHistoryCapacity(lil::protocol::EnvironmentalSensorType type) {
+  using Type = lil::protocol::EnvironmentalSensorType;
+  switch (type) {
+    case Type::kLsm6dsox: return 60000 / lil::protocol::liveHistoryIntervalMs(Type::kLsm6dsox) + 1;
+    case Type::kMax30102: return 60000 / lil::protocol::liveHistoryIntervalMs(Type::kMax30102) + 1;
+    default: return 60000 / lil::protocol::liveHistoryIntervalMs(Type::kTmp117) + 1;
+  }
+}
+constexpr size_t kLiveCapacity = liveHistoryCapacity(lil::protocol::EnvironmentalSensorType::kLsm6dsox);
 
 struct SensorRuntime {
+  alignas(4) lil::protocol::TelemetryPayload telemetry{};
+  int8_t stationRssi = 0;
+  uint64_t lastSeenMonotonicMs = 0;
+  uint32_t lastSeenMs = 0, receivedIntervalMs = 0;
+  uint32_t lastSequence = 0;
+  uint32_t receivedPackets = 0;
+  uint32_t measurementRevision = 0;
   lil::recording::Status recording{};
   bool hasRecordingStatus = false;
   bool hasTelemetry = false;
   bool hasPersistedTelemetry = false;
-  lil::protocol::TelemetryPayload telemetry{};
-  int8_t stationRssi = 0;
-  uint32_t lastSeenMs = 0, receivedIntervalMs = 0;
-  uint64_t lastSeenMonotonicMs = 0;
-  uint32_t lastSequence = 0;
   bool hasSequence = false;
-  uint32_t receivedPackets = 0;
-  uint32_t measurementRevision = 0;
   int8_t sensorTxPowerQuarterDbm = 52;
   uint8_t strongSignalSamples = 0;
   uint8_t weakSignalSamples = 0;
   bool txPowerInitialized = false;
   bool configPersistencePending = false;
   bool storageInitializationPending = false;
+};
+
+struct SetupSensor {
+  float temperatureOffsetC, batteryCalibrationFactor;
+  lil::protocol::EnvironmentalSensorType reported;
+};
+
+struct SensorSettingsSnapshot {
+  float temperatureOffsetC, batteryCalibrationFactor;
+  uint32_t revision, appliedRevision, thingSpeakChannelId;
+  uint16_t batteryMillivolts;
+  lil::protocol::EnvironmentalSensorType reported;
+  bool batteryValid;
+  char thingSpeakWriteKey[sizeof(SensorConfig::thingSpeakWriteKey)];
+};
+
+struct HistorySource {
+  lil::protocol::EnvironmentalSensorType configured, reported;
+  bool batteryProtection;
 };
 
 struct SensorView {
@@ -123,29 +129,36 @@ class SensorRegistry {
   bool setMotionReference(const uint8_t mac[6], bool clear);
   bool channelShared(uint32_t channelId) const;
   bool generationMatches(const uint8_t mac[6], uint32_t generation) const;
+  bool contains(const uint8_t mac[6]) const;
+  bool provisioned(const uint8_t mac[6], uint32_t* generation = nullptr) const;
   bool findConfig(const uint8_t mac[6], SensorConfig& output,
                   uint32_t* generation = nullptr) const;
   bool cloudUploadMatches(const uint8_t mac[6], uint32_t generation,
                           uint32_t channelId, const char* writeKey,
                           const ThingSpeakFieldMapping& fields) const;
+  bool historySource(const uint8_t mac[6], HistorySource& source) const;
+  bool unprovisionedSensor(const uint8_t mac[6], SetupSensor& output) const;
+  bool settingsSnapshot(const uint8_t mac[6], SensorSettingsSnapshot& output) const;
   bool findView(const uint8_t mac[6], SensorView& output) const;
+  bool pendingRecordingSession(const uint8_t mac[6], uint64_t& session) const;
   void updateRecording(const uint8_t mac[6], const lil::recording::Status& status);
   bool needsPersistence(const uint8_t mac[6]) const;
   size_t history(const uint8_t mac[6], HistorySample* output,
-                 size_t capacity) const;
+                 size_t capacity, uint32_t* bucketSeconds = nullptr) const;
   size_t historyCapacity(const uint8_t mac[6]) const;
-  uint32_t historyBucketSeconds(const uint8_t mac[6]) const;
   uint32_t historyRevision(const uint8_t mac[6]) const;
-  static String formatMac(const uint8_t mac[6]);
   static bool parseMac(const String& text, uint8_t output[6]);
 
  private:
+  bool updateProfileBindings(uint8_t slot, const ThingSpeakChannelProfile* profile);
+  void copyViewLocked(size_t index, SensorView& output) const;
   int findIndexLocked(const uint8_t mac[6]) const;
   int allocateIndexLocked(const uint8_t mac[6]);
   int identityIndexLocked(const uint8_t mac[6]) const;
   int rememberIdentityLocked(const uint8_t mac[6], const char* name,
                              SensorIdentity* previous = nullptr);
-  void commitConfigLocked(size_t index, const SensorConfig& previous,
+  bool saveAndCommitConfig(size_t index, uint16_t previousFlags, const SensorConfig& config);
+  void commitConfigLocked(size_t index, uint16_t previousFlags,
                           const SensorConfig& saved);
   bool recordHistoryLocked(size_t index,
                            const lil::protocol::TelemetryPayload& telemetry,
@@ -153,16 +166,13 @@ class SensorRegistry {
   bool loadHistoryLocked(size_t index);
   bool loadLegacyHistoryV2Locked(size_t index, uint32_t desiredBucketSeconds);
   bool loadLegacyHistoryV3Locked(size_t index, uint32_t desiredBucketSeconds,
-                                 size_t storedLength);
+                                 uint16_t capacity, uint32_t revision);
   bool configureHistoryLocked(size_t index, uint32_t bucketSeconds,
                               bool preserveSamples,
                               bool persistImmediately = true);
   bool persistHistoryLocked(size_t index);
   bool persistHistorySampleLocked(size_t index, size_t slot);
-  bool saveLatestTelemetryLocked(
-      size_t index, const lil::protocol::TelemetryPayload& telemetry,
-      int8_t stationRssi);
-  void updateTxPowerLocked(size_t index, int8_t rssi, uint8_t pcbVersion);
+  static void updateTxPowerLocked(SensorRuntime& current, int8_t rssi, uint8_t pcbVersion);
   SensorIdentity* ensureIdentitiesScratchLocked();
 
   struct LatestTelemetry {

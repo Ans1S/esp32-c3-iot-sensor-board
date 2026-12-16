@@ -6,6 +6,15 @@ on a sensor card for details, or anywhere on a measurement tile for that
 measurement's chart. **Arrange** saves order, visibility, spacing and column
 count on the station. Hidden sensors keep measuring and saving data.
 
+Battery tiles show estimated charge above the calibrated voltage. The browser
+interpolates a generic 1S LiPo [voltage curve](https://bpb-us-e2.wpmucdn.com/websites.umass.edu/dist/b/47425/files/2024/04/team25_LATE_43138_4491657_SDP24-Team-25-CDR-c799f132a76922a8.pdf#page=14)
+in 5% steps from 3.61 V to 4.20 V. The final 5% is an approximation down to
+3.30 V on V3 (LDO) or 2.75 V on V4 (buck-boost). V4 pauses measurements
+below 2.80 V and resumes at 2.95 V. Protection always uses measured voltage.
+Load, charging, temperature, cell type and aging affect this estimate.
+Unknown boards show voltage only. Invalid readings show dashes.
+Charts, exports and ThingSpeak continue to use volts.
+
 Details show measurement/time selectors first and disclose display/export and
 device settings separately. A touch selection stays pinned; previous/next
 sample buttons support precise inspection. Automatic orange security/cloud

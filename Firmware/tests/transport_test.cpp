@@ -14,6 +14,7 @@ std::vector<Event> events;
 std::vector<uint8_t> channels;
 std::vector<std::vector<uint8_t>> telemetryFrames;
 std::vector<uint32_t> telemetryFrameTimes;
+unsigned rejected = 0;
 unsigned sends = 0, broadcasts = 0;
 int idleStationChannel = 0, enrollingStationChannel = 0;
 bool pending = false;
@@ -41,6 +42,7 @@ esp_err_t esp_wifi_set_channel(uint8_t channel, int) {
   assert(!pending); channels.push_back(channel); return ESP_OK;
 }
 esp_err_t esp_now_send(const uint8_t* destination, const uint8_t* bytes, size_t length) {
+  if (rejected) { --rejected; return ESP_ERR_ESPNOW_NO_MEM; }
   assert(!pending); pending = true; ++sends;
   lil::protocol::PacketHeader wireHeader{};
   memcpy(&wireHeader, bytes, sizeof(wireHeader));
@@ -138,7 +140,7 @@ esp_err_t esp_now_send(const uint8_t* destination, const uint8_t* bytes, size_t 
   return ESP_OK;
 }
 void reset() {
-  idleStationChannel = enrollingStationChannel = 0; broadcasts = 0;
+  idleStationChannel = enrollingStationChannel = 0; broadcasts = 0; rateChanges = 0;
   events.clear(); channels.clear(); sends = 0; pending = false; testMillis = 0;
   testQueueTimedReceives = 0;
   telemetryFrames.clear(); telemetryFrameTimes.clear();
@@ -161,7 +163,7 @@ void testEnrollmentRadio() {
       lil::protocol::TelemetryPacket packet{}; packet.header.sequence = sequence;
       const auto result = radio.exchange(packet,config);
       assert(result.configReceived && result.config.provisioned && result.config.wifiChannel == channel);
-      assert(broadcasts == sends && sends <= 13 && channels.front() == 6);
+      assert(!rateChanges && broadcasts == sends && sends <= 13 && channels.front() == 6);
       bool seen[14]{};
       for (const uint8_t ch : channels) { assert(ch && ch <= 13 && !seen[ch]); seen[ch] = true; }
       radio.end();
@@ -202,6 +204,15 @@ void testEnrollmentRadio() {
 }
 
 int main() {
+  {
+    reset();
+    sensor::EspNowTransport radio;
+    WiFi.failStation = true;
+    assert(!radio.begin() && WiFi.getMode() == WIFI_OFF && sends == 0);
+    WiFi.failStation = false;
+    assert(radio.begin());
+    radio.end();
+  }
   testEnrollmentRadio();
   {
     reset();
@@ -360,6 +371,33 @@ int main() {
   lil::protocol::TelemetryPacket packet{};
   lil::protocol::finalize(packet, lil::protocol::MessageType::kTelemetry, 17);
   sensor::EspNowTransport transport;
+  reset(); responseDelay = 4; config.txPowerQuarterDbm = 44;
+  assert(transport.begin());
+  for (int i = 0; i < 2; ++i) assert(transport.exchange(packet, config).configReceived);
+  assert(rateChanges == 1 && lastRate == WIFI_PHY_RATE_6M);
+  testPeerExists = false;
+  assert(transport.exchange(packet, config).configReceived);
+  testPeerExists = true;
+  assert(rateChanges == 2 && lastRate == WIFI_PHY_RATE_6M);
+  packet.payload.lastStationRssi = -80;
+  assert(transport.exchange(packet, config).configReceived);
+  assert(rateChanges == 3 && lastRate == WIFI_PHY_RATE_1M_L);
+  packet.payload.lastStationRssi = 0;
+  transport.end();
+
+  reset(); responseDelay = 4; rejected = 1; config.txPowerQuarterDbm = 44;
+  assert(transport.begin());
+  assert(transport.exchange(packet, config, false, true).configReceived);
+  assert(sends == 1 && testLastTxPower == 44 && testMillis == 9);
+  deliverySuccess = false; responseDelay = -1;
+  assert(!transport.exchange(packet, config, false, true).delivered);
+  deliverySuccess = true; responseDelay = 4;
+  assert(transport.exchange(packet, config, false, true, false, 1).configReceived);
+  assert(testLastTxPower == 56 && sends == 3);
+  assert(transport.exchange(packet, config, false, true).configReceived);
+  assert(testLastTxPower == 44 && sends == 4);
+  transport.end();
+
   reset(); responseDelay = 4;
   assert(transport.begin());
   assert(transport.exchange(packet, config).configReceived && sends == 1);
@@ -391,11 +429,12 @@ int main() {
   assert(telemetryFrameTimes[1] == 5);
   transport.end();
 
-  reset(); responseDelay = 267; // Arrives during the eight-ms retry backoff.
+  reset(); testTxPowerSets = 0; responseDelay = 267; // Arrives during the eight-ms retry backoff.
   assert(transport.begin());
   assert(transport.exchange(packet, config).configReceived && sends == 1);
   transport.end();
 
+  assert(testTxPowerSets == 1);
   reset(); completionDelay = -1;
   assert(transport.begin());
   assert(!transport.exchange(packet, config).configReceived && sends == 1);
@@ -477,7 +516,10 @@ int main() {
   transport.end();
   reset();
   assert(transport.begin());
-  transport.configureLink(6, 44);
+  rejectTxPower = true;
+  assert(!transport.configureLink(6, 44));
+  rejectTxPower = false;
+  assert(transport.configureLink(6, 44));
   lil::ota::Packet otaReq{}, otaResp{};
   otaReq.payload.nonce = 99; otaReq.payload.op = lil::ota::Op::Read; otaReq.payload.offset = 0;
   lil::protocol::finalize(otaReq, lil::ota::kMessageType, 200);

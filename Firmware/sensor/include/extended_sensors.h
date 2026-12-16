@@ -28,6 +28,7 @@ class ExtendedSensors {
   static bool writeReg16Burst(uint8_t address, uint16_t reg, const uint8_t* data, uint8_t count);
 
   bool beginAs7341();
+  bool setAs7341Gain(uint8_t gain);
   bool as7341LoadSmux(const uint8_t table[20]);
   bool as7341MeasurePass(const uint8_t table[20], uint16_t out[6], bool& saturated);
   EnvironmentalReading readAs7341();
@@ -50,6 +51,7 @@ class ExtendedSensors {
   lil::protocol::EnvironmentalSensorType type_ =
       lil::protocol::EnvironmentalSensorType::kAutoDetect;
   uint8_t address_ = 0;
+  bool oscillatorReady_ = false;
   uint8_t as7341Gain_ = 4;  // 8x default (AGAIN=4)
   bool initialized_ = false;
 };

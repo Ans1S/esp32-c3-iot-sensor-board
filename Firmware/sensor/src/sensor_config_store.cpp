@@ -24,92 +24,39 @@ struct RtcConfigCache {
 
 RTC_DATA_ATTR RtcConfigCache rtcConfigCache{};
 
-struct LegacySensorRuntimeConfigV1 {
-  uint32_t magic = kSensorConfigMagic;
-  uint16_t version = 1;
-  uint32_t revision = 0;
-  uint32_t sleepSeconds = 600;
-  uint8_t stationMac[6]{};
-  uint8_t wifiChannel = 1;
-  int8_t txPowerQuarterDbm = 52;
-  bool stationKnown = false;
-};
+// NVS versions 1..6 share revision through stationKnown. The sensor type
+// moved by one byte each time a new flag was added. Calibration stayed at 28.
+static_assert(kSensorConfigVersion == 6 && sizeof(SensorRuntimeConfig) == 36 &&
+              offsetof(SensorRuntimeConfig, revision) == 8 &&
+              offsetof(SensorRuntimeConfig, stationKnown) == 24 &&
+              offsetof(SensorRuntimeConfig, provisioned) == 25 &&
+              offsetof(SensorRuntimeConfig, bme680QuickStartComplete) == 26 &&
+              offsetof(SensorRuntimeConfig, environmentalSensorType) == 27 &&
+              offsetof(SensorRuntimeConfig, temperatureOffsetC) == 28 &&
+              offsetof(SensorRuntimeConfig, batteryCalibrationFactor) == 32);
 
-struct LegacySensorRuntimeConfigV2 {
-  uint32_t magic = kSensorConfigMagic;
-  uint16_t version = 2;
-  uint32_t revision = 0;
-  uint32_t sleepSeconds = 600;
-  uint8_t stationMac[6]{};
-  uint8_t wifiChannel = 1;
-  int8_t txPowerQuarterDbm = 52;
-  bool stationKnown = false;
-  lil::protocol::EnvironmentalSensorType environmentalSensorType =
-      lil::protocol::EnvironmentalSensorType::kAutoDetect;
-  float temperatureOffsetC = 0.466F;
-};
+uint16_t decodeConfig(const uint8_t* blob, size_t stored, SensorRuntimeConfig& config) {
+  uint32_t magic;
+  uint16_t version;
+  memcpy(&magic, blob, sizeof(magic));
+  memcpy(&version, blob + sizeof(magic), sizeof(version));
+  if (magic != kSensorConfigMagic || version < 1 || version > kSensorConfigVersion)
+    return 0;
+  const size_t expected = version == 1 ? 28 : version == 2 ? 32 : 36;
+  if (stored != expected || blob[24] > 1 || (version >= 4 && blob[25] > 1) ||
+      (version == 6 && blob[26] > 1)) return 0;
 
-struct LegacySensorRuntimeConfigV3 {
-  uint32_t magic = kSensorConfigMagic;
-  uint16_t version = 3;
-  uint32_t revision = 0;
-  uint32_t sleepSeconds = 600;
-  uint8_t stationMac[6]{};
-  uint8_t wifiChannel = 1;
-  int8_t txPowerQuarterDbm = 52;
-  bool stationKnown = false;
-  lil::protocol::EnvironmentalSensorType environmentalSensorType =
-      lil::protocol::EnvironmentalSensorType::kAutoDetect;
-  float temperatureOffsetC = 0.466F;
-  float batteryCalibrationFactor = 1.0F;
-};
-
-struct LegacySensorRuntimeConfigV4 {
-  uint32_t magic = kSensorConfigMagic;
-  uint16_t version = 4;
-  uint32_t revision = 0;
-  uint32_t sleepSeconds = 600;
-  uint8_t stationMac[6]{};
-  uint8_t wifiChannel = 1;
-  int8_t txPowerQuarterDbm = 52;
-  bool stationKnown = false;
-  bool provisioned = false;
-  lil::protocol::EnvironmentalSensorType environmentalSensorType =
-      lil::protocol::EnvironmentalSensorType::kAutoDetect;
-  float temperatureOffsetC = 0.466F;
-  float batteryCalibrationFactor = 1.0F;
-};
-
-struct LegacySensorRuntimeConfigV5 {
-  uint32_t magic = kSensorConfigMagic;
-  uint16_t version = 5;
-  uint32_t revision = 0;
-  uint32_t sleepSeconds = 600;
-  uint8_t stationMac[6]{};
-  uint8_t wifiChannel = 1;
-  int8_t txPowerQuarterDbm = 52;
-  bool stationKnown = false;
-  bool provisioned = false;
-  bool bme680QuickStartComplete = false;
-  lil::protocol::EnvironmentalSensorType environmentalSensorType =
-      lil::protocol::EnvironmentalSensorType::kAutoDetect;
-  float temperatureOffsetC = 0.466F;
-  float batteryCalibrationFactor = 1.0F;
-};
-
-static_assert(sizeof(LegacySensorRuntimeConfigV5) ==
-                  sizeof(SensorRuntimeConfig),
-              "V5 migration must preserve the persisted binary layout");
-
-template <typename Legacy>
-void migrateRuntimeConfig(const Legacy& legacy, SensorRuntimeConfig& config) {
-  config = SensorRuntimeConfig{};
-  config.revision = legacy.revision;
-  config.sleepSeconds = legacy.sleepSeconds;
-  memcpy(config.stationMac, legacy.stationMac, sizeof(config.stationMac));
-  config.wifiChannel = legacy.wifiChannel;
-  config.txPowerQuarterDbm = legacy.txPowerQuarterDbm;
-  config.stationKnown = legacy.stationKnown;
+  auto* bytes = reinterpret_cast<uint8_t*>(&config);
+  memcpy(bytes + 8, blob + 8, 17);
+  config.provisioned = version >= 4 ? blob[25] != 0 : config.stationKnown;
+  config.bme680QuickStartComplete = version < 6 || blob[26] != 0;
+  if (version >= 2) {
+    const size_t typeOffset = version < 4 ? 25 : version == 4 ? 26 : 27;
+    config.environmentalSensorType =
+        static_cast<lil::protocol::EnvironmentalSensorType>(blob[typeOffset]);
+    memcpy(bytes + 28, blob + 28, stored - 28);
+  }
+  return version;
 }
 
 bool validSensorType(lil::protocol::EnvironmentalSensorType type) {
@@ -124,44 +71,25 @@ bool validRuntimeConfig(const SensorRuntimeConfig& config) {
          config.wifiChannel <= 13 && config.txPowerQuarterDbm >= 8 &&
          config.txPowerQuarterDbm <= 84 &&
          validSensorType(config.environmentalSensorType) &&
-         isfinite(config.temperatureOffsetC) &&
-         config.temperatureOffsetC >= -10.0F &&
-         config.temperatureOffsetC <= 10.0F &&
-         isfinite(config.batteryCalibrationFactor) &&
-         config.batteryCalibrationFactor >= 0.7F &&
-         config.batteryCalibrationFactor <= 1.3F;
+         lil::protocol::validTemperatureOffset(config.temperatureOffsetC) &&
+         lil::protocol::validBatteryCalibration(config.batteryCalibrationFactor);
 }
 
 bool configEquals(const SensorRuntimeConfig& a, const SensorRuntimeConfig& b) {
+  // Skip the reserved word and compare calibration numerically (+0 equals -0).
+  constexpr size_t first = offsetof(SensorRuntimeConfig, revision);
+  constexpr size_t end = offsetof(SensorRuntimeConfig, temperatureOffsetC);
   return a.magic == b.magic && a.version == b.version &&
-         a.revision == b.revision && a.sleepSeconds == b.sleepSeconds &&
-         memcmp(a.stationMac, b.stationMac, sizeof(a.stationMac)) == 0 &&
-         a.wifiChannel == b.wifiChannel &&
-         a.txPowerQuarterDbm == b.txPowerQuarterDbm &&
-         a.stationKnown == b.stationKnown && a.provisioned == b.provisioned &&
-         a.bme680QuickStartComplete == b.bme680QuickStartComplete &&
-         a.environmentalSensorType == b.environmentalSensorType &&
-         a.temperatureOffsetC == b.temperatureOffsetC &&
-         a.batteryCalibrationFactor == b.batteryCalibrationFactor;
+         memcmp(reinterpret_cast<const uint8_t*>(&a) + first,
+                reinterpret_cast<const uint8_t*>(&b) + first, end - first) == 0 &&
+         lil::protocol::floatEqual(a.temperatureOffsetC, b.temperatureOffsetC) &&
+         lil::protocol::floatEqual(a.batteryCalibrationFactor, b.batteryCalibrationFactor);
 }
 
 SensorRuntimeConfig normalizedCopy(const SensorRuntimeConfig& source) {
-  SensorRuntimeConfig clean{};
-  memset(static_cast<void*>(&clean), 0, sizeof(clean));
-  clean.magic = source.magic;
-  clean.version = source.version;
-  clean.revision = source.revision;
-  clean.sleepSeconds = source.sleepSeconds;
-  memcpy(clean.stationMac, source.stationMac, sizeof(clean.stationMac));
-  clean.wifiChannel = source.wifiChannel;
-  clean.txPowerQuarterDbm = source.txPowerQuarterDbm;
-  clean.stationKnown = source.stationKnown;
-  clean.provisioned = source.provisioned;
-  clean.bme680QuickStartComplete = source.bme680QuickStartComplete;
-  clean.environmentalSensorType = source.environmentalSensorType;
-  clean.temperatureOffsetC = source.temperatureOffsetC;
-  clean.batteryCalibrationFactor = source.batteryCalibrationFactor;
-  return clean;
+  SensorRuntimeConfig config = source;
+  config.reserved = 0;
+  return config;
 }
 
 void updateRtcConfigCache(const uint8_t firmwareSha[32],
@@ -208,9 +136,8 @@ bool SensorConfigStore::begin() {
   if (!ensurePreferencesOpen()) {
     return false;
   }
-  uint8_t storedSha[sizeof(currentFirmwareSha_)]{};
+  uint8_t storedSha[sizeof(currentFirmwareSha_)];
   const bool sameFirmware =
-      preferences_.getBytesLength(kFirmwareKey) == sizeof(storedSha) &&
       preferences_.getBytes(kFirmwareKey, storedSha, sizeof(storedSha)) ==
           sizeof(storedSha) &&
       memcmp(storedSha, currentFirmwareSha_, sizeof(storedSha)) == 0;
@@ -228,10 +155,6 @@ bool SensorConfigStore::begin() {
   return true;
 }
 
-bool SensorConfigStore::firmwareChanged() const {
-  return firmwareChanged_;
-}
-
 SensorRuntimeConfig SensorConfigStore::load() {
   if (rtcConfigAvailable_) {
     return lastStored_;
@@ -244,72 +167,20 @@ SensorRuntimeConfig SensorConfigStore::load() {
   }
   const size_t stored = preferences_.getBytesLength(kConfigKey);
   bool recognized = false;
-  uint8_t blob[sizeof(config)]{};
-  uint32_t magic = 0;
-  uint16_t version = 0;
-  if (stored >= 6 && stored <= sizeof(blob)) {
-    // Read once, and never turn a failed/partial transfer into cached defaults.
+  alignas(4) uint8_t blob[sizeof(config)];
+  if (stored >= 28 && stored <= sizeof(blob)) {
     if (preferences_.getBytes(kConfigKey, blob, stored) != stored) return config;
-    memcpy(&magic, blob, sizeof(magic));
-    memcpy(&version, blob + sizeof(magic), sizeof(version));
+    const uint16_t version = decodeConfig(blob, stored, config);
+    recognized = version != 0;
+    migrated = recognized && version != kSensorConfigVersion;
   }
-  if (magic == kSensorConfigMagic) {
-    if (version == kSensorConfigVersion && stored == sizeof(config)) {
-      memcpy(&config, blob, sizeof(config));
-      recognized = true;
-    } else if (version == 5 && stored == sizeof(LegacySensorRuntimeConfigV5)) {
-      LegacySensorRuntimeConfigV5 legacy{};
-      memcpy(&legacy, blob, sizeof(legacy));
-      migrateRuntimeConfig(legacy, config);
-      config.provisioned = legacy.provisioned;
-      config.environmentalSensorType = legacy.environmentalSensorType;
-      config.temperatureOffsetC = legacy.temperatureOffsetC;
-      config.batteryCalibrationFactor = legacy.batteryCalibrationFactor;
-      // The field is retained only to preserve the binary layout. ULP-only
-      // operation no longer has a separate commissioning cycle.
-      config.bme680QuickStartComplete = true;
-      migrated = true;
-    } else if (version == 4 && stored == sizeof(LegacySensorRuntimeConfigV4)) {
-      LegacySensorRuntimeConfigV4 legacy{};
-      memcpy(&legacy, blob, sizeof(legacy));
-      migrateRuntimeConfig(legacy, config);
-      config.provisioned = legacy.provisioned;
-      config.environmentalSensorType = legacy.environmentalSensorType;
-      config.temperatureOffsetC = legacy.temperatureOffsetC;
-      config.batteryCalibrationFactor = legacy.batteryCalibrationFactor;
-      migrated = true;
-    } else if (version == 3 && stored == sizeof(LegacySensorRuntimeConfigV3)) {
-      LegacySensorRuntimeConfigV3 legacy{};
-      memcpy(&legacy, blob, sizeof(legacy));
-      migrateRuntimeConfig(legacy, config);
-      config.provisioned = legacy.stationKnown;
-      config.environmentalSensorType = legacy.environmentalSensorType;
-      config.temperatureOffsetC = legacy.temperatureOffsetC;
-      config.batteryCalibrationFactor = legacy.batteryCalibrationFactor;
-      migrated = true;
-    } else if (version == 2 && stored == sizeof(LegacySensorRuntimeConfigV2)) {
-      LegacySensorRuntimeConfigV2 legacy{};
-      memcpy(&legacy, blob, sizeof(legacy));
-      migrateRuntimeConfig(legacy, config);
-      config.provisioned = legacy.stationKnown;
-      config.environmentalSensorType = legacy.environmentalSensorType;
-      config.temperatureOffsetC = legacy.temperatureOffsetC;
-      migrated = true;
-    } else if (version == 1 && stored == sizeof(LegacySensorRuntimeConfigV1)) {
-      LegacySensorRuntimeConfigV1 legacy{};
-      memcpy(&legacy, blob, sizeof(legacy));
-      migrateRuntimeConfig(legacy, config);
-      config.provisioned = legacy.stationKnown;
-      migrated = true;
-    }
-    recognized |= migrated;
-  }
+  constexpr uint8_t emptyMac[6]{};
   // Salvage independent calibration and reporting settings from incomplete
   // legacy assignments. An unpaired node may retain a valid channel hint.
   if (recognized && !hasStationAssignment(config) &&
       (config.stationKnown || config.provisioned ||
        config.wifiChannel < 1 || config.wifiChannel > 13 ||
-       memcmp(config.stationMac, SensorRuntimeConfig{}.stationMac, 6) != 0)) {
+       memcmp(config.stationMac, emptyMac, sizeof(emptyMac)) != 0)) {
     config.stationKnown = config.provisioned = false;
     memset(config.stationMac, 0, sizeof(config.stationMac));
     if (config.wifiChannel < 1 || config.wifiChannel > 13) config.wifiChannel = 1;
@@ -320,13 +191,13 @@ SensorRuntimeConfig SensorConfigStore::load() {
     config = SensorRuntimeConfig{};
     recognized = migrated = false;
   }
-  const SensorRuntimeConfig clean = normalizedCopy(config);
-  lastStored_ = clean;
+  // The decoder leaves the reserved word at its zero default.
+  lastStored_ = config;
   hasStoredCopy_ = recognized && (!migrated ||
-      preferences_.putBytes(kConfigKey, &clean, sizeof(clean)) == sizeof(clean));
-  updateRtcConfigCache(currentFirmwareSha_, clean, hasStoredCopy_);
+      preferences_.putBytes(kConfigKey, &config, sizeof(config)) == sizeof(config));
+  updateRtcConfigCache(currentFirmwareSha_, config, hasStoredCopy_);
   rtcConfigAvailable_ = true;
-  return clean;
+  return config;
 }
 
 bool SensorConfigStore::saveIfChanged(const SensorRuntimeConfig& config) {

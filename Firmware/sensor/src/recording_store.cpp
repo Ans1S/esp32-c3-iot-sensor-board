@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <esp_random.h>
 #include <esp_timer.h>
+#include <cstring>
 
 namespace sensor {
 using State = lil::recording::State;
@@ -21,21 +22,23 @@ bool RecordingFlash::erase(size_t offset, size_t length) {
   delay(1); return ok;
 }
 bool RecordingStore::begin(lil::protocol::EnvironmentalSensorType type) {
+  available_ = sameBoot_ = false;
   type_ = type;
   if (!flash_.begin() || !prefs_.begin("recording", false)) return false;
   session_ = prefs_.getULong64("session", 0); epochMs_ = prefs_.getULong64("epoch", 0);
   if (!journal_.begin(flash_, session_, session_ == 0)) return false;
   available_ = true;
-  total_ = prefs_.getUInt("total", 0); durationMs_ = prefs_.getUInt("duration", 0);
   state_ = static_cast<State>(prefs_.getUChar("state", static_cast<uint8_t>(State::Ready)));
-  if (state_ == State::Preparing) {
-    state_ = journal_.pending() ? State::Pending : State::Ready;
-  } else if (state_ == State::Recording) {
-    // A reset ends a session. Never invent elapsed time while power was absent.
-    total_ = journal_.pending(); durationMs_ = journal_.lastSampleMs();
+  if (state_ == State::Recording) {
+    // A reset ends a session. Only the journal can establish its duration.
+    durationMs_ = journal_.lastSampleMs();
     stop();
-  } else if (journal_.pending()) state_ = State::Pending;
-  else state_ = session_ ? State::Synced : State::Ready;
+  } else {
+    total_ = prefs_.getUInt("total", 0);
+    durationMs_ = prefs_.getUInt("duration", 0);
+    if (journal_.pending()) state_ = State::Pending;
+    else state_ = session_ && state_ != State::Preparing ? State::Synced : State::Ready;
+  }
   if (journal_.fault()) state_ = State::Fault;
   return true;
 }
@@ -46,7 +49,7 @@ bool RecordingStore::clearForReset() {
   if (flash.bytes() % sectorBytes != 0) return false;
   // A legacy layout can lack an archive partition. A damaged journal in a
   // present partition must still be clearable after changing the sensor type.
-  uint32_t words[128];
+  uint32_t words[32];
   for (size_t sector = 0; sector < flash.bytes(); sector += sectorBytes) {
     for (size_t offset = 0; offset < sectorBytes; offset += sizeof(words)) {
       if (!flash.read(sector + offset, words, sizeof(words))) return false;
@@ -68,21 +71,30 @@ bool RecordingStore::start() {
   if (prefs_.putUChar("state", static_cast<uint8_t>(State::Preparing)) != 1) {
     state_ = State::Fault; return false;
   }
-  session_ = (uint64_t(esp_random()) << 32) | esp_random();
-  if (!session_) session_ = 1;
+  const uint64_t session = (uint64_t(esp_random()) << 32) | esp_random();
+  session_ = session ? session : 1;
   epochMs_ = total_ = durationMs_ = 0;
-  startedMs_ = lil::timing::signedUsToMs(esp_timer_get_time()); sameBoot_ = true;
-  if (prefs_.putULong64("session", session_) != 8 || !journal_.begin(flash_, session_, true) || prefs_.putULong64("epoch", 0) != 8 ||
-      prefs_.putUChar("state", static_cast<uint8_t>(State::Recording)) != 1) { state_ = State::Fault; return false; }
-  state_ = State::Recording; return true;
+  startedMs_ = lil::timing::signedUsToMs(esp_timer_get_time());
+  sameBoot_ = true;
+  if (prefs_.putULong64("session", session_) != 8 ||
+      !journal_.begin(flash_, session_, true) ||
+      prefs_.putULong64("epoch", 0) != 8 ||
+      prefs_.putUChar("state", static_cast<uint8_t>(State::Recording)) != 1) {
+    state_ = State::Fault;
+    return false;
+  }
+  state_ = State::Recording;
+  return true;
+}
+uint32_t RecordingStore::elapsedMs() const {
+  if (!sameBoot_ || !recording()) return durationMs_;
+  const uint64_t now = lil::timing::signedUsToMs(esp_timer_get_time());
+  const uint64_t elapsed = now >= startedMs_ ? now - startedMs_ : 0;
+  return static_cast<uint32_t>(min(uint64_t(UINT32_MAX), elapsed));
 }
 void RecordingStore::stop(bool full) {
   if (!available_ || !recording()) return;
-  if (sameBoot_) {
-    const uint64_t now = lil::timing::signedUsToMs(esp_timer_get_time());
-    const uint64_t elapsed = now >= startedMs_ ? now - startedMs_ : 0;
-    durationMs_ = static_cast<uint32_t>(min(uint64_t(UINT32_MAX), elapsed));
-  }
+  durationMs_ = elapsedMs();
   total_ = journal_.pending();
   state_ = full ? State::Full : total_ ? State::Pending : State::Ready;
   if (prefs_.putUInt("duration", durationMs_) != 4 || prefs_.putUInt("total", total_) != 4 ||
@@ -115,8 +127,13 @@ bool RecordingStore::next(lil::recording::Upload& upload) {
     if (!journal_.pending() && (state_ == State::Pending || state_ == State::Full)) markSynced();
     return false;
   }
-  if (upload.record.session != session_) { state_ = State::Fault; return false; }
-  upload.sessionEpochMs = epochMs_; upload.totalRecords = total_; upload.durationMs = durationMs_;
+  if (std::memcmp(&upload.record.session, &session_, sizeof(session_)) != 0) {
+    state_ = State::Fault;
+    return false;
+  }
+  upload.sessionEpochMs = epochMs_;
+  upload.totalRecords = total_;
+  upload.durationMs = durationMs_;
   return true;
 }
 bool RecordingStore::acknowledge(const lil::recording::Record& record) {
@@ -150,10 +167,7 @@ lil::recording::Status RecordingStore::status(uint32_t dropped) const {
   lil::recording::Status status{};
   status.session = session_; status.state = state_; status.type = type_;
   status.pending = journal_.pending(); status.capacity = journal_.capacity(type_); status.dropped = dropped;
-  const uint64_t now = lil::timing::signedUsToMs(esp_timer_get_time());
-  const uint64_t elapsed = now >= startedMs_ ? now - startedMs_ : 0;
-  status.elapsedMs = sameBoot_ && recording() ?
-      static_cast<uint32_t>(min(uint64_t(UINT32_MAX), elapsed)) : durationMs_;
+  status.elapsedMs = elapsedMs();
   return status;
 }
 }  // namespace sensor

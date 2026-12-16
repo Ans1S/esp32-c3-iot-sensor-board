@@ -38,11 +38,10 @@ station::WebPortal webPortal;
   if (!configStore.saveStationConfig(updated)) {
     Serial.println("[WARN] Setup portal state could not be saved");
     return false;
-  } else {
-    stationConfig = updated;
-    Serial.println("Home Wi-Fi connected; setup Wi-Fi was disabled.");
-    return true;
   }
+  stationConfig.setupPortalRequired = false;
+  Serial.println("Home Wi-Fi connected. Setup Wi-Fi was disabled.");
+  return true;
 }
 }  // namespace
 
@@ -61,7 +60,7 @@ void setup() {
   if (!configStore.begin()) {
     fatal("NVS configuration storage could not be opened");
   }
-  stationConfig = configStore.loadStationConfig();
+  configStore.loadStationConfig(stationConfig);
   if(!station::pagedHistory.begin(configStore.storageAvailable())){
     fatal("History storage could not be initialized");
   }
@@ -98,7 +97,7 @@ void setup() {
 
   if (wifiService.setupPortalActive()) {
     Serial.printf("Setup Wi-Fi active: %s\n",
-                  wifiService.accessPointSsid().c_str());
+                  wifiService.accessPointSsid());
     Serial.println("Setup password: visible in the local web interface");
     Serial.printf("Setup address: http://%s/\n",
                   wifiService.accessPointIp().c_str());

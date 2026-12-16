@@ -23,8 +23,9 @@ bool Bme280Driver::begin(uint8_t address) { startedAddress = address; startedTyp
 EnvironmentalReading Bme280Driver::read() { return conversion(); }
 bool Bme680Driver::begin(uint8_t address, float, bool isBme688) { startedAddress = address; startedType = isBme688 ? Type::kBme688 : Type::kBme680; return true; }
 EnvironmentalReading Bme680Driver::read() { return conversion(); }
-void Bme680Driver::prepareForDeepSleep(uint32_t) {}
+void Bme680Driver::prepareForDeepSleep(uint32_t, const Bme680Driver*) {}
 uint32_t Bme680Driver::recommendedSleepSeconds(uint32_t fallback) const { return fallback; }
+bool Bme680Driver::clearInactiveState() { return !Preferences::failClear; }
 bool Bme680Driver::clearPersistentState() { return !Preferences::failClear; }
 bool Lsm6dsoxDriver::begin(uint8_t address) { startedAddress = address; startedType = Type::kLsm6dsox; return true; }
 EnvironmentalReading Lsm6dsoxDriver::read(bool) { return {}; }
@@ -78,9 +79,22 @@ int main() {
   for (const auto& module : modules) {
     Wire.devices = {{module.address,module.chipId}};
     Wire.variants[module.address] = module.variant;
+    startedType = Type::kAutoDetect;
+    assert(sensor.begin(power,Type::kAutoDetect,0,sensor::EnvironmentalSensor::StartMode::PairedWake));
+    assert(sensor.detectedType() == module.type);
+    if (lil::protocol::isLiveSensor(module.type)) assert(startedType == Type::kAutoDetect);
+    sensor.end();
+    const auto transitions = railTransitions.size();
+    sensor.end();
+    assert(!railEnabled && railTransitions.size() == transitions);
     assert(sensor.begin(power,Type::kAutoDetect,0) && sensor.detectedType() == module.type);
     sensor.end();
   }
+  Wire.devices = {{0x57,0x15}};
+  startedType = Type::kAutoDetect;
+  assert(sensor.begin(power,Type::kAutoDetect,0,sensor::EnvironmentalSensor::StartMode::Discovery));
+  assert(sensor.detectedType() == Type::kMax30102 && startedType == Type::kAutoDetect);
+  sensor.end();
   Wire.variants.clear();
   // A slow selected module must be retried even if a different chip responds.
   Wire.clocks.clear();

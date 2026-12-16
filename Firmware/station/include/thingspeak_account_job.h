@@ -40,9 +40,10 @@ class ThingSpeakAccountJob {
     String settings;
   };
 
-  uint32_t start(Request request, const char* owner, uint32_t now) {
+  uint32_t start(Request&& request, const char* owner, uint32_t now) {
     expireAndWait(now);
-    const size_t ownerLength = strlen(owner);
+    if (!owner) return 0;
+    const size_t ownerLength = strnlen(owner, sizeof(owner_));
     if (request.account[0] == '\0' || ownerLength >= sizeof(owner_) ||
         (request.operation != Operation::List && request.nonce == 0)) return 0;
     if (state_ != State::Idle) {
@@ -70,7 +71,7 @@ class ThingSpeakAccountJob {
     return true;
   }
 
-  void complete(ThingSpeakApiResult result, uint32_t now) {
+  void complete(ThingSpeakApiResult&& result, uint32_t now) {
     result_.emplace<ThingSpeakApiResult>(std::move(result));
     if (request_.operation == Operation::List) {
       finishedMs_ = now;
@@ -89,7 +90,7 @@ class ThingSpeakAccountJob {
     return true;
   }
 
-  void finish(ThingSpeakMutationResult result, uint32_t now) {
+  void finish(ThingSpeakMutationResult&& result, uint32_t now) {
     result_.emplace<ThingSpeakMutationResult>(std::move(result));
     finishedMs_ = now;
     state_ = State::Ready;

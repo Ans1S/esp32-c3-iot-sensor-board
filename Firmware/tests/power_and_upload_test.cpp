@@ -54,6 +54,10 @@ int main() {
   assert(scheduledSleepSeconds(true, 123000, 423001, 300) == 300);
   assert(scheduledSleepSeconds(true, 123000, 133001, 300) == 11);
 
+  assert(scheduledSleepSeconds(true, 0, UINT64_MAX, 300) == 300);
+  assert(scheduledSleepSeconds(true, 0, UINT64_C(4294967297), UINT32_MAX) == 4294968);
+  assert(scheduledSleepSeconds(true, 0, 1000, 300) == 1);
+
   // Exhaust every possible 12-sample sum for both dividers at representative
   // factors, then every representable permitted float at a maximum ADC sum.
   unsigned largestDifference = 0;
@@ -63,6 +67,9 @@ int main() {
     const uint32_t gain = calibrationQ20(bits);
     assert(gain != 0);
     const uint32_t value = batteryMillivolts(sum, gain, n, d);
+    const uint64_t divisor = uint64_t(12 * d) << 20;
+    assert((uint64_t(sum << 12) * (gain * n) >> 32) == (uint64_t(sum) * gain * n >> 20));
+    assert(value == (uint64_t(sum) * gain * n + divisor / 2) / divisor);
     const float old = (float(sum) / 12.0F) * (float(n) / float(d)) * factor;
     const unsigned difference = unsigned(abs(int(value) - int(lroundf(old))));
     if (difference > largestDifference) largestDifference = difference;
@@ -82,6 +89,17 @@ int main() {
     memcpy(&factor, &bits, 4);
     check(39600, factor, 167, 100);
     check(39600, factor, 5, 3);
+  }
+  // The high-word multiply also has to hold at the uint16_t input limit.
+  for (const uint32_t sum : {12U * UINT16_MAX - 1, 12U * UINT16_MAX}) {
+    for (const uint32_t gain : {734003U, 1048576U, 1363149U}) {
+      for (const uint32_t numerator : {167U, 5U}) {
+        const uint32_t denominator = numerator == 167 ? 100 : 3;
+        const uint64_t divisor = uint64_t(12 * denominator) << 20;
+        assert(batteryMillivolts(sum, gain, numerator, denominator) ==
+               (uint64_t(sum) * gain * numerator + divisor / 2) / divisor);
+      }
+    }
   }
   assert(calibrationQ20(0x7fc00000) == 0);
   assert(calibrationQ20(0x7f800000) == 0);
@@ -114,6 +132,22 @@ int main() {
   assert(!lil::protocol::validatePacket(legacy, sizeof(legacy), lil::protocol::MessageType::kTelemetry,
                                         lil::protocol::kLegacyTelemetryPayloadSize));
   using Scheduler = lil::UploadScheduler<Job, 4>;
+  // An in-flight job can be retried after a newer enqueue filled its slot.
+  for (unsigned order = 0; order <= 4; ++order) {
+    Scheduler full;
+    for (unsigned i = 0; i < 4; ++i) full.push({1, i + 1}, 0);
+    Scheduler::Entry retry{};
+    retry.order = order;
+    retry.job = {2, 99};
+    full.complete(retry, 0, false, true);
+    assert(full.size() == 4 && full.dropped() == 1);
+    for (unsigned i = 0; i < 4; ++i) {
+      Scheduler::Entry next{};
+      assert(full.take(15000, next));
+      const unsigned expected = i + 1 == order ? 99 : i + 1 + (i + 1 < order);
+      assert(next.job.value == expected);
+    }
+  }
   Scheduler scheduler;
   Scheduler::Entry entry;
   scheduler.push({1, 10}, 0);

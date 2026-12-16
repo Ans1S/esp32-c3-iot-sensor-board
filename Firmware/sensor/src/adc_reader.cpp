@@ -66,10 +66,10 @@ BatteryReading AdcReader::finishBatteryMeasurement(float calibrationFactor) {
   }
 
   uint32_t sum = 0;
-  uint16_t lowest = UINT16_MAX, secondLowest = UINT16_MAX;
-  uint16_t highest = 0, secondHighest = 0;
+  uint32_t lowest = UINT32_MAX, secondLowest = UINT32_MAX;
+  uint32_t highest = 0, secondHighest = 0;
   for (size_t i = 0; i < kSampleCount; ++i) {
-    const uint16_t sample = analogReadMilliVolts(static_cast<uint8_t>(kHardware.adcPin));
+    const uint32_t sample = analogReadMilliVolts(static_cast<uint8_t>(kHardware.adcPin));
     sum += sample;
     if (sample < lowest) {
       secondLowest = lowest;
@@ -90,7 +90,8 @@ BatteryReading AdcReader::finishBatteryMeasurement(float calibrationFactor) {
 
   // The same two readings from each end of a sorted window are discarded,
   // including repeated extrema, without sorting or buffering the samples.
-  sum -= uint32_t(lowest) + secondLowest + highest + secondHighest;
+  if (highest > UINT16_MAX) return reading;  // Reject out-of-range ADC results before scaling.
+  sum -= lowest + secondLowest + highest + secondHighest;
   uint32_t factorBits;
   static_assert(sizeof(factorBits) == sizeof(calibrationFactor));
   memcpy(&factorBits, &calibrationFactor, sizeof(factorBits));

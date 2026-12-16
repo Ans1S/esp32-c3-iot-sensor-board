@@ -60,6 +60,24 @@ int main() {
   testTimeUs += (uint64_t(UINT32_MAX) + 1) * 1000;
   assert(station::historyWorkspaceReserve() == 256U * 1024U);
   clearFiles(); configure(1);
+  {
+    station::PagedHistory imported;
+    assert(imported.begin(true));
+    imported.configure(configs, station::kMaxSensors);
+    station::HistorySample legacy{};
+    legacy.sensorType = static_cast<uint8_t>(EnvironmentalSensorType::kBme280);
+    legacy.capabilities = kTemperature | kBattery;
+    legacy.temperatureCentiC = 2125;
+    legacy.batteryMillivolts = 3805;
+    assert(!imported.appendLegacy(configs[0].mac, legacy, 1));
+    legacy.timestamp = epoch;
+    assert(imported.appendLegacy(configs[0].mac, legacy, 1));
+    assert(imported.flush(configs[0].mac));
+    const auto samples = read(imported, 0);
+    assert(samples.size() == 1 && samples[0].telemetry.temperatureC == 21.25F);
+    assert(samples[0].telemetry.batteryMillivolts == 3805);
+  }
+  clearFiles();
   station::PagedHistory history;
   assert(history.begin(true)); history.configure(configs, station::kMaxSensors);
   TelemetryPayload value{};
@@ -86,7 +104,7 @@ int main() {
   const size_t pageSeeks = testFileSeekCount;
   assert(!pageStale && !pageError && measuredPage[79].timestamp == epoch + 79);
   printf("History page: %zu file reads and %zu seeks for 80 rows\n", testFileReadCount, pageSeeks);
-  assert(testFileReadCount == 10 && pageSeeks == 1);
+  assert(testFileReadCount == 8 && pageSeeks == 1);
   testFileReadCount = testFileSeekCount = 0;
   assert(history.read(configs[0].mac, epoch + 10, epoch + 12, epoch,
                       measuredPage, 80, pageStale, pageError) == 2);
@@ -96,6 +114,22 @@ int main() {
   assert(testFileReadCount == 2 && testFileSeekCount == 1);
   assert(history.append(configs[0].mac, epoch, value, 1));
   assert(history.info(configs[0].mac).points == 202); // Duplicate radio delivery.
+  // A transient header read failure must not delete existing history.
+  testFileReadFailAt = testFileReadCount + 1;
+  station::PagedHistory headerFailure;
+  assert(headerFailure.begin(true));
+  headerFailure.configure(configs, station::kMaxSensors);
+  assert(!headerFailure.info(configs[0].mac).available);
+  assert(!headerFailure.read(configs[0].mac, 0, 0, 0, measuredPage, 80, pageStale, pageError));
+  assert(pageError && !pageStale);
+  assert(!headerFailure.append(configs[0].mac, epoch + 202, value, 1));
+  testFileReadFailAt = 0;
+  testFileReadFailAt = testFileReadCount + 2;
+  station::PagedHistory rowFailure;
+  assert(rowFailure.begin(true));
+  rowFailure.configure(configs, station::kMaxSensors);
+  assert(!rowFailure.info(configs[0].mac).available);
+  testFileReadFailAt = 0;
   station::PagedHistory reboot;
   assert(reboot.begin(true)); reboot.configure(configs, station::kMaxSensors);
   assert(read(reboot, 0).size() == 202);
@@ -276,6 +310,17 @@ int main() {
   assert(!error && !stale);
   assert(fullBuffers.read(configs[0].mac, 0, epoch + 253, epoch, corruptPage, 128, stale, error) == 10);
   assert(error && !stale);
+  // A missing second page stops deletion after the first successful unlink.
+  std::filesystem::path second;
+  for (const auto& entry : std::filesystem::directory_iterator(NORMAL_HISTORY_MOUNT_PATH))
+    if (entry.path() != tail && (second.empty() || entry.path() < second)) second = entry.path();
+  assert(!second.empty());
+  const auto hidden = second.string() + ".hidden";
+  std::filesystem::rename(second, hidden);
+  assert(!fullBuffers.clear(configs[0].mac));
+  assert(!std::filesystem::exists(tail));
+  std::filesystem::rename(hidden, second);
+  assert(fullBuffers.info(configs[0].mac).durablePoints == 379 - 126);
   assert(fullBuffers.clear(configs[0].mac));
   const auto cleared = fullBuffers.info(configs[0].mac);
   assert(cleared.available && !cleared.points && !cleared.oldest && !cleared.newest);

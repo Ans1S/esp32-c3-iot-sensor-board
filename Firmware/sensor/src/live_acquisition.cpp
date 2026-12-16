@@ -1,6 +1,7 @@
 #include "live_acquisition.h"
 #include "environmental_sensor.h"
 #include <esp_timer.h>
+#include <new>
 #include "recording_button.h"
 
 namespace sensor {
@@ -44,7 +45,13 @@ void LiveAcquisition::loop() {
   bool gap = false;
   Profile previous = Profile::Stopped;
   lil::timing::PrecisionCadence normalCadence;
-  uint32_t configuredInterval = normalIntervalMs_.load();
+  uint32_t configuredInterval = normalIntervalMs_.load(std::memory_order_relaxed);
+  bool active = active_.load(std::memory_order_relaxed);
+  new (&capture_) LiveCapture{};
+  auto setActive = [&](bool state) {
+    active = state;
+    active_.store(state, std::memory_order_release);
+  };
   auto publishNormalCadence = [&](bool waiting, uint32_t started, uint32_t interval) {
     normalStartedMs_.store(started, std::memory_order_relaxed);
     normalDueIntervalMs_.store(interval, std::memory_order_relaxed);
@@ -63,50 +70,68 @@ void LiveAcquisition::loop() {
     delay(5);
 #endif
   };
-  auto enqueue = [&](LiveCapture& capture) {
-    if (!capture.reading.valid) {
-      capture.reading.live.flags |= lil::protocol::kLiveTimingKnown | lil::protocol::kLiveGap;
-      capture.reading.live.acquisitionAgeMs = 0;
+  auto enqueue = [&](LiveCapture& item) {
+    if (!item.reading.valid) {
+      item.reading.live.flags |= lil::protocol::kLiveTimingKnown | lil::protocol::kLiveGap;
+      item.reading.live.acquisitionAgeMs = 0;
     }
-    if (gap) capture.reading.live.flags |= lil::protocol::kLiveGap;
-    if (xQueueSend(queue_, &capture, 0) == pdTRUE) gap = false;
-    else { dropped_.fetch_add(1); gap = true; }
+    if (gap) item.reading.live.flags |= lil::protocol::kLiveGap;
+    if (xQueueSend(queue_, &item, 0) == pdTRUE) gap = false;
+    else { dropped_.fetch_add(1, std::memory_order_relaxed); gap = true; }
+  };
+  auto failedWindow = [&](bool normal, const uint32_t* pollTime) {
+    sensor_->end();
+    setActive(false);
+    gap = true;
+    if (!normal) {
+      retry.wait(pollTime ? *pollTime : millis(), 1000);
+    } else if (requested_.load(std::memory_order_acquire) == Profile::Normal &&
+               !normalPaused_.load(std::memory_order_acquire)) {
+      new (&capture_) LiveCapture{};
+      capture_.reading.sensorType = type_;
+      capture_.capturedMs = lil::timing::signedUsToMs(esp_timer_get_time());
+      enqueue(capture_);
+      // A lengthy failure must not trigger a burst of normal retries.
+      const uint32_t failNow = millis();
+      if (normalCadence.due(failNow)) {
+        normalCadence.started(failNow, configuredInterval);
+        publishNormalCadence(true, failNow, configuredInterval);
+      }
+    }
+    idleWait(5);
   };
   for (;;) {
     uint32_t now = millis();
     if (button.poll(digitalRead(9) == LOW, now)) {
       // Stop acquisition at the debounced press even if the network is busy.
-      requested_.store(Profile::Stopped);
-      presses_.fetch_add(1);
+      requested_.store(Profile::Stopped, std::memory_order_release);
+      presses_.fetch_add(1, std::memory_order_release);
     }
-    const Profile profile = requested_.load();
+    const Profile profile = requested_.load(std::memory_order_acquire);
     const bool normal = profile == Profile::Normal;
     if (profile != previous) {
-      if (active_.load()) { sensor_->end(); active_.store(false); }
+      if (active) { sensor_->end(); setActive(false); }
       sessionActive = false; sessionStarted = 0; retry.clear();
       tempPollBackoff = false;
       if (profile == Profile::Recording) gap = false;
-      if (normal) {
-        normalCadence.reset(now);
-        publishNormalCadence(false, now, 0);
-      } else {
-        publishNormalCadence(false, now, 0);
-      }
+      if (normal) normalCadence.reset(now);
+      publishNormalCadence(false, now, 0);
       previous = profile;
     }
-    const uint32_t selectedInterval = normalIntervalMs_.load();
+    const uint32_t selectedInterval = normalIntervalMs_.load(std::memory_order_relaxed);
     if (selectedInterval != configuredInterval) {
       configuredInterval = selectedInterval;
       normalCadence.reset(now);
       publishNormalCadence(false, now, 0);
     }
-    if (profile == Profile::Stopped || (normal && normalPaused_.load())) {
-      if (active_.load()) { sensor_->end(); active_.store(false); }
+    if (profile == Profile::Stopped ||
+        (normal && normalPaused_.load(std::memory_order_acquire))) {
+      if (active) { sensor_->end(); setActive(false); }
       sessionActive = false; sessionStarted = 0;
       tempPollBackoff = false;
       idleWait(100); continue;
     }
-    if (!active_.load()) {
+    if (!active) {
       if (normal && !normalCadence.due(now)) {
         idleWait(normalCadence.remainingMs(now));
         continue;
@@ -119,39 +144,26 @@ void LiveAcquisition::loop() {
       // Include startup in active() so the main task can wait for I2C and rail
       // ownership to be released before entering battery protection. Recheck
       // the request after publishing active to close the stop/start race.
-      active_.store(true);
-      if (requested_.load() != profile || (normal && normalPaused_.load())) {
-        active_.store(false); continue;
+      setActive(true);
+      if (requested_.load(std::memory_order_acquire) != profile ||
+          (normal && normalPaused_.load(std::memory_order_acquire))) {
+        setActive(false); continue;
       }
       if (normal) {
         normalCadence.started(now, configuredInterval);
         publishNormalCadence(true, now, configuredInterval);
       }
       if (!sensor_->begin(*power_, type_, offset_)) {
-        sensor_->end(); active_.store(false);
-        gap = true;
-        if (normal) {
-          LiveCapture capture{};
-          capture.reading.sensorType = type_;
-          capture.capturedMs = lil::timing::signedUsToMs(esp_timer_get_time());
-          enqueue(capture);
-          // A failed window reports its fault once. Long bounded startup
-          // failures must not create an immediate series of retry windows.
-          const uint32_t failNow = millis();
-          if (normalCadence.due(failNow)) {
-            normalCadence.started(failNow, configuredInterval);
-            publishNormalCadence(true, failNow, configuredInterval);
-          }
-        }
-        if (!normal) retry.wait(millis(), 1000);
-        idleWait(5); continue;
+        failedWindow(normal, nullptr);
+        continue;
       }
       // Initialization can yield to the main task for hundreds of ms. A stop
       // or profile change during that time must release the rail immediately.
-      if (requested_.load() != profile || (normal && normalPaused_.load())) {
-        sensor_->end(); active_.store(false); continue;
+      if (requested_.load(std::memory_order_acquire) != profile ||
+          (normal && normalPaused_.load(std::memory_order_acquire))) {
+        sensor_->end(); setActive(false); continue;
       }
-      now = millis(); active_.store(true); lastReport = now; lastImuPoll = now; failures = 0;
+      now = millis(); lastReport = now; lastImuPoll = now; failures = 0;
       if (type_ == lil::protocol::EnvironmentalSensorType::kTmp117) {
         // TMP117 8-average conversion takes ~124 ms; avoid dead I2C polls in the first 100 ms.
         nextTempPollMs = now + 100;
@@ -186,22 +198,8 @@ void LiveAcquisition::loop() {
       if (motion) lastImuPoll = now;
       const bool pollOk = sensor_->pollLive();
       if (!pollOk && !sensor_->liveInitialized()) {
-        sensor_->end(); active_.store(false);
-        gap = true;
-        if (normal) {
-          LiveCapture capture{};
-          capture.reading.sensorType = type_;
-          capture.capturedMs = lil::timing::signedUsToMs(esp_timer_get_time());
-          enqueue(capture);
-          const uint32_t failNow = millis();
-          if (normalCadence.due(failNow)) {
-            normalCadence.started(failNow, configuredInterval);
-            publishNormalCadence(true, failNow, configuredInterval);
-          }
-        } else {
-          retry.wait(now, 1000);
-        }
-        idleWait(5); continue;
+        failedWindow(normal, &now);
+        continue;
       }
     }
     if (!reportDue && !(temperature && sensor_->freshTemperature())) {
@@ -229,25 +227,27 @@ void LiveAcquisition::loop() {
     lastReport = motion ? now : millis();
     // pollLive() just drained/checked the driver under this task's ownership.
     // Read that snapshot without issuing a second status/FIFO transaction.
-    LiveCapture capture{}; capture.reading = sensor_->read(false);
-    if (requested_.load() != profile || (normal && normalPaused_.load())) {
-      sensor_->end(); active_.store(false); continue;
+    capture_.capturedMs = 0;
+    capture_.reading = sensor_->read(false);
+    capture_.recording = profile == Profile::Recording;
+    if (requested_.load(std::memory_order_acquire) != profile ||
+        (normal && normalPaused_.load(std::memory_order_acquire))) {
+      sensor_->end(); setActive(false); continue;
     }
-    capture.capturedMs = lil::timing::signedUsToMs(esp_timer_get_time());
-    capture.recording = profile == Profile::Recording;
-    if (temperature && capture.reading.valid && !normal) {
+    capture_.capturedMs = lil::timing::signedUsToMs(esp_timer_get_time());
+    if (temperature && capture_.reading.valid && !normal) {
       // Next TMP117 1 Hz conversion completes in ~1000 ms; back off I2C polling.
       nextTempPollMs = millis() + 850;
       tempPollBackoff = true;
     }
     if (normal) {
       // Sparse snapshots do not provide continuous raw-rate step feedback.
-      capture.reading.live.flags &= ~lil::protocol::kMotionFeedbackPresent;
-      sensor_->end(); active_.store(false);
+      capture_.reading.live.flags &= ~lil::protocol::kMotionFeedbackPresent;
+      sensor_->end(); setActive(false);
     }
-    enqueue(capture);
-    failures = capture.reading.valid ? 0 : failures + 1;
-    if (failures >= 3) { sensor_->end(); active_.store(false); retry.wait(now, 1000); gap = true; }
+    enqueue(capture_);
+    failures = capture_.reading.valid ? 0 : failures + 1;
+    if (failures >= 3) { sensor_->end(); setActive(false); retry.wait(now, 1000); gap = true; }
     delay(1);
   }
 }

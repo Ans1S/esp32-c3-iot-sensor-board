@@ -1,4 +1,5 @@
 #pragma once
+#include <Arduino.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <atomic>
@@ -17,7 +18,7 @@ class OtaService {
   bool finishUpload(String& error);
   void abortUpload();
   bool cancel();
-  void forget(const uint8_t* mac = nullptr);
+  bool forget(const uint8_t* mac = nullptr);
   bool respond(const uint8_t mac[6], const lil::ota::Packet& request,
                lil::ota::Packet& response);
   size_t respondWire(const uint8_t mac[6], const lil::ota::Packet& request,
@@ -33,8 +34,12 @@ class OtaService {
     uint32_t confirmed = 0;
   } job_;
   struct Node { uint8_t mac[6]{}; lil::ota::Identity identity{}; } nodes_[19]{};
-  bool save();
+  const Node* findReportedNode(const uint8_t mac[6]) const;
+  bool save(const Job& job);
+  bool saveProgress(lil::ota::State state, lil::ota::Failure failure, uint32_t confirmed);
+  bool save() { return save(job_); }
   bool readImage(uint32_t offset, uint8_t* output, size_t size);
+  void resetTransfer();
   void clearReadCache();
   static constexpr size_t kReadCacheSize = 8 * lil::ota::kBlockSize;
 #ifdef ESP_PLATFORM

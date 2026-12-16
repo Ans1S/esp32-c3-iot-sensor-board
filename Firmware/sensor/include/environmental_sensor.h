@@ -13,9 +13,10 @@ namespace sensor {
 
 class EnvironmentalSensor {
  public:
+  enum class StartMode : uint8_t { Acquire, Discovery, PairedWake };
   bool begin(PowerController& power,
              lil::protocol::EnvironmentalSensorType requestedType,
-             float temperatureOffsetC);
+             float temperatureOffsetC, StartMode mode = StartMode::Acquire);
   // false is reserved for the acquisition owner immediately after pollLive().
   // Driver validity and sample-age checks still run for the snapshot.
   EnvironmentalReading read(bool pollFirst = true);
@@ -59,15 +60,15 @@ class EnvironmentalSensor {
                  uint8_t address, float temperatureOffsetC);
 
   PowerController* power_ = nullptr;
-  // Mutually exclusive sensor drivers share one static slot (~2 KB DRAM saved on C3).
-  std::variant<std::monostate, Lsm6dsoxDriver, PrecisionSensors, Bme280Driver, Bme680Driver, ExtendedSensors> driver_;
   lil::protocol::EnvironmentalSensorType requestedType_ =
       lil::protocol::EnvironmentalSensorType::kAutoDetect;
   lil::protocol::EnvironmentalSensorType detectedType_ =
       lil::protocol::EnvironmentalSensorType::kAutoDetect;
+  StartMode startMode_ = StartMode::Acquire;
   bool recoveryUsed_ = false;
   bool initialized_ = false;
-  bool typeMismatch_ = false;
+  // Mutually exclusive sensor drivers share one static slot (~2 KB DRAM saved on C3).
+  std::variant<std::monostate, Lsm6dsoxDriver, PrecisionSensors, Bme280Driver, Bme680Driver, ExtendedSensors> driver_;
 };
 
 }  // namespace sensor

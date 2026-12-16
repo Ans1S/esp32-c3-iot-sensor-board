@@ -22,7 +22,7 @@ class TwoWire {
   void end() { ++ends; }
   void setTimeOut(uint16_t) {}
   void beginTransmission(uint8_t selected) { address = selected; }
-  void write(uint8_t selected) { reg = selected; }
+  size_t write(uint8_t selected) { reg = selected; return 1; }
   int endTransmission(bool = true) { return hasDevice(address) ? 0 : 2; }
   size_t requestFrom(uint8_t, size_t count) {
     return hasDevice(address) && !(reg == 0xF0 && variants[address] < 0) ? count : 0;

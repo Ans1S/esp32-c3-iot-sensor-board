@@ -23,6 +23,10 @@ int main() {
   };
 
   assert(start("", "session-a", 0) == 0 && !list.take(request));
+  char unterminated[33];
+  memset(unterminated, 'x', sizeof(unterminated));
+  assert(!start("synthetic-account", nullptr, 0));
+  assert(!start("synthetic-account", unterminated, 0));
   const auto first = start("synthetic-account", "session-a", 0);
   assert(first != 0 && start("synthetic-account", "session-a", 1) == first);
   assert(!start("synthetic-account", "session-b", 1));
@@ -69,15 +73,15 @@ int main() {
     snprintf(command.account, sizeof(command.account), "%s", "synthetic-account");
     snprintf(command.name, sizeof(command.name), "%s", "Snapshot");
     command.settings = "name=Snapshot";
-    assert(!list.start(command, "session-a", expiry));
+    assert(!list.start(ThingSpeakAccountJob::Request(command), "session-a", expiry));
     command.nonce = 11;
-    const auto id = list.start(command, "session-a", expiry);
+    const auto id = list.start(ThingSpeakAccountJob::Request(command), "session-a", expiry);
     assert(id && list.mutationPending());
     assert(list.take(request) && request.operation == operation && request.nonce == 11 &&
            !strcmp(request.settings.c_str(), "name=Snapshot"));
-    assert(list.start(command, "session-a", expiry) == id && !list.take(request));
+    assert(list.start(ThingSpeakAccountJob::Request(command), "session-a", expiry) == id && !list.take(request));
     command.nonce++;
-    assert(!list.start(command, "session-a", expiry));
+    assert(!list.start(ThingSpeakAccountJob::Request(command), "session-a", expiry));
     list.complete({true, 200, "{}", ""}, expiry);
     ThingSpeakMutationResult final;
     // A browser that never polls cannot discard the remote result before it

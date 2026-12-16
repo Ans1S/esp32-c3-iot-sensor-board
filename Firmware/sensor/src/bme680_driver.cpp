@@ -1,5 +1,7 @@
 #include "bme680_driver.h"
+#include "i2c_bytes.h"
 
+#include <float.h>
 #include <new>
 
 #include <esp_attr.h>
@@ -89,11 +91,30 @@ unsigned long bsecLogicalMillis() {
 }
 
 bool validReading(float value) {
-  return isfinite(value);
+  return lil::protocol::finiteFloat(value);
 }
 
 bool inRange(float value, float minimum, float maximum) {
-  return validReading(value) && value >= minimum && value <= maximum;
+  return lil::protocol::floatInRange(value, minimum, maximum);
+}
+
+constexpr uint16_t kRequiredEnvironment =
+    lil::protocol::kTemperature | lil::protocol::kHumidity | lil::protocol::kPressure;
+
+void validateEnvironment(EnvironmentalReading& reading, uint16_t present) {
+  uint16_t valid = 0;
+  if ((present & lil::protocol::kTemperature) && inRange(reading.temperatureC, -40.0F, 85.0F))
+    valid |= lil::protocol::kTemperature;
+  if ((present & lil::protocol::kHumidity) && inRange(reading.humidityPercent, 0.0F, 100.0F))
+    valid |= lil::protocol::kHumidity;
+  if ((present & lil::protocol::kPressure) && inRange(reading.pressureHpa, 300.0F, 1100.0F))
+    valid |= lil::protocol::kPressure;
+  if ((present & lil::protocol::kGasResistance) &&
+      lil::protocol::finiteFloat(reading.gasResistanceOhms) &&
+      lil::protocol::floatOrderKey(reading.gasResistanceOhms) > 0)
+    valid |= lil::protocol::kGasResistance;
+  reading.capabilities |= valid;
+  reading.valid = (valid & kRequiredEnvironment) == kRequiredEnvironment;
 }
 
 uint64_t logicalNowMs() {
@@ -114,7 +135,8 @@ bool Bme680Driver::begin(uint8_t address, float temperatureOffsetC, bool isBme68
   scheduleUpdated_ = false;
   isBme688_ = isBme688;
   address_ = address;
-  temperatureOffsetC_ = constrain(temperatureOffsetC, -10.0F, 10.0F);
+  if (!validReading(temperatureOffsetC)) return false;
+  temperatureOffsetC_ = lil::protocol::floatClamp(temperatureOffsetC, -10.0F, 10.0F);
   if (rtcBsecState.signature != kRtcSignature) {
     rtcBsecState = BsecRtcState{};
     rtcBsecState.signature = kRtcSignature;
@@ -147,9 +169,8 @@ bool Bme680Driver::begin(uint8_t address, float temperatureOffsetC, bool isBme68
   bsec_.~Bsec2();
   new (&bsec_) Bsec2();
   bsec_.allocateMemory(bsecMemory_);
-  bsecReady_ = tryAddress(address);
+  bsecReady_ = beginBsec() && seedClockOverflowCounter();
   if (bsecReady_) {
-    seedClockOverflowCounter();
 #if defined(ESP_PLATFORM)
     const uint8_t* cfg = isBme688_ ? kBsecConfigBme688Ulp33v : kBsecConfigUlp33v;
 #else
@@ -192,49 +213,42 @@ bool Bme680Driver::begin(uint8_t address, float temperatureOffsetC, bool isBme68
   }
   // Initialize the fallback only if BSEC initialization failed. A successful
   // BSEC cycle already owns a fully initialized physical sensor.
-  return bsecReady_ || (!measurementBudgetExpired() && beginRaw(address_));
+  return bsecReady_ || (!measurementBudgetExpired() && beginRaw());
 }
 
 int8_t Bme680Driver::rawI2cRead(uint8_t registerAddress, uint8_t* data,
                                 uint32_t length, void* context) {
-  auto* bus = static_cast<RawI2cContext*>(context);
+  const auto* address = static_cast<const uint8_t*>(context);
   if (measurementBudgetExpired()) return BME68X_E_COM_FAIL;
-  if (bus == nullptr || bus->wire == nullptr || data == nullptr) {
+  if (address == nullptr || data == nullptr) {
     return BME68X_E_NULL_PTR;
   }
-  bus->wire->beginTransmission(bus->address);
-  bus->wire->write(registerAddress);
+  Wire.beginTransmission(*address);
+  if (Wire.write(registerAddress) != 1) {
+    Wire.endTransmission(true);
+    return BME68X_E_COM_FAIL;
+  }
   // On ESP32, endTransmission(false) retains the Wire lock until requestFrom.
   // Finish the combined transaction even if the deadline expires mid-read.
-  if (bus->wire->endTransmission(false) != 0 ||
-      bus->wire->requestFrom(bus->address, static_cast<size_t>(length)) !=
+  if (Wire.endTransmission(false) != 0 ||
+      Wire.requestFrom(*address, static_cast<size_t>(length)) !=
           length || measurementBudgetExpired()) {
     return BME68X_E_COM_FAIL;
   }
-  for (uint32_t index = 0; index < length; ++index) {
-    if (!bus->wire->available()) {
-      return BME68X_E_COM_FAIL;
-    }
-    data[index] = bus->wire->read();
-  }
-  return BME68X_OK;
+  return readI2cBytes(Wire, data, length) ? BME68X_OK : BME68X_E_COM_FAIL;
 }
 
 int8_t Bme680Driver::rawI2cWrite(uint8_t registerAddress,
                                  const uint8_t* data, uint32_t length,
                                  void* context) {
-  auto* bus = static_cast<RawI2cContext*>(context);
+  const auto* address = static_cast<const uint8_t*>(context);
   if (measurementBudgetExpired()) return BME68X_E_COM_FAIL;
-  if (bus == nullptr || bus->wire == nullptr || data == nullptr) {
+  if (address == nullptr || data == nullptr) {
     return BME68X_E_NULL_PTR;
   }
-  bus->wire->beginTransmission(bus->address);
-  bus->wire->write(registerAddress);
-  for (uint32_t index = 0; index < length; ++index) {
-    bus->wire->write(data[index]);
-  }
-  return bus->wire->endTransmission() == 0 ? BME68X_OK
-                                            : BME68X_E_COM_FAIL;
+  Wire.beginTransmission(*address);
+  return finishI2cWrite(Wire, Wire.write(registerAddress) == 1, data, length)
+             ? BME68X_OK : BME68X_E_COM_FAIL;
 }
 
 void Bme680Driver::rawDelayUs(uint32_t periodUs, void* context) {
@@ -242,19 +256,16 @@ void Bme680Driver::rawDelayUs(uint32_t periodUs, void* context) {
   measurementWaitUs(periodUs);
 }
 
-bool Bme680Driver::beginRaw(uint8_t address) {
-  rawContext_ = RawI2cContext{&Wire, address};
+bool Bme680Driver::beginRaw() {
   rawDevice_ = bme68x_dev{};
   rawDevice_.read = rawI2cRead;
   rawDevice_.write = rawI2cWrite;
   rawDevice_.delay_us = rawDelayUs;
   rawDevice_.intf = BME68X_I2C_INTF;
-  rawDevice_.intf_ptr = &rawContext_;
+  rawDevice_.intf_ptr = &address_;
   rawDevice_.amb_temp = 25;
-  if (bme68x_init(&rawDevice_) != BME68X_OK ||
-      bme68x_get_conf(&rawConfiguration_, &rawDevice_) != BME68X_OK) {
-    return false;
-  }
+  if (bme68x_init(&rawDevice_) != BME68X_OK) return false;
+  // All five fields are assigned below. set_conf reads the register block itself.
   // This path is only a one-shot availability fallback. With no continuous
   // sample stream there is no useful IIR history, so filtering is disabled
   // and 1x oversampling minimizes awake/rail time for indoor room sensing.
@@ -273,15 +284,16 @@ bool Bme680Driver::beginRaw(uint8_t address) {
   return rawReady_;
 }
 
-bool Bme680Driver::tryAddress(uint8_t address) {
-  rawContext_ = RawI2cContext{&Wire, address};
+bool Bme680Driver::beginBsec() {
   return bsec_.begin(BME68X_I2C_INTF, rawI2cRead, rawI2cWrite,
-                     rawDelayUs, &rawContext_, bsecLogicalMillis) &&
+                     rawDelayUs, &address_, bsecLogicalMillis) &&
          bsec_.status >= BSEC_OK && bsec_.sensor.status >= BME68X_OK;
 }
 
-void Bme680Driver::seedClockOverflowCounter() {
+bool Bme680Driver::seedClockOverflowCounter() {
   const uint64_t absoluteMs = sensor::logicalTimeMs();
+  // BSEC uses signed nanoseconds. Reject corrupt RTC values before replaying wraps.
+  if (absoluteMs > INT64_MAX / 1000000LL) return false;
   const uint32_t wraps = static_cast<uint32_t>(absoluteMs >> 32U);
   clockOverride = true;
   for (uint32_t wrap = 0; wrap < wraps; ++wrap) {
@@ -293,6 +305,7 @@ void Bme680Driver::seedClockOverflowCounter() {
   clockOverrideValue = static_cast<uint32_t>(absoluteMs);
   bsec_.getTimeMs();
   clockOverride = false;
+  return true;
 }
 
 void Bme680Driver::restoreState() {
@@ -328,11 +341,9 @@ EnvironmentalReading Bme680Driver::read() {
   }
   // Use an awake forced conversion on the fallback path. Keep the original
   // acquisition deadline and the BSEC ULP schedule.
-  pushLowPowerWaitInhibit();
-  if (!rawReady_ && !measurementBudgetExpired()) beginRaw(address_);
-  const auto raw = readRaw();
-  popLowPowerWaitInhibit();
-  return raw;
+  AwakeGuard awake;
+  if (!rawReady_ && !measurementBudgetExpired()) beginRaw();
+  return readRaw();
 }
 
 EnvironmentalReading Bme680Driver::readBsec() {
@@ -362,7 +373,7 @@ EnvironmentalReading Bme680Driver::readBsec() {
     // Round the absolute schedule once. Subtracting an integer millisecond
     // time afterwards gives the same ceiling for the remaining delay.
     const uint64_t nextCallMs = nextCallNs > 0 ?
-        (static_cast<uint64_t>(nextCallNs) + 999999ULL) / 1000000ULL : 0;
+        lil::timing::usToMs(lil::timing::usToMs(static_cast<uint64_t>(nextCallNs) + 999999ULL)) : 0;
     if (nextCallMs != 0) {
       scheduleUpdated_ = true;
       rtcBsecState.nextBsecCallLogicalMs = nextCallMs;
@@ -379,7 +390,7 @@ EnvironmentalReading Bme680Driver::readBsec() {
       // Reject a corrupt library result before indexing its fixed array. A
       // partial output cannot establish a coherent environmental reading.
       if (outputs->nOutputs > ARRAY_LEN(outputs->output)) return reading;
-      for (uint8_t index = 0; index < outputs->nOutputs; ++index) {
+      for (unsigned index = 0; index < outputs->nOutputs; ++index) {
         newestTimestampNs =
             max(newestTimestampNs, outputs->output[index].time_stamp);
       }
@@ -423,77 +434,59 @@ EnvironmentalReading Bme680Driver::readBsec() {
     return reading;
   }
 
-  bool hasTemperature = false;
-  bool hasHumidity = false;
-  bool hasPressure = false;
-  bool hasIaq = false;
-  bool hasGas = false;
-  for (uint8_t index = 0; index < outputs->nOutputs; ++index) {
+  uint16_t present = 0;
+  for (unsigned index = 0; index < outputs->nOutputs; ++index) {
     const bsecData& output = outputs->output[index];
     switch (output.sensor_id) {
       case BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE:
         reading.temperatureC = output.signal;
-        hasTemperature = true;
+        present |= lil::protocol::kTemperature;
         break;
       case BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_HUMIDITY:
         reading.humidityPercent = output.signal;
-        hasHumidity = true;
+        present |= lil::protocol::kHumidity;
         break;
       case BSEC_OUTPUT_RAW_PRESSURE:
         reading.pressureHpa =
-            output.signal > 2000.0F ? output.signal / 100.0F : output.signal;
-        hasPressure = true;
+            lil::protocol::floatGreater(output.signal, 2000.0F)
+                ? output.signal / 100.0F
+                : output.signal;
+        present |= lil::protocol::kPressure;
         break;
       case BSEC_OUTPUT_RAW_GAS:
         reading.gasResistanceOhms = output.signal;
-        hasGas = true;
+        present |= lil::protocol::kGasResistance;
         break;
       case BSEC_OUTPUT_STATIC_IAQ:
         reading.iaq = output.signal;
         reading.iaqAccuracy = output.accuracy;
-        hasIaq = true;
+        present |= lil::protocol::kIaq;
         break;
       case BSEC_OUTPUT_STABILIZATION_STATUS:
         rtcBsecState.stabilizationStatusSeen = true;
-        rtcBsecState.stabilizationFinished = output.signal >= 0.5F;
+        rtcBsecState.stabilizationFinished =
+            lil::protocol::floatGreaterOrEqual(output.signal, 0.5F);
         break;
       case BSEC_OUTPUT_RUN_IN_STATUS:
         rtcBsecState.runInStatusSeen = true;
-        rtcBsecState.runInFinished = output.signal >= 0.5F;
+        rtcBsecState.runInFinished =
+            lil::protocol::floatGreaterOrEqual(output.signal, 0.5F);
         break;
       default:
         break;
     }
   }
 
-  if (hasTemperature && inRange(reading.temperatureC, -40.0F, 85.0F)) {
-    reading.capabilities |= lil::protocol::kTemperature;
-  }
-  if (hasHumidity && inRange(reading.humidityPercent, 0.0F, 100.0F)) {
-    reading.capabilities |= lil::protocol::kHumidity;
-  }
-  if (hasPressure && inRange(reading.pressureHpa, 300.0F, 1100.0F)) {
-    reading.capabilities |= lil::protocol::kPressure;
-  }
-  if (hasIaq && inRange(reading.iaq, 0.0F, 500.0F)) {
+  validateEnvironment(reading, present);
+  if ((present & lil::protocol::kIaq) && inRange(reading.iaq, 0.0F, 500.0F)) {
     reading.capabilities |= lil::protocol::kIaq;
+    reading.iaqAccuracy = min(reading.iaqAccuracy, static_cast<uint8_t>(3));
     rtcBsecState.lastValidIaq = reading.iaq;
-    rtcBsecState.lastValidIaqAccuracy =
-        min(reading.iaqAccuracy, static_cast<uint8_t>(3));
+    rtcBsecState.lastValidIaqAccuracy = reading.iaqAccuracy;
     rtcBsecState.lastValidIaqSeen = true;
-  }
-  if (hasGas && validReading(reading.gasResistanceOhms) &&
-      reading.gasResistanceOhms > 0.0F) {
-    reading.capabilities |= lil::protocol::kGasResistance;
-  }
-  reading.iaqAccuracy = min(reading.iaqAccuracy, static_cast<uint8_t>(3));
-  if ((reading.capabilities & lil::protocol::kIaq) == 0) {
+  } else {
     reading.iaqAccuracy = 0;
   }
-  reading.valid = hasTemperature && hasHumidity && hasPressure &&
-                  (reading.capabilities & lil::protocol::kTemperature) != 0 &&
-                  (reading.capabilities & lil::protocol::kHumidity) != 0 &&
-                  (reading.capabilities & lil::protocol::kPressure) != 0;
   updateCalibrationStatus(reading);
   if (reading.valid) {
     saveState(reading.iaqAccuracy);
@@ -538,18 +531,17 @@ EnvironmentalReading Bme680Driver::readRaw() {
 
   bme68x_data data{};
   uint8_t fields = 0;
-  int8_t status = BME68X_W_NO_NEW_DATA;
-  for (uint8_t attempt = 0; attempt < 3 && fields == 0; ++attempt) {
-    status = bme68x_get_data(BME68X_FORCED_MODE, &data, &fields, &rawDevice_);
+  for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+    if (attempt) measurementWaitUs(10000);
+    if (measurementBudgetExpired()) break;
+    const int8_t status = bme68x_get_data(BME68X_FORCED_MODE, &data, &fields, &rawDevice_);
     if (status < BME68X_OK) {
       SENSOR_LOG_PRINTF("[BME680] Read failed, Bosch status %d\n",
                         static_cast<int>(status));
       updateCalibrationStatus(reading);
       return reading;
     }
-    if (fields == 0) {
-      measurementWaitUs(10000);
-    }
+    if (fields) break;
   }
   if (fields == 0) {
     SENSOR_LOG_PRINTLN("[BME680] No new data after forced-mode measurement");
@@ -561,30 +553,9 @@ EnvironmentalReading Bme680Driver::readRaw() {
   reading.humidityPercent = data.humidity;
   reading.pressureHpa = data.pressure / 100.0F;
   reading.gasResistanceOhms = data.gas_resistance;
-  if (inRange(reading.temperatureC, -40.0F, 85.0F)) {
-    reading.capabilities |= lil::protocol::kTemperature;
-  }
-  if (inRange(reading.humidityPercent, 0.0F, 100.0F)) {
-    reading.capabilities |= lil::protocol::kHumidity;
-  }
-  if (inRange(reading.pressureHpa, 300.0F, 1100.0F)) {
-    reading.capabilities |= lil::protocol::kPressure;
-  }
-
   const bool heaterStable = (data.status & BME68X_HEAT_STAB_MSK) != 0;
-  const bool gasValid =
-      (data.status & BME68X_GASM_VALID_MSK) != 0 &&
-      heaterStable &&
-      validReading(reading.gasResistanceOhms) &&
-      reading.gasResistanceOhms > 0.0F;
-  if (gasValid) {
-    reading.capabilities |= lil::protocol::kGasResistance;
-  }
-
-  reading.valid =
-      (reading.capabilities & lil::protocol::kTemperature) != 0 &&
-      (reading.capabilities & lil::protocol::kHumidity) != 0 &&
-      (reading.capabilities & lil::protocol::kPressure) != 0;
+  const bool gasReady = heaterStable && (data.status & BME68X_GASM_VALID_MSK);
+  validateEnvironment(reading, kRequiredEnvironment | (gasReady ? lil::protocol::kGasResistance : 0));
   if (rtcBsecState.lastValidIaqSeen) {
     // Preserve the last real BSEC value for the local display.  The raw
     // fallback flag still marks it as stale, and the station deliberately
@@ -601,7 +572,7 @@ EnvironmentalReading Bme680Driver::readRaw() {
       "[BME680] Direct reading: %.2f C, %.2f %%, %.1f hPa, %.0f ohm "
       "(gas_valid=%u, heat_stable=%u; no substitute IAQ value)\n",
       reading.temperatureC, reading.humidityPercent, reading.pressureHpa,
-      reading.gasResistanceOhms, gasValid, heaterStable);
+      reading.gasResistanceOhms, (reading.capabilities & lil::protocol::kGasResistance) != 0, heaterStable);
   return reading;
 }
 
@@ -612,9 +583,8 @@ void Bme680Driver::updateCalibrationStatus(EnvironmentalReading& reading) {
   // Accuracy 1 is the first BSEC level that provides a usable learned IAQ
   // baseline. From this point onward the sensor remains in normal operation
   // while BSEC continues improving the accuracy in the background.
-  if (reading.valid && !reading.bme680RawFallback &&
-      (reading.capabilities & lil::protocol::kIaq) != 0 &&
-      reading.iaqAccuracy >= 1 && !rtcBsecState.calibrationReady) {
+  if (!rtcBsecState.calibrationReady && reading.valid && !reading.bme680RawFallback &&
+      (reading.capabilities & lil::protocol::kIaq) != 0 && reading.iaqAccuracy >= 1) {
     rtcBsecState.calibrationElapsedSeconds = elapsed;
     rtcBsecState.calibrationReady = true;
     saveCalibrationMetadata();
@@ -627,7 +597,8 @@ void Bme680Driver::updateCalibrationStatus(EnvironmentalReading& reading) {
     reading.iaqCalibrationRemainingMinutes = 0;
     return;
   }
-  const uint32_t stabilizationSeconds = kUlpStabilizationSeconds;
+  constexpr uint32_t stabilizationSeconds = kUlpStabilizationSeconds;
+  static_assert(stabilizationSeconds % 60 == 0);
   const bool bsecStillStabilizing =
       (rtcBsecState.stabilizationStatusSeen &&
        !rtcBsecState.stabilizationFinished) ||
@@ -638,7 +609,7 @@ void Bme680Driver::updateCalibrationStatus(EnvironmentalReading& reading) {
     reading.iaqCalibrationRemainingMinutes =
         elapsed < stabilizationSeconds
             ? static_cast<uint16_t>(
-                  (stabilizationSeconds - elapsed + 59UL) / 60UL)
+                  stabilizationSeconds / 60 - reading.iaqCalibrationElapsedMinutes)
             : lil::protocol::kCalibrationTimeUnknown;
     return;
   }
@@ -691,11 +662,11 @@ uint32_t Bme680Driver::currentCalibrationElapsedSeconds() const {
                    static_cast<uint32_t>(awakeSeconds);
 }
 
-void Bme680Driver::prepareForDeepSleep(uint32_t seconds) {
+void Bme680Driver::prepareForDeepSleep(uint32_t seconds, const Bme680Driver* active) {
   if (rtcBsecState.signature == kRtcSignature) {
     if (!rtcBsecState.calibrationReady) {
-      const uint32_t elapsed = calibrationClockSeeded_
-                                   ? currentCalibrationElapsedSeconds()
+      const uint32_t elapsed = active && active->calibrationClockSeeded_
+                                   ? active->currentCalibrationElapsedSeconds()
                                    : rtcBsecState.calibrationElapsedSeconds;
       rtcBsecState.calibrationElapsedSeconds =
           UINT32_MAX - elapsed < seconds ? UINT32_MAX : elapsed + seconds;
@@ -712,6 +683,13 @@ uint32_t Bme680Driver::recommendedSleepSeconds(
   return lil::power::scheduledSleepSeconds(
       scheduleUpdated_, logicalNowMs(), rtcBsecState.nextBsecCallLogicalMs,
       fallbackSeconds);
+}
+
+bool Bme680Driver::clearInactiveState() {
+  BsecStateStore store;
+  if (!store.begin() || !store.clear()) return false;
+  rtcBsecState = BsecRtcState{};
+  return true;
 }
 
 bool Bme680Driver::clearPersistentState() {

@@ -42,6 +42,9 @@ int main() {
   assert(!acceptsDashboardGzip(nullptr));
   assert(!acceptsDashboardGzip(""));
   assert(!acceptsDashboardGzip("br, deflate"));
+  assert(!acceptsDashboardGzip("g, gz, gzi"));
+  assert(!acceptsDashboardGzip("gzip2, gzipx;q=1"));
+  assert(acceptsDashboardGzip("br;q=bad, gZiP"));
   assert(!acceptsDashboardGzip("xgzip, gzip;q=0"));
   assert(!acceptsDashboardGzip("gzip;q=0.000"));
   assert(!acceptsDashboardGzip("gzip;q=1.001"));

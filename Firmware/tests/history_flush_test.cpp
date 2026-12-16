@@ -9,13 +9,6 @@
 #include "paged_history.h"
 #include "sensor_registry.h"
 
-// Set to zero only when measuring the unchanged ff7afa3 implementation.
-#ifndef EXPECT_HISTORY_FLUSH_SEEKS
-#define EXPECT_HISTORY_FLUSH_SEEKS 2
-#endif
-#ifndef EXPECT_HISTORY_READ_BATCH_ROWS
-#define EXPECT_HISTORY_READ_BATCH_ROWS 8
-#endif
 int64_t testTimeUs = 0;
 void testRadioTick() { ++testMillis; }
 namespace {
@@ -63,7 +56,7 @@ int main() {
       assert(store.append(config.mac, epoch + i, value, 1));
     }
     const size_t seeks = testFileSeekCount, reads = testFileReadCount;
-    assert(seeks == (EXPECT_HISTORY_FLUSH_SEEKS ? EXPECT_HISTORY_FLUSH_SEEKS : rows + 1));
+    assert(seeks == 1);
     assert(store.info(config.mac).durablePoints == rows && !store.info(config.mac).pendingPoints);
     verify(store, config.mac, rows);
     station::PagedHistory reboot;
@@ -73,7 +66,8 @@ int main() {
     verify(reboot, config.mac, rows);
     printf("History type=%u rows=%zu: flush %zu seeks and %zu reads, startup %zu reads\n",
            static_cast<unsigned>(type), rows, seeks, reads, startupReads);
-    constexpr size_t batch = EXPECT_HISTORY_READ_BATCH_ROWS;
+    const size_t width = (station::PagedHistory::kPageBytes - station::PagedHistory::kHeaderBytes) / rows;
+    const size_t batch = 512 / width;
     assert(reads == (rows + batch - 1) / batch && startupReads == reads + 1);
 
     // Positioning failure, short middle read and corrupted readback must leave
@@ -87,12 +81,11 @@ int main() {
         assert(failed.append(config.mac, epoch + i, value, 1));
       }
       resetCounters();
-      if (fault == 0) testFileSeekFailAt = 2;
+      if (fault == 0) testFileSeekFailAt = 1;
       constexpr size_t row = 19;
       if (fault == 1) testFileReadFailAt = row / batch + 1;
       if (fault == 2) {
         testFileReadCorruptAt = row / batch + 1;
-        const size_t width = (station::PagedHistory::kPageBytes - station::PagedHistory::kHeaderBytes) / rows;
         testFileReadCorruptOffset = (row % batch + 1) * width - 1;
       }
       assert(!failed.flush(config.mac));

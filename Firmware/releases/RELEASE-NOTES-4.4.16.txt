@@ -1,0 +1,25 @@
+W-Charger 4.4.16 / 40416 - 2026-12-16
+
+Install the station application over USB on the compatible recording layout
+(offset 0x10000, preserving Wi-Fi, sensors, settings and history). Then upload
+the matching signed sensor package on the station's Firmware updates page.
+
+Highlights since 4.4.11:
+- ESP32-S3 station: zero-DOM single-pass chunked streaming for /api/status,
+  unified route dispatcher and shared PSRAM allocator, removal of unreachable
+  legacy HTTP/runtime paths, insertion sort for small tables, shift/table
+  dispatch eliminating half of runtime divisions, smaller EspNowGateway
+  telemetry stack (816 -> 464 B), throttled Wi-Fi channel polling, and
+  dashboard/OTA UI fixes (no redundant pending-list DOM rewrites or dropdown
+  resets during polling).
+- ESP32-C3 sensor V3/V4: integer-order IEEE-754 float comparisons removing 27
+  soft-FP calls and the final 64-bit __udivdi3, reduced task stack frames
+  across setup/battery-protection/OTA/live-acquisition/reset paths, 39% fewer
+  RV32 fence sites, immediate wakeup on late 1,024-byte OTA blocks, word-wise
+  journal erase scans, shared checked I2C helpers, and immutable ESP-NOW
+  completion markers.
+- Preserves ESP-NOW protocol V5, V4 battery protection (2800/2950 mV), Bosch
+  forced/BSEC ULP schedules, SW2 recording semantics and OTA signing identity.
+
+See Firmware/ASSEMBLY_REVIEW.md for ELF/assembly comparisons and
+Firmware/HARDWARE_TESTPLAN.md for physical hardware acceptance checks.

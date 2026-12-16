@@ -5,6 +5,7 @@
 #include "telemetry_validation.h"
 #include "normal_history_policy.h"
 #include <sys/time.h>
+#include <utility>
 
 #include <esp_wifi.h>
 #ifdef ESP_PLATFORM
@@ -14,7 +15,7 @@
 
 namespace station {
 
-EspNowGateway* EspNowGateway::instance_ = nullptr;
+std::atomic<EspNowGateway*> EspNowGateway::instance_{nullptr};
 
 namespace {
 // Keep enough headroom while HTTPS or the web UI is busy. The receive callback
@@ -63,8 +64,7 @@ bool EspNowGateway::begin(SensorRegistry& registry,
     return false;
   }
 
-  instance_ = this;
-  pausedForReset_.store(false, std::memory_order_release);
+  pausedForReset_.store(true, std::memory_order_release);
   if (esp_now_init() != ESP_OK ||
       esp_now_register_recv_cb(receiveCallback) != ESP_OK ||
       esp_now_register_send_cb(sendCallback) != ESP_OK) {
@@ -81,57 +81,60 @@ bool EspNowGateway::begin(SensorRegistry& registry,
                               &archiveTask_, 1) != pdPASS) {
     return false;
   }
-  return xTaskCreatePinnedToCore(taskEntry, "espnow-gateway", 6144, this, 3,
-                                 &task_, 0) == pdPASS;
+  if (xTaskCreatePinnedToCore(taskEntry, "espnow-gateway", 6144, this, 3,
+                              &task_, 0) != pdPASS) return false;
 #else
   if (xTaskCreate(persistenceTaskEntry, "telemetry-store", 6144, this, 1,
                   &persistenceTask_) != pdPASS) {
     return false;
   }
   if (xTaskCreate(archiveTaskEntry, "recording-store", 6144, this, 1, &archiveTask_) != pdPASS) return false;
-  return xTaskCreate(taskEntry, "espnow-gateway", 6144, this, 3, &task_) ==
-         pdPASS;
+  if (xTaskCreate(taskEntry, "espnow-gateway", 6144, this, 3, &task_) != pdPASS) return false;
 #endif
+  // Publish callbacks only after all queues and task handles are ready.
+  pausedForReset_.store(false, std::memory_order_release);
+  instance_.store(this, std::memory_order_release);
+  return true;
 }
 
 void EspNowGateway::pauseForReset() {
   pausedForReset_.store(true, std::memory_order_release);
+  instance_.store(nullptr, std::memory_order_release);
   esp_now_unregister_recv_cb();
   esp_now_unregister_send_cb();
 }
 
 void EspNowGateway::receiveCallback(const esp_now_recv_info_t* info,
                                     const uint8_t* data, int length) {
-  if (instance_ == nullptr || instance_->pausedForReset_.load(std::memory_order_acquire) ||
-      info == nullptr || info->src_addr == nullptr ||
-      !supportedRequest(data, length)) {
-    if (instance_ != nullptr && !instance_->pausedForReset_.load(std::memory_order_acquire)) {
-      instance_->invalidPackets_.fetch_add(1, std::memory_order_relaxed);
-    }
+  auto* const self = instance_.load(std::memory_order_acquire);
+  if (!self || self->pausedForReset_.load(std::memory_order_acquire)) return;
+  if (!info || !info->src_addr || !supportedRequest(data, length)) {
+    self->invalidPackets_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
 
-  EspNowRxEvent event{};
+  EspNowRxEvent event;
   const time_t now = time(nullptr);
   event.receivedAt = now >= 1577836800 ? static_cast<uint32_t>(now) : 0;
   memcpy(event.sourceMac, info->src_addr, sizeof(event.sourceMac));
   event.rssi = info->rx_ctrl != nullptr ? info->rx_ctrl->rssi : 0;
   event.length = static_cast<uint16_t>(length);
   memcpy(event.data, data, event.length);
-  if (xQueueSend(instance_->receiveQueue_, &event, 0) != pdTRUE) {
-    instance_->droppedPackets_.fetch_add(1, std::memory_order_relaxed);
+  if (xQueueSend(self->receiveQueue_, &event, 0) != pdTRUE) {
+    self->droppedPackets_.fetch_add(1, std::memory_order_relaxed);
   }
 }
 
 void EspNowGateway::sendCallback(const wifi_tx_info_t* info,
                                  esp_now_send_status_t status) {
   (void)info;
-  if (instance_ != nullptr && instance_->task_ != nullptr) {
+  auto* const self = instance_.load(std::memory_order_acquire);
+  if (self) {
     if (status != ESP_NOW_SEND_SUCCESS) {
-      instance_->replyMacFailures_.fetch_add(1, std::memory_order_relaxed);
+      self->replyMacFailures_.fetch_add(1, std::memory_order_relaxed);
     }
-    instance_->sendGuard_.complete();
-    xTaskNotifyGive(instance_->task_);
+    self->sendGuard_.complete();
+    xTaskNotifyGive(self->task_);
   }
 }
 
@@ -159,10 +162,10 @@ void EspNowGateway::archiveTaskEntry(void* context) {
       if (!gateway->pausedForReset_.load(std::memory_order_acquire)) {
         gateway->persistArchive(event);
       }
+      // Archive replay gets a separate bounded queue and yields between writes;
+      // it cannot evict BME telemetry from the normal persistence queue.
+      vTaskDelay(pdMS_TO_TICKS(1));
     }
-    // Archive replay gets a separate bounded queue and yields between writes;
-    // it cannot evict BME telemetry from the normal persistence queue.
-    vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
 
@@ -218,19 +221,21 @@ void EspNowGateway::persistenceTaskLoop() {
 
 void EspNowGateway::persistArchive(const EspNowArchiveEvent& event) {
     if (pausedForReset_.load(std::memory_order_acquire)) return;
-    SensorConfig config{};
-    uint32_t generation = 0;
-    if (!registry_->findConfig(event.sourceMac, config, &generation) ||
-        !config.provisioned || generation != event.generation) return;
+    uint32_t generation;
+    if (!registry_->provisioned(event.sourceMac, &generation) || generation != event.generation) return;
     if (pausedForReset_.load(std::memory_order_acquire)) return;
     lil::recording::AckPacket ack{};
     const auto& record = event.recording.record;
-    ack.payload.session = record.session; ack.payload.sampleMs = record.sampleMs;
+    constexpr size_t identityBytes = offsetof(lil::recording::Ack, recordCrc);
+    static_assert(identityBytes == offsetof(lil::recording::Record, type) &&
+                  offsetof(lil::recording::Ack, sampleMs) == offsetof(lil::recording::Record, sampleMs));
+    memcpy(static_cast<void*>(&ack.payload), &record, identityBytes);
     ack.payload.recordCrc = lil::recording::checksum(record);
     ack.payload.stored = recordingArchive.append(event.sourceMac, event.recording);
     if (pausedForReset_.load(std::memory_order_acquire)) return;
     lil::protocol::finalize(ack, lil::recording::kAckMessage, event.sequence);
-    EspNowRxEvent reply{}; reply.archiveReply = true;
+    EspNowRxEvent reply;
+    reply.archiveReply = true;
     reply.generation = event.generation;
     memcpy(reply.sourceMac, event.sourceMac, 6); memcpy(reply.data, &ack, sizeof(ack));
     reply.length = sizeof(ack);
@@ -255,7 +260,7 @@ void EspNowGateway::persist(const EspNowPersistenceEvent& event) {
   }
   if (event.queueCloudUpload &&
       registry_->generationMatches(event.sourceMac, event.generation)) {
-    thingSpeak_->queue(event.responseConfig, event.telemetry, event.rssi,
+    thingSpeak_->queue(event.responseConfig, event.telemetry,
                        event.sequence, event.receivedAt,
                        registry_->channelShared(event.responseConfig.thingSpeakChannelId),
                        event.generation);
@@ -282,58 +287,71 @@ void EspNowGateway::handle(const EspNowRxEvent& event) {
 
 void EspNowGateway::handleRecording(const EspNowRxEvent& event,
                                     lil::protocol::MessageType type) {
-    SensorConfig config{};
-    uint32_t generation = 0;
-    if (!registry_->findConfig(event.sourceMac, config, &generation) || !config.provisioned ||
-        (event.archiveReply && event.generation != generation)) return;
-    lil::recording::AckPacket ack{};
-    if (event.archiveReply) memcpy(&ack, event.data, sizeof(ack));
-    else if (type == lil::recording::kRecordMessage) {
-      lil::recording::UploadPacket request{}; memcpy(&request, event.data, sizeof(request));
-      if (!lil::protocol::validate(request, event.length, lil::recording::kRecordMessage) ||
-          !lil::recording::valid(request.payload.record)) return;
-      EspNowArchiveEvent persistence{};
-      persistence.generation = generation;
-      persistence.recording = request.payload;
-      persistence.sequence = request.header.sequence; memcpy(persistence.sourceMac, event.sourceMac, 6);
-      // Do not evict environmental telemetry or another archive entry.
-      if (xQueueSend(archiveQueue_, &persistence, 0) != pdTRUE) persistenceDrops_.fetch_add(1);
-      return;
-    } else {
-      lil::recording::StatusPacket request{}; memcpy(&request, event.data, sizeof(request));
-      if (!lil::protocol::validate(request, event.length, lil::recording::kStatusMessage) ||
-          !lil::protocol::isLiveSensor(request.payload.type) || static_cast<uint8_t>(request.payload.state) > 7) return;
-      registry_->updateRecording(event.sourceMac, request.payload);
-      ack.payload.session = request.payload.session; ack.payload.sampleMs = request.payload.elapsedMs;
-      timeval now{}; gettimeofday(&now, nullptr);
-      if (now.tv_sec >= 1577836800) {
-        ack.payload.stationEpochMs =
-            uint64_t(now.tv_sec) * 1000ULL +
-            lil::timing::signedUsToMs(now.tv_usec);
-      }
-      lil::protocol::finalize(ack, lil::recording::kAckMessage, request.header.sequence);
+  using namespace lil::recording;
+  uint32_t generation;
+  if (!registry_->provisioned(event.sourceMac, &generation)) return;
+  if (event.archiveReply) {
+    if (event.generation == generation && event.length == sizeof(AckPacket)) {
+      sendResponse(event.sourceMac, event.data, event.length);
     }
-    sendResponse(event.sourceMac, &ack, sizeof(ack));
+    return;
+  }
+
+  constexpr size_t headerBytes = sizeof(lil::protocol::PacketHeader);
+  const bool upload = type == kRecordMessage;
+  if (!upload && type != kStatusMessage) return;
+  if (!lil::protocol::validatePacket(event.data, event.length, type,
+                                     upload ? sizeof(Upload) : sizeof(Status))) return;
+  uint32_t sequence;
+  memcpy(&sequence, event.data + offsetof(lil::protocol::PacketHeader, sequence), sizeof(sequence));
+  if (upload) {
+    EspNowArchiveEvent persistence{};
+    memcpy(&persistence.recording, event.data + headerBytes, sizeof(Upload));
+    if (!valid(persistence.recording.record)) return;
+    persistence.generation = generation;
+    persistence.sequence = sequence;
+    memcpy(persistence.sourceMac, event.sourceMac, 6);
+    // Do not evict environmental telemetry or another archive entry.
+    if (xQueueSend(archiveQueue_, &persistence, 0) != pdTRUE) {
+      persistenceDrops_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return;
+  }
+
+  alignas(4) Status status;
+  memcpy(&status, event.data + headerBytes, sizeof(status));
+  if (!lil::protocol::isLiveSensor(status.type) || static_cast<uint8_t>(status.state) > 7) return;
+  registry_->updateRecording(event.sourceMac, status);
+  alignas(4) AckPacket ack{};
+  ack.payload.session = status.session;
+  ack.payload.sampleMs = status.elapsedMs;
+  timeval now;
+  if (gettimeofday(&now, nullptr) == 0 && now.tv_sec >= 1577836800 &&
+      static_cast<uint32_t>(now.tv_usec) < 1000000U) {
+    ack.payload.stationEpochMs = uint64_t(now.tv_sec) * 1000ULL +
+        static_cast<uint32_t>(now.tv_usec) / 1000U;
+  }
+  lil::protocol::finalize(ack, kAckMessage, sequence);
+  sendResponse(event.sourceMac, &ack, sizeof(ack));
 }
 
 void EspNowGateway::handleOta(const EspNowRxEvent& event) {
-    lil::ota::Packet request{};
-    SensorConfig config{};
+    lil::ota::Packet request;  // decodeRequest initializes the entire packet on success.
     if (!lil::ota::decodeRequest(event.data, event.length, request) ||
-        !registry_->findConfig(event.sourceMac, config) || !config.provisioned) return;
-#ifdef ESP_PLATFORM
+        !registry_->provisioned(event.sourceMac)) return;
     if (sendGuard_.pending()) {
+#ifdef ESP_PLATFORM
       const TickType_t waitStarted = xTaskGetTickCount();
-      while (sendGuard_.pending()) {
+      do {
         const TickType_t elapsed = xTaskGetTickCount() - waitStarted;
         if (elapsed >= kOtaBusyWait) break;
         ulTaskNotifyTake(pdTRUE, kOtaBusyWait - elapsed);
-      }
-    }
+      } while (sendGuard_.pending());
 #endif
-    if (sendGuard_.pending()) {
-      replyBusyDrops_.fetch_add(1, std::memory_order_relaxed);
-      return;
+      if (sendGuard_.pending()) {
+        replyBusyDrops_.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
     }
     if (request.payload.op == lil::ota::Op::Read &&
         request.payload.size == lil::ota::kLargeBlockSize) {
@@ -354,26 +372,49 @@ void EspNowGateway::handleOta(const EspNowRxEvent& event) {
     }
 }
 
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+static void enqueuePersistenceWithEviction(QueueHandle_t queue,
+                                           const EspNowPersistenceEvent& item,
+                                           std::atomic<uint32_t>& drops) {
+  // Keep the 360-byte eviction scratch buffer off handleTelemetry()'s normal stack.
+  alignas(EspNowPersistenceEvent) uint8_t discarded[sizeof(EspNowPersistenceEvent)];
+  if (xQueueReceive(queue, discarded, 0) == pdTRUE) {
+    drops.fetch_add(1, std::memory_order_relaxed);
+  }
+  if (xQueueSend(queue, &item, 0) != pdTRUE) {
+    drops.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+
 void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
-  lil::protocol::TelemetryPacket packet{};
-  if (event.length > sizeof(packet) || !lil::protocol::validatePacket(event.data, event.length,
-          lil::protocol::MessageType::kTelemetry, event.length - sizeof(lil::protocol::PacketHeader))) {
+  constexpr size_t headerSize = sizeof(lil::protocol::PacketHeader);
+  const size_t payloadSize = event.length - headerSize;
+  if (payloadSize > sizeof(lil::protocol::TelemetryPayload) ||
+      !lil::protocol::validatePacket(event.data, event.length,
+                                     lil::protocol::MessageType::kTelemetry, payloadSize)) {
     invalidPackets_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
-  memcpy(&packet, event.data, event.length);
-  if (!lil::protocol::validTelemetryValues(packet.payload)) {
+  // Decode directly into the queue item. Legacy prefixes keep the V5 tail defaults.
+  EspNowPersistenceEvent persistence{};
+  auto& telemetry = persistence.telemetry;
+  auto& responseConfig = persistence.responseConfig;
+  memcpy(&telemetry, event.data + headerSize, payloadSize);
+  memcpy(&persistence.sequence, event.data + offsetof(lil::protocol::PacketHeader, sequence),
+         sizeof(persistence.sequence));
+  const uint32_t sequence = persistence.sequence;
+  if (!lil::protocol::validTelemetryValues(telemetry)) {
     invalidPackets_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
 
-  uint32_t generation = 0;
-  SensorConfig responseConfig{};
   int8_t txPowerQuarterDbm = 52;
   bool duplicate = false;
-  if (!registry_->registerTelemetry(event.sourceMac, packet.header.sequence,
-                                    packet.payload, event.rssi, responseConfig,
-                                    txPowerQuarterDbm, duplicate, generation)) {
+  if (!registry_->registerTelemetry(event.sourceMac, sequence,
+                                    telemetry, event.rssi, responseConfig,
+                                    txPowerQuarterDbm, duplicate, persistence.generation)) {
     droppedPackets_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
@@ -382,7 +423,7 @@ void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
   lil::protocol::ConfigResponsePacket response{};
   response.payload.revision = responseConfig.revision;
   response.payload.sleepIntervalSeconds = responseConfig.sleepSeconds;
-  response.payload.requestSequence = packet.header.sequence;
+  response.payload.requestSequence = sequence;
   // pendingFlags also contains station-internal handshake state. Only actual
   // protocol commands may cross the radio boundary.
   response.payload.flags = responseConfig.pendingFlags & (kSensorCommandFlags | lil::protocol::kEnrollmentActive);
@@ -400,37 +441,28 @@ void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
          sizeof(response.payload.stationMac));
   lil::protocol::finalize(response,
                           lil::protocol::MessageType::kConfigResponse,
-                          packet.header.sequence);
+                          sequence);
 
   sendResponse(event.sourceMac, &response, sizeof(response));
 
-  const bool liveTelemetry = lil::protocol::isLiveSensor(packet.payload.sensorType) &&
-      !(packet.payload.flags & lil::protocol::kBatteryProtectionActive) &&
-      !(registry_->normalHistory() && usesNormalHistory(packet.payload));
-  if (!duplicate && (!liveTelemetry || registry_->needsPersistence(event.sourceMac))) {
-    EspNowPersistenceEvent persistence{};
+  if (duplicate) return;
+  const bool liveSensor = lil::protocol::isLiveSensor(telemetry.sensorType);
+  const bool liveTelemetry = liveSensor &&
+      !(telemetry.flags & lil::protocol::kBatteryProtectionActive) &&
+      !(registry_->normalHistory() && usesNormalHistory(telemetry));
+  if (!liveTelemetry || registry_->needsPersistence(event.sourceMac)) {
     persistence.receivedAt = event.receivedAt;
-    persistence.generation = generation;
     memcpy(persistence.sourceMac, event.sourceMac,
            sizeof(persistence.sourceMac));
-    persistence.sequence = packet.header.sequence;
     persistence.rssi = event.rssi;
-    persistence.telemetry = packet.payload;
-    persistence.responseConfig = responseConfig;
-    persistence.queueCloudUpload = !lil::protocol::isLiveSensor(packet.payload.sensorType) &&
-        (packet.payload.flags &
+    persistence.queueCloudUpload = !liveSensor &&
+        (telemetry.flags &
          (lil::protocol::kDiscoveryBeacon |
           lil::protocol::kBme680Commissioning)) == 0;
     if (xQueueSend(persistenceQueue_, &persistence, 0) != pdTRUE) {
       // Explicit bounded overload policy: retain recent data without blocking
       // the next sensor response on flash I/O. Expose any loss to diagnostics.
-      EspNowPersistenceEvent discarded{};
-      if (xQueueReceive(persistenceQueue_, &discarded, 0) == pdTRUE) {
-        persistenceDrops_.fetch_add(1, std::memory_order_relaxed);
-      }
-      if (xQueueSend(persistenceQueue_, &persistence, 0) != pdTRUE) {
-        persistenceDrops_.fetch_add(1, std::memory_order_relaxed);
-      }
+      enqueuePersistenceWithEviction(persistenceQueue_, persistence, persistenceDrops_);
     }
   }
 }
@@ -478,54 +510,50 @@ void EspNowGateway::sendResponse(const uint8_t mac[6], const void* packet, size_
   }
 }
 
+// Keep the registry snapshot and peer list off the normal ACK stack.
+[[gnu::noinline]] bool EspNowGateway::pruneObsoletePeers() {
+  uint8_t obsolete[ESP_NOW_MAX_TOTAL_PEER_NUM][6];
+  size_t count = 0;
+  esp_now_peer_info_t existing{};
+  bool first = true;
+  while (count < ESP_NOW_MAX_TOTAL_PEER_NUM && esp_now_fetch_peer(first, &existing) == ESP_OK) {
+    first = false;
+    if (!registry_->contains(existing.peer_addr)) {
+      memcpy(obsolete[count++], existing.peer_addr, 6);
+    }
+  }
+  if (!count) return false;
+  for (size_t i = 0; i < count; ++i) esp_now_del_peer(obsolete[i]);
+  peerCacheCount_ = 0;
+  return true;
+}
+
 bool EspNowGateway::ensurePeer(const uint8_t mac[6]) {
   uint64_t macKey = 0;
   memcpy(&macKey, mac, 6);
   for (size_t i = 0; i < peerCacheCount_; ++i) {
-    if (peerCache_[i] == macKey) return true;
-  }
-  if (esp_now_is_peer_exist(mac)) {
-    if (peerCacheCount_ < sizeof(peerCache_) / sizeof(peerCache_[0])) {
-      peerCache_[peerCacheCount_++] = macKey;
-    }
-    return true;
-  }
-
-  // Prune deleted registry entries only after the outstanding send completed.
-  uint8_t obsolete[ESP_NOW_MAX_TOTAL_PEER_NUM][6]{};
-  size_t count = 0;
-  esp_now_peer_info_t existing{};
-  bool first = true;
-  while (esp_now_fetch_peer(first, &existing) == ESP_OK) {
-    first = false;
-    SensorConfig config{};
-    if (!registry_->findConfig(existing.peer_addr, config) &&
-        count < ESP_NOW_MAX_TOTAL_PEER_NUM) {
-      memcpy(obsolete[count++], existing.peer_addr, 6);
+    if (peerCache_[i] == macKey) {
+      // OTA and recording bursts usually address the same peer repeatedly.
+      if (i) std::swap(peerCache_[0], peerCache_[i]);
+      return true;
     }
   }
-  if (count > 0) {
-    for (size_t i = 0; i < count; ++i) esp_now_del_peer(obsolete[i]);
-    peerCacheCount_ = 0;
-  }
-  esp_now_peer_info_t peer{};
-  memcpy(peer.peer_addr, mac, 6);
-  peer.channel = 0;  // Use the AP/STA radio's current channel.
-  peer.ifidx = WIFI_IF_STA;
-  peer.encrypt = false;
-  const esp_err_t result = esp_now_add_peer(&peer);
-  const bool success = result == ESP_OK || result == ESP_ERR_ESPNOW_EXIST;
-  if (success) {
-    // Keep the default 1 Mbps 802.11b station reply rate so weak-RF sensors
-    // that fall back to 1 Mbps always receive config, recording ACK and OTA
-    // replies at maximum range.
-    if (peerCacheCount_ < sizeof(peerCache_) / sizeof(peerCache_[0])) {
-      peerCache_[peerCacheCount_++] = macKey;
+  if (!esp_now_is_peer_exist(mac)) {
+    esp_now_peer_info_t peer{};
+    memcpy(peer.peer_addr, mac, 6);
+    peer.channel = 0;  // Follow the current channel and retain the default reply rate.
+    peer.ifidx = WIFI_IF_STA;
+    esp_err_t result = esp_now_add_peer(&peer);
+    if (result == ESP_ERR_ESPNOW_FULL && pruneObsoletePeers()) {
+      result = esp_now_add_peer(&peer);
     }
-  } else {
-    peerFailures_.fetch_add(1, std::memory_order_relaxed);
+    if (result != ESP_OK && result != ESP_ERR_ESPNOW_EXIST) {
+      peerFailures_.fetch_add(1, std::memory_order_relaxed);
+      return false;
+    }
   }
-  return success;
+  if (peerCacheCount_ < ESP_NOW_MAX_TOTAL_PEER_NUM) peerCache_[peerCacheCount_++] = macKey;
+  return true;
 }
 
 uint32_t EspNowGateway::receivedPackets() const {

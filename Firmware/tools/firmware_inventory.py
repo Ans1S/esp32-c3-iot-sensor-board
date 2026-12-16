@@ -37,6 +37,10 @@ def definitions(parser, data, path, language, line_offset=0):
                            re.sub(rb"\b(?:PROGMEM|RTC_DATA_ATTR|IRAM_ATTR)\b",
                                   lambda match: b" " * len(match[0]), line)
                            for line in data.split(b"\n"))
+        # A conditional attribute between a directive and its declaration
+        # otherwise splits the definition in the unpreprocessed syntax tree.
+        data = re.sub(rb"(?m)^[ \t]*\[\[gnu::[^\r\n]*\]\][ \t]*\r?$",
+                      lambda match: b" " * len(match[0]), data)
         data = re.sub(rb"(?m)^[ \t]*#include[^\r\n]*",
                       lambda match: b" " * len(match[0]), data)
         data = re.sub(rb'__has_include\([^\r\n]*?\)', b"1", data)

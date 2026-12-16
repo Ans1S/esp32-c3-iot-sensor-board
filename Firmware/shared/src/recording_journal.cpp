@@ -15,27 +15,28 @@ bool erased(const void* data, size_t count) {
     memcpy(&word, bytes + i, sizeof(word));
     if (word != 0xFFFFFFFFUL) return false;
   }
-  for (; i < count; ++i) if (bytes[i] != 0xff) return false;
+  for (; i < count; ++i) if (bytes[i] != 0xFF) return false;
   return true;
+}
+constexpr uint8_t slotsForWidth(size_t payloadBytes, size_t width) {
+  // Valid record widths are always 32, 64 or 128 bytes.
+  return width == 32 ? static_cast<uint8_t>(payloadBytes / 32) :
+         width == 64 ? static_cast<uint8_t>(payloadBytes / 64) :
+                       static_cast<uint8_t>(payloadBytes / 128);
+}
+constexpr size_t batchCapacityForWidth(size_t batchBytes, size_t width) {
+  return width == 32 ? batchBytes / 32 :
+         width == 64 ? batchBytes / 64 : batchBytes / 128;
 }
 bool bit(const uint8_t* bits, uint8_t slot) { return bits[slot / 8] & (1U << (slot % 8)); }
 bool pageFullyAcknowledged(const uint8_t* committed, const uint8_t* acknowledged, uint8_t slots) {
-  size_t fullWords = slots / 32;
-  for (size_t w = 0; w < fullWords; ++w) {
-    uint32_t c, a;
-    memcpy(&c, committed + w * 4, sizeof(c));
-    memcpy(&a, acknowledged + w * 4, sizeof(a));
-    if ((c | a) != 0U) return false;
+  const unsigned fullBytes = slots / 8;
+  for (unsigned i = 0; i < fullBytes; ++i) {
+    if (committed[i] | acknowledged[i]) return false;
   }
-  const uint8_t rem = slots % 32;
-  if (rem) {
-    uint32_t c, a;
-    memcpy(&c, committed + fullWords * 4, sizeof(c));
-    memcpy(&a, acknowledged + fullWords * 4, sizeof(a));
-    const uint32_t mask = (1UL << rem) - 1UL;
-    if (((c | a) & mask) != 0U) return false;
-  }
-  return true;
+  const unsigned remaining = slots % 8;
+  return !remaining ||
+         !((committed[fullBytes] | acknowledged[fullBytes]) & ((1U << remaining) - 1));
 }
 }
 bool Journal::readHeader(size_t page, Header& header) {
@@ -52,6 +53,7 @@ bool Journal::clearBit(size_t page, size_t field, uint8_t slot) {
 bool Journal::begin(Flash& flash, uint64_t sessionFilter, bool freshSession) {
   flash_ = &flash; fault_ = false; pending_ = generation_ = lastSampleMs_ = 0;
   ackOffset_ = 0;
+  appendPage_ = SIZE_MAX;
   const size_t count = flash.bytes() / kPageBytes;
   if (count == 0) {
     pages_.reset();
@@ -91,7 +93,7 @@ bool Journal::begin(Flash& flash, uint64_t sessionFilter, bool freshSession) {
     }
     state.generation = header.generation; state.width = header.width;
     if (state.generation > generation_) generation_ = state.generation;
-    const uint8_t slots = (kPageBytes - kHeaderBytes) / state.width;
+    const uint8_t slots = slotsForWidth(kPageBytes - kHeaderBytes, state.width);
     // A brand-new user-started session replaces prior pages; headers alone
     // establish the highest generation without scanning all 1.375 MiB of data.
     if (freshSession) {
@@ -108,41 +110,44 @@ bool Journal::begin(Flash& flash, uint64_t sessionFilter, bool freshSession) {
     // Read consecutive records together to avoid a flash transaction for
     // every slot during startup recovery. Each slot is still validated
     // separately before its commit/ACK state is considered.
-    constexpr size_t kBatchSlots = 4;
-    alignas(uint32_t) uint8_t batch[kBatchSlots * sizeof(Record)];
-    for (size_t first = 0; first < slots; first += kBatchSlots) {
-      const size_t batchSlots = slots - first < kBatchSlots ? slots - first : kBatchSlots;
+    alignas(uint32_t) uint8_t batch[512];
+    const size_t capacity = batchCapacityForWidth(sizeof(batch), state.width);
+    for (size_t first = 0; first < slots; first += capacity) {
+      const size_t batchSlots = slots - first < capacity ? slots - first : capacity;
       if (!flash.read(page * kPageBytes + kHeaderBytes + first * state.width,
                       batch, batchSlots * state.width)) return failBegin();
       for (size_t index = 0; index < batchSlots; ++index) {
         const uint8_t slot = static_cast<uint8_t>(first + index);
-        Record record{};
-        memcpy(&record, batch + index * state.width, state.width);
-        if (erased(&record, state.width)) {
+        const auto* bytes = batch + index * state.width;
+        if (erased(bytes, state.width)) {
           if (!bit(header.committed, slot)) { fault_ = true; state.usable = false; }
           continue;
         }
         state.next = slot + 1; // Torn writes burn a slot, never overwrite it.
-        const bool recordValid = valid(record);
-        const bool pendingCommitted = !bit(header.committed, slot) && bit(header.acknowledged, slot);
-        if (sessionFilter && record.session != sessionFilter) {
+        const bool committed = !bit(header.committed, slot);
+        const bool unacknowledged = bit(header.acknowledged, slot);
+        if (sessionFilter && memcmp(bytes + offsetof(Record, session),
+                                    &sessionFilter, sizeof(sessionFilter)) != 0) {
           // A bit flip inside bytes 0..7 corrupts both session and CRC. Never
           // silently recycle a committed, unacknowledged corrupted slot.
-          if (pendingCommitted && !recordValid) {
+          if (committed && unacknowledged && !validRecordBytes(bytes, state.width)) {
             fault_ = true;
             state.usable = false;
           }
           continue;
         }
+        const bool recordValid = validRecordBytes(bytes, state.width);
         belongs = true;
-        if (recordValid && record.sampleMs > lastSampleMs_) lastSampleMs_ = record.sampleMs;
-        if (bit(header.committed, slot) && size(record.type) == state.width && recordValid) {
-          if (!clearBit(page, offsetof(Header, committed), slot)) return failBegin();
-          header.committed[slot / 8] &= ~(1U << (slot % 8));
+        if (recordValid) {
+          uint32_t sampleMs;
+          memcpy(&sampleMs, bytes + offsetof(Record, sampleMs), sizeof(sampleMs));
+          if (sampleMs > lastSampleMs_) lastSampleMs_ = sampleMs;
+          if (!committed && !clearBit(page, offsetof(Header, committed), slot)) return failBegin();
         }
-        if (!bit(header.committed, slot) && bit(header.acknowledged, slot)) {
+        // A valid torn commit has just been repaired and verified in flash.
+        if ((committed || recordValid) && unacknowledged) {
           ++state.pending; ++pending_;
-          if (size(record.type) != state.width || !recordValid) fault_ = true;
+          if (!recordValid) fault_ = true;
         }
       }
     }
@@ -156,24 +161,19 @@ bool Journal::begin(Flash& flash, uint64_t sessionFilter, bool freshSession) {
   }
   return true;
 }
-bool Journal::clear() {
-  if (!flash_) return false;
-  for (size_t page = 0; page < pageCount_; ++page)
-    if (!flash_->erase(page * kPageBytes, kPageBytes)) { fault_ = true; return false; }
-  return begin(*flash_);
-}
 bool Journal::initialize(size_t page, size_t width) {
   if (pages_[page].pending || !pages_[page].usable || generation_ >= UINT32_MAX - 1) return false;
   if (!flash_->erase(page * kPageBytes, kPageBytes)) { fault_ = true; return false; }
+  // The erase already set the bitmap and reserved bytes. Only write the prefix.
   Header header;
-  memset(&header, 0xff, sizeof(header));
   header.magic = kMagic; header.generation = ++generation_;
   header.width = width; header.version = kFormat;
   header.crc = protocol::crc32(reinterpret_cast<const uint8_t*>(&header), 12);
-  uint8_t check[16];
-  if (!flash_->write(page * kPageBytes, &header, 16) ||
-      !flash_->read(page * kPageBytes, check, 16) ||
-      memcmp(&header, check, 16) != 0) {
+  uint8_t check[offsetof(Header, committed)];
+  static_assert(sizeof(check) == 16);
+  if (!flash_->write(page * kPageBytes, &header, sizeof(check)) ||
+      !flash_->read(page * kPageBytes, check, sizeof(check)) ||
+      memcmp(&header, check, sizeof(check)) != 0) {
     fault_ = true; pages_[page].usable = false; return false;
   }
   pages_[page] = {}; pages_[page].width = width; pages_[page].generation = generation_;
@@ -183,12 +183,21 @@ bool Journal::append(const Record& record) {
   if (!flash_ || !valid(record)) return false;
   if (!reconcileAcknowledgement()) return false;
   const size_t width = size(record.type);
-  size_t chosen = pageCount_;
-  uint32_t newest = 0;
-  for (size_t i = 0; i < pageCount_; ++i) {
-    const auto& page = pages_[i];
-    if (page.usable && page.width == width && page.next < (kPageBytes - kHeaderBytes) / width && page.generation > newest) {
-      chosen = i; newest = page.generation;
+  const size_t slots = slotsForWidth(kPageBytes - kHeaderBytes, width);
+  const auto writable = [&](const Page& page) {
+    return page.usable && page.width == width && page.next < slots;
+  };
+  // Only append creates pages. A successful write leaves the newest
+  // writable page for this width known until full, failed or reopened.
+  size_t chosen = appendPage_;
+  if (chosen >= pageCount_ || !writable(pages_[chosen])) {
+    chosen = pageCount_;
+    uint32_t newest = 0;
+    for (size_t i = 0; i < pageCount_; ++i) {
+      if (writable(pages_[i]) && pages_[i].generation > newest) {
+        chosen = i;
+        newest = pages_[i].generation;
+      }
     }
   }
   if (chosen == pageCount_) {
@@ -202,12 +211,13 @@ bool Journal::append(const Record& record) {
   auto& page = pages_[chosen];
   const uint8_t slot = page.next++;
   const size_t offset = chosen * kPageBytes + kHeaderBytes + slot * width;
-  Record check{};
-  if (!flash_->write(offset, &record, width) || !flash_->read(offset, &check, width) ||
-      memcmp(&record, &check, width) || !clearBit(chosen, offsetof(Header, committed), slot)) {
+  uint8_t check[sizeof(Record)];
+  if (!flash_->write(offset, &record, width) || !flash_->read(offset, check, width) ||
+      memcmp(&record, check, width) || !clearBit(chosen, offsetof(Header, committed), slot)) {
     // Reopen before further writes: a failed commit may have reached flash.
     page.usable = false; fault_ = true; return false;
   }
+  appendPage_ = chosen;
   ++page.pending; ++pending_; lastSampleMs_ = record.sampleMs; return true;
 }
 bool Journal::reconcileAcknowledgement() {
@@ -231,31 +241,45 @@ bool Journal::locate(size_t& page, uint8_t& slot, Header& header) {
     if (pages_[i].pending && pages_[i].generation < oldest) { page = i; oldest = pages_[i].generation; }
   if (page == pageCount_) return false;
   if (!readHeader(page, header)) { fault_ = true; return false; }
-  for (slot = 0; slot < pages_[page].next; ++slot)
-    if (!bit(header.committed, slot) && bit(header.acknowledged, slot)) return true;
+  const unsigned end = pages_[page].next;
+  for (unsigned first = 0; first < end; first += 8) {
+    // Committed is active low. An ACK clears the corresponding pending bit.
+    const unsigned pending = header.acknowledged[first / 8] & ~header.committed[first / 8];
+    if (!pending) continue;
+    const unsigned candidate = first + static_cast<unsigned>(__builtin_ctz(pending));
+    if (candidate >= end) break;
+    slot = static_cast<uint8_t>(candidate);
+    return true;
+  }
   fault_ = true; return false;
 }
+bool Journal::readSlot(size_t page, uint8_t slot, Record& record) {
+  const size_t width = pages_[page].width;
+  if (width > sizeof(record) ||
+      !flash_->read(page * kPageBytes + kHeaderBytes + slot * width, &record, width) ||
+      size(record.type) != width || !valid(record)) {
+    fault_ = true;
+    return false;
+  }
+  return true;
+}
 bool Journal::peek(Record& record) {
-  size_t page; uint8_t slot;
+  size_t page;
+  uint8_t slot;
   Header header;
-  record = {};
-  if (!locate(page, slot, header)) return false;
-  if (!flash_->read(page * kPageBytes + kHeaderBytes + slot * pages_[page].width, &record, pages_[page].width) ||
-      size(record.type) != pages_[page].width || !valid(record)) { fault_ = true; return false; }
+  if (!locate(page, slot, header) || !readSlot(page, slot, record)) return false;
+  // The full fixed-size upload must not contain bytes from a previous row.
+  const size_t width = pages_[page].width;
+  memset(reinterpret_cast<uint8_t*>(&record) + width, 0, sizeof(record) - width);
   return true;
 }
 bool Journal::acknowledge(const Record& record) {
-  size_t page; uint8_t slot;
+  size_t page;
+  uint8_t slot;
   Header header;
   if (!locate(page, slot, header)) return false;
   Record oldest{};
-  if (!flash_->read(page * kPageBytes + kHeaderBytes + slot * pages_[page].width,
-                    &oldest, pages_[page].width) ||
-      size(oldest.type) != pages_[page].width || !valid(oldest)) {
-    fault_ = true; return false;
-  }
-  if (record.session != oldest.session || record.sampleMs != oldest.sampleMs ||
-      checksum(record) != checksum(oldest)) return false;
+  if (!readSlot(page, slot, oldest) || memcmp(&record, &oldest, pages_[page].width)) return false;
   const size_t wordOffset = (slot / 32) * sizeof(uint32_t);
   memcpy(&ackBefore_, header.acknowledged + wordOffset, sizeof(ackBefore_));
   ackAfter_ = ackBefore_ & ~(uint32_t(1) << (slot % 32));

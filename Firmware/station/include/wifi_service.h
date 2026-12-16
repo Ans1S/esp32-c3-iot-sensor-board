@@ -27,11 +27,15 @@ class WifiService {
   String stationSsid() const;
   String stationIp() const;
   String accessPointIp() const;
-  String accessPointSsid() const;
+  const char* accessPointSsid() const { return apSsid_; }
   const uint8_t* stationMac() const;
   bool requestNetworkScan();
   bool networkScanInProgress() const;
-  size_t cachedNetworks(WifiNetwork* output, size_t capacity) const;
+  // Main-loop view valid until the next scan is collected.
+  const WifiNetwork* cachedNetworks(size_t& count) const {
+    count = networkCacheCount_;
+    return networkCache_;
+  }
 
  private:
   void startStationConnection();
@@ -43,14 +47,23 @@ class WifiService {
 
   static constexpr size_t kNetworkCacheSize = 20;
 
-  StationConfig config_{};
+  // Reconnects use the boot settings even while new settings await restart.
+  struct {
+    decltype(StationConfig::hostname) hostname;
+    decltype(StationConfig::wifiSsid) wifiSsid;
+    decltype(StationConfig::wifiPassword) wifiPassword;
+    decltype(StationConfig::accessPointPassword) accessPointPassword;
+    uint8_t fallbackWifiChannel;
+    bool setupPortalRequired;
+  } config_{};
   DNSServer dnsServer_;
   uint8_t stationMac_[6]{};
-  String apSsid_;
+  char apSsid_[sizeof("W-Charger-000000")]{};
   uint32_t lastReconnectAttemptMs_ = 0;
   uint32_t lastMdnsAttemptMs_ = 0;
   uint32_t lastRecoveryAttemptMs_ = 0;
   uint32_t disconnectedSinceMs_ = 0;
+  uint32_t lastChannelPollMs_ = 0;
   bool hasMdnsAttempt_ = false;
   bool hasRecoveryAttempt_ = false;
   bool hasDisconnectedSince_ = false;

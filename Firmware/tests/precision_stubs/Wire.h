@@ -7,6 +7,7 @@ struct PrecisionWire {
   uint8_t address = 0, reg = 0, present = 0x48;
   bool fail = false, shortRead = false, stuckReset = false;
   uint8_t partialFifoBytes = 0;
+  uint8_t ignoredRegister = 0xff;
   unsigned fifoReadCalls = 0, shortFifoAt = 0;
   unsigned opticalMetadataReads = 0;
   std::vector<uint8_t> fifoRequests;
@@ -17,18 +18,32 @@ struct PrecisionWire {
   std::deque<std::array<uint8_t,6>> fifo;
   PrecisionWire() { words[15] = 0x117; registers[255] = 0x15; }
   void beginTransmission(uint8_t a) { address = a; tx.clear(); }
-  void write(uint8_t b) { tx.push_back(b); }
-  int endTransmission(bool = true) {
+  unsigned failWriteAt = 0, stops = 0, requests = 0;
+  size_t write(uint8_t b) {
+    if (failWriteAt == tx.size() + 1) return 0;
+    tx.push_back(b);
+    return 1;
+  }
+  int endTransmission(bool stop = true) {
+    if (stop) ++stops;
+    if (tx.empty()) return 0;
     if (fail || address != present) return 2;
     reg = tx[0];
-    if (tx.size() == 3) words[reg] = (tx[1] << 8) | tx[2];
-    if (tx.size() == 2) {
-      registers[reg] = reg == 9 && tx[1] == 0x40 && !stuckReset ? 0 : tx[1];
-      if (reg == 6) fifo.clear();
+    if (present != 0x57) {
+      if (tx.size() == 3) words[reg] = (tx[1] << 8) | tx[2];
+      if (tx.size() == 2) registers[reg] = tx[1];
+    } else {
+      for (size_t i = 1; i < tx.size(); ++i) {
+        const uint8_t r = reg + i - 1;
+        if (r == ignoredRegister) continue;
+        registers[r] = r == 9 && tx[i] == 0x40 && !stuckReset ? 0 : tx[i];
+        if (r == 6) fifo.clear();
+      }
     }
     return 0;
   }
   int requestFrom(uint8_t, uint8_t n) {
+    ++requests;
     rx.clear(); if (shortRead) return 0;
     if (present == 0x57 && (reg == 0 || reg == 4)) ++opticalMetadataReads;
     if (present >= 0x48 && present <= 0x4B) {

@@ -1,6 +1,8 @@
 #include "wifi_service.h"
 
 #include <algorithm>
+#include <utility>
+#include <cstring>
 #include <esp_mac.h>
 #include <esp_wifi.h>
 
@@ -15,12 +17,16 @@ constexpr uint32_t kMdnsRetryIntervalMs = 5000;
 constexpr uint16_t kDnsPort = 53;
 constexpr uint32_t kPortalStartSettleMs = 150;
 const IPAddress kPortalIp(192, 168, 4, 1);
-const IPAddress kPortalGateway(192, 168, 4, 1);
 const IPAddress kPortalSubnet(255, 255, 255, 0);
 }
 
 bool WifiService::begin(const StationConfig& config) {
-  config_ = config;
+  memcpy(config_.hostname, config.hostname, sizeof(config_.hostname));
+  memcpy(config_.wifiSsid, config.wifiSsid, sizeof(config_.wifiSsid));
+  memcpy(config_.wifiPassword, config.wifiPassword, sizeof(config_.wifiPassword));
+  memcpy(config_.accessPointPassword, config.accessPointPassword, sizeof(config_.accessPointPassword));
+  config_.fallbackWifiChannel = config.fallbackWifiChannel;
+  config_.setupPortalRequired = config.setupPortalRequired;
   setupPortalActive_ = false;
   setupPortalCompletionPending_ = false;
   lastRecoveryAttemptMs_ = 0;
@@ -28,12 +34,10 @@ bool WifiService::begin(const StationConfig& config) {
   hasMdnsAttempt_ = false;
   hasDisconnectedSince_ = false;
   lastStaChannel_ = 0;
-  esp_read_mac(stationMac_, ESP_MAC_WIFI_STA);
-
-  char suffix[7];
-  snprintf(suffix, sizeof(suffix), "%02X%02X%02X", stationMac_[3],
-           stationMac_[4], stationMac_[5]);
-  apSsid_ = "W-Charger-" + String(suffix);
+  lastChannelPollMs_ = 0;
+  if (esp_read_mac(stationMac_, ESP_MAC_WIFI_STA) != ESP_OK) return false;
+  snprintf(apSsid_, sizeof(apSsid_), "W-Charger-%02X%02X%02X",
+           stationMac_[3], stationMac_[4], stationMac_[5]);
 
   // Do not reuse the Arduino Wi-Fi driver's credentials or its autonomous
   // reconnect task. The station owns reconnection below. In particular, do
@@ -83,11 +87,9 @@ void WifiService::startMdnsIfNeeded() {
   if (mdnsStarted_ || !stationConnected()) {
     return;
   }
-  if (hasMdnsAttempt_ &&
-      uint32_t(millis() - lastMdnsAttemptMs_) < kMdnsRetryIntervalMs) {
-    return;
-  }
-  lastMdnsAttemptMs_ = millis();
+  const uint32_t now = millis();
+  if (hasMdnsAttempt_ && now - lastMdnsAttemptMs_ < kMdnsRetryIntervalMs) return;
+  lastMdnsAttemptMs_ = now;
   hasMdnsAttempt_ = true;
   if (MDNS.begin(config_.hostname)) {
     MDNS.addService("http", "tcp", 80);
@@ -107,8 +109,9 @@ void WifiService::loop() {
   if (currentStatus != lastReportedStatus_) {
     lastReportedStatus_ = currentStatus;
     if (currentStatus == WL_CONNECTED) {
-      Serial.printf("[WiFi] Connected: %s, IP %s, channel %ld\n",
-                    WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
+      const auto ip = WiFi.localIP();
+      Serial.printf("[WiFi] Connected: %s, IP %u.%u.%u.%u, channel %ld\n",
+                    WiFi.SSID().c_str(), ip[0], ip[1], ip[2], ip[3],
                     static_cast<long>(WiFi.channel()));
     } else {
       Serial.printf("[WiFi] Status %d, not connected yet\n",
@@ -116,35 +119,38 @@ void WifiService::loop() {
     }
   }
 
-  if (stationConnected()) {
+  if (currentStatus == WL_CONNECTED) {
     disconnectedSinceMs_ = 0;
     hasDisconnectedSince_ = false;
     lastRecoveryAttemptMs_ = 0;
     hasRecoveryAttempt_ = false;
     if (!networkScanInProgress_) {
-      uint8_t primary = 0;
-      wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
-      if (esp_wifi_get_channel(&primary, &secondary) == ESP_OK &&
-          primary >= 1 && primary <= 13) {
-        lastStaChannel_ = primary;
+      const uint32_t nowMs = millis();
+      if (lastStaChannel_.load(std::memory_order_relaxed) == 0 ||
+          uint32_t(nowMs - lastChannelPollMs_) >= 500UL) {
+        lastChannelPollMs_ = nowMs;
+        uint8_t primary = 0;
+        wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
+        if (esp_wifi_get_channel(&primary, &secondary) == ESP_OK &&
+            primary >= 1 && primary <= 13 && !networkScanInProgress_) {
+          lastStaChannel_.store(primary, std::memory_order_relaxed);
+        }
       }
     }
     startMdnsIfNeeded();
-  } else {
-    if (!hasDisconnectedSince_) {
-      disconnectedSinceMs_ = millis();
-      hasDisconnectedSince_ = true;
-    }
-    if (mdnsStarted_) {
-      MDNS.end();
-      mdnsStarted_ = false;
-      lastMdnsAttemptMs_ = 0;
-      hasMdnsAttempt_ = false;
-    }
+    if (setupPortalActive_ && stationConnected()) stopSetupPortal();
+    return;
   }
 
-  if (setupPortalActive_ && stationConnected()) {
-    stopSetupPortal();
+  if (!hasDisconnectedSince_) {
+    disconnectedSinceMs_ = millis();
+    hasDisconnectedSince_ = true;
+  }
+  if (mdnsStarted_) {
+    MDNS.end();
+    mdnsStarted_ = false;
+    lastMdnsAttemptMs_ = 0;
+    hasMdnsAttempt_ = false;
   }
 
   const uint32_t reconnectIntervalMs =
@@ -180,14 +186,15 @@ bool WifiService::startRecoveryPortal() {
 bool WifiService::startSetupPortalAccessPoint() {
   // A fixed private address makes the fallback URL predictable even when the
   // operating system does not display its captive-portal dialog.
-  if (!WiFi.softAPConfig(kPortalIp, kPortalGateway, kPortalSubnet)) {
+  if (!WiFi.softAPConfig(kPortalIp, kPortalIp, kPortalSubnet)) {
     Serial.println("[PORTAL] Could not configure the access-point address");
     return false;
   }
-  const char* apPassword = strlen(config_.accessPointPassword) >= 8
-                               ? config_.accessPointPassword
-                               : nullptr;
-  if (!WiFi.softAP(apSsid_.c_str(), apPassword,
+  // Mirror the store's repair policy. Never turn an invalid password into an open AP.
+  const size_t length = strnlen(config_.accessPointPassword, sizeof(config_.accessPointPassword));
+  const char* apPassword = length >= 8 && length < sizeof(config_.accessPointPassword)
+                               ? config_.accessPointPassword : kDefaultSetupPassword;
+  if (!WiFi.softAP(apSsid_, apPassword,
                    config_.fallbackWifiChannel, false, 4)) {
     Serial.println("[PORTAL] Could not start the setup access point");
     return false;
@@ -201,8 +208,8 @@ bool WifiService::startSetupPortalAccessPoint() {
     return false;
   }
   setupPortalActive_ = true;
-  Serial.printf("[PORTAL] Setup Wi-Fi ready: %s, http://%s/\n",
-                apSsid_.c_str(), portalIp.toString().c_str());
+  Serial.printf("[PORTAL] Setup Wi-Fi ready: %s, http://%u.%u.%u.%u/\n",
+                apSsid_, portalIp[0], portalIp[1], portalIp[2], portalIp[3]);
   return true;
 }
 
@@ -225,18 +232,16 @@ void WifiService::stopSetupPortal() {
 }
 
 uint8_t WifiService::channel() const {
+  // A scan can start while the driver is returning the primary channel.
+  if (!networkScanInProgress_.load(std::memory_order_acquire)) {
+    uint8_t primary = 0;
+    wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
+    if (esp_wifi_get_channel(&primary, &secondary) == ESP_OK &&
+        primary >= 1 && primary <= 13 &&
+        !networkScanInProgress_.load(std::memory_order_acquire)) return primary;
+  }
   const uint8_t cached = lastStaChannel_.load(std::memory_order_relaxed);
-  // Never advertise a transient off-channel frequency during an active Wi-Fi scan.
-  if (networkScanInProgress_.load(std::memory_order_acquire)) {
-    return cached >= 1 && cached <= 13 ? cached : config_.fallbackWifiChannel;
-  }
-  uint8_t primary = config_.fallbackWifiChannel;
-  wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
-  if (esp_wifi_get_channel(&primary, &secondary) != ESP_OK ||
-      primary < 1 || primary > 13) {
-    return cached >= 1 && cached <= 13 ? cached : config_.fallbackWifiChannel;
-  }
-  return primary;
+  return cached >= 1 && cached <= 13 ? cached : config_.fallbackWifiChannel;
 }
 
 bool WifiService::stationConnected() const {
@@ -263,10 +268,6 @@ String WifiService::stationIp() const {
 
 String WifiService::accessPointIp() const {
   return setupPortalActive_ ? WiFi.softAPIP().toString() : String("-");
-}
-
-String WifiService::accessPointSsid() const {
-  return apSsid_;
 }
 
 const uint8_t* WifiService::stationMac() const {
@@ -299,81 +300,46 @@ bool WifiService::networkScanInProgress() const {
 }
 
 void WifiService::collectNetworkScan() {
+  if (!networkScanInProgress_.load(std::memory_order_acquire)) return;
   const int16_t found = WiFi.scanComplete();
-  if (found == WIFI_SCAN_RUNNING) {
-    networkScanInProgress_ = true;
-    return;
-  }
-  if (!networkScanInProgress_) {
-    return;
-  }
-  networkScanInProgress_ = false;
+  if (found == WIFI_SCAN_RUNNING) return;
+  networkScanInProgress_.store(false, std::memory_order_release);
   networkCacheCount_ = 0;
   if (found <= 0) {
     WiFi.scanDelete();
     return;
   }
-  for (int16_t i = 0; i < found; ++i) {
-    const String ssid = WiFi.SSID(i);
-    if (ssid.isEmpty()) {
-      continue;
-    }
+  // The Arduino scan accessors take an 8-bit index.
+  for (int16_t i = 0; i < found && i <= UINT8_MAX; ++i) {
+    String ssid = WiFi.SSID(i);
+    if (ssid.isEmpty()) continue;
     const int32_t rssi = WiFi.RSSI(i);
-    const uint8_t ch = static_cast<uint8_t>(WiFi.channel(i));
-    const bool secure = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
-    size_t existing = networkCacheCount_;
-    for (size_t j = 0; j < networkCacheCount_; ++j) {
-      if (networkCache_[j].ssid == ssid) {
-        existing = j;
-        break;
-      }
-    }
-    if (existing < networkCacheCount_) {
-      if (rssi > networkCache_[existing].rssi) {
-        networkCache_[existing].rssi = rssi;
-        networkCache_[existing].channel = ch;
-        networkCache_[existing].secure = secure;
-      }
-      continue;
-    }
-    if (networkCacheCount_ < kNetworkCacheSize) {
-      auto& network = networkCache_[networkCacheCount_++];
-      network.ssid = ssid;
-      network.rssi = rssi;
-      network.channel = ch;
-      network.secure = secure;
-    } else {
-      size_t weakest = 0;
+    size_t slot = 0;
+    while (slot < networkCacheCount_ && networkCache_[slot].ssid != ssid) ++slot;
+    if (slot == kNetworkCacheSize) {
+      slot = 0;
       for (size_t j = 1; j < networkCacheCount_; ++j) {
-        if (networkCache_[j].rssi < networkCache_[weakest].rssi) {
-          weakest = j;
-        }
-      }
-      if (rssi > networkCache_[weakest].rssi) {
-        networkCache_[weakest].ssid = ssid;
-        networkCache_[weakest].rssi = rssi;
-        networkCache_[weakest].channel = ch;
-        networkCache_[weakest].secure = secure;
+        if (networkCache_[j].rssi < networkCache_[slot].rssi) slot = j;
       }
     }
+    auto& network = networkCache_[slot];
+    if (slot < networkCacheCount_ && rssi <= network.rssi) continue;
+    if (slot == networkCacheCount_) ++networkCacheCount_;
+    network.ssid = std::move(ssid);
+    network.rssi = rssi;
+    network.channel = static_cast<uint8_t>(WiFi.channel(i));
+    network.secure = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
   }
-  std::sort(networkCache_, networkCache_ + networkCacheCount_,
-            [](const WifiNetwork& a, const WifiNetwork& b) {
-              return a.rssi > b.rssi;
-            });
+  for (size_t i = 1; i < networkCacheCount_; ++i) {
+    WifiNetwork key = std::move(networkCache_[i]);
+    size_t j = i;
+    while (j > 0 && networkCache_[j - 1].rssi < key.rssi) {
+      networkCache_[j] = std::move(networkCache_[j - 1]);
+      --j;
+    }
+    networkCache_[j] = std::move(key);
+  }
   WiFi.scanDelete();
-}
-
-size_t WifiService::cachedNetworks(WifiNetwork* output,
-                                   size_t capacity) const {
-  if (output == nullptr || capacity == 0) {
-    return 0;
-  }
-  const size_t written = min(capacity, networkCacheCount_);
-  for (size_t i = 0; i < written; ++i) {
-    output[i] = networkCache_[i];
-  }
-  return written;
 }
 
 }  // namespace station

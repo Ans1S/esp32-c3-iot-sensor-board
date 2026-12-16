@@ -11,7 +11,10 @@ class LoginThrottle {
   static constexpr uint64_t kAttemptWindowMs = 5ULL * 60ULL * 1000ULL;
   bool blocked(uint64_t now, uint32_t& retryAfterSeconds) {
     if (blockedUntilMs_ > now) {
-      retryAfterSeconds = static_cast<uint32_t>((blockedUntilMs_ - now + 999) / 1000);
+      // A monotonic clock leaves at most one block interval to round up.
+      static_assert(kBlockMs <= UINT32_MAX - 999U);
+      const uint32_t remainingMs = static_cast<uint32_t>(blockedUntilMs_ - now);
+      retryAfterSeconds = (remainingMs + 999U) / 1000U;
       return true;
     }
     if (blockedUntilMs_ || now - lastAttemptMs_ > kAttemptWindowMs) {

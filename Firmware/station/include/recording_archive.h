@@ -18,6 +18,7 @@ class RecordingArchive {
   bool begin();
   bool append(const uint8_t mac[6], const lil::recording::Upload& upload);
   std::vector<RecordingInfo> list(const uint8_t mac[6]);
+  // The entire output buffer is scratch space. Only the returned prefix is valid.
   size_t read(const uint8_t mac[6], uint64_t session, uint32_t& offset,
       lil::recording::Record* output, size_t capacity, RecordingInfo& info,
       uint32_t fromMs = UINT32_MAX);

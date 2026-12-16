@@ -29,7 +29,12 @@ class Preferences {
   uint32_t getUInt(const char* key, uint32_t fallback) { uint32_t v = fallback; if (getBytesLength(key) == 4) getBytes(key, &v, 4); return v; }
   size_t putUInt(const char* key, uint32_t v) { return putBytes(key, &v, 4); }
   size_t getBytesLength(const char* key) { return values[key].size(); }
-  size_t getBytes(const char* key, void* out, size_t size) { if (values[key].size() != size) return 0; memcpy(out, values[key].data(), size); return size; }
+  static inline bool failReadAfterCopy = false;
+  size_t getBytes(const char* key, void* out, size_t size) {
+    if (values[key].size() != size) return 0;
+    memcpy(out, values[key].data(), size);
+    return failReadAfterCopy ? 0 : size;
+  }
   size_t putBytes(const char* key, const void* data, size_t size) {
     if (failCheckpointSave && !strcmp(key, "checkpoint")) return 0;
     auto p = static_cast<const uint8_t*>(data); values[key] = {p,p+size}; return size;
@@ -92,12 +97,17 @@ inline int esp_timer_delete(esp_timer_handle_t) { return 0; }
 struct mbedtls_sha256_context { uint32_t value=2166136261U; };
 inline void mbedtls_sha256_init(mbedtls_sha256_context* h) { h->value=2166136261U; }
 inline void mbedtls_sha256_free(mbedtls_sha256_context*) {}
-inline int mbedtls_sha256_starts(mbedtls_sha256_context* h,int) { mbedtls_sha256_init(h); return 0; }
+inline int hashStarts = 0, failHashStartAt = 0;
+inline int mbedtls_sha256_starts(mbedtls_sha256_context* h,int) {
+  if (++hashStarts == failHashStartAt) return -1;
+  mbedtls_sha256_init(h);
+  return 0;
+}
 inline void mbedtls_sha256_clone(mbedtls_sha256_context* a,const mbedtls_sha256_context* b) { *a=*b; }
 inline int mbedtls_sha256_update(mbedtls_sha256_context* h,const uint8_t* b,size_t n) { while(n--) h->value=(h->value^*b++)*16777619U; return 0; }
 inline int mbedtls_sha256_finish(mbedtls_sha256_context* h,uint8_t* out) { for(int i=0;i<8;++i) memcpy(out+i*4,&h->value,4); return 0; }
 namespace sensor {
-struct SensorRuntimeConfig { bool provisioned=true,stationKnown=true; uint8_t stationMac[6]{2}; float batteryCalibrationFactor=1; };
+struct SensorRuntimeConfig { bool provisioned=true,stationKnown=true; uint8_t stationMac[6]{2}; float batteryCalibrationFactor=1; uint8_t wifiChannel=6; int8_t txPowerQuarterDbm=44; };
 struct BatteryReading { bool valid=true; uint16_t millivolts=4000; };
 inline BatteryReading updateBattery;
 struct AdcReader { BatteryReading readBattery(float) { return updateBattery; } };
@@ -113,8 +123,13 @@ inline size_t readRequestBytes=0, readRequests=0, largeRequests=0, helloRequests
 inline uint32_t lastStatusOffset=0;
 inline std::vector<lil::ota::State> states;
 inline std::vector<lil::ota::Failure> failures;
+inline bool linkReady = true;
 class EspNowTransport {
  public:
+  bool configureLink(uint8_t channel, int8_t power) {
+    assert(channel == 6 && power == 44);
+    return linkReady;
+  }
   bool otaExchangeLarge(const uint8_t*, const lil::ota::Packet& q, lil::ota::LargePacket& r) {
     using namespace lil::ota;
     testTime += 2;

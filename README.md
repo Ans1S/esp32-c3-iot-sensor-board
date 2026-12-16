@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-146c43.svg)](LICENSE)
 ![Sensor](https://img.shields.io/badge/Sensor-ESP32--C3-146c43.svg)
 ![Station](https://img.shields.io/badge/Station-ESP32--S3-146c43.svg)
-[![Firmware](https://img.shields.io/badge/Firmware-4.4.11-146c43.svg)](Firmware/releases/README.md)
+[![Firmware](https://img.shields.io/badge/Firmware-4.4.16-146c43.svg)](Firmware/releases/README.md)
 
 **[Dashboard](#one-dashboard-for-the-whole-network)** · **[Hardware](#choose-your-sensor)** · **[Get started](#from-clone-to-first-measurement)** · **[Downloads](Firmware/releases/README.md)**
 
@@ -24,7 +24,18 @@ signed sensor updates. Optional ThingSpeak export adds cloud access.
   <img src="Readme/second-life-flow.svg" alt="Recovered battery powers a sensor node that sends measurements to the station" width="960">
 </p>
 
-## Firmware 4.4.11
+## Firmware 4.4.16
+
+Release **4.4.16 / 40416** (ESP-NOW protocol V5) delivers an end-to-end assembly-verified optimization pass across the ESP32-S3 station and ESP32-C3 PCB V3/V4 nodes while preserving all partition layouts, sensor schedules, V4 battery protection (2,800 / 2,950 mV) and OTA signing identity:
+
+- **Station (ESP32-S3):** Single-pass zero-DOM chunked streaming for `/api/status`, unified route/allocator helpers, dead-code removal (−13.8 KB flash vs 4.4.15, −47 KB vs 4.4.11), half as many runtime divisions, smaller telemetry gateway stack (`816 → 464 B`), throttled Wi-Fi channel polling, and smoother dashboard/OTA UI updates without dropdown resets or redundant DOM rewrites.
+- **Sensor nodes (ESP32-C3 V3/V4):** Exact integer-order IEEE-754 float comparisons removing 27 soft-FP library calls and the sole 64-bit `__udivdi3`, substantially smaller task stack frames (`setup`, `checkOta`, `reportBatteryAndSleep`, `LiveAcquisition::loop`, `clearForReset`), 39% fewer RV32 `fence` sites, immediate wakeup on late 1,024-byte OTA blocks, and faster word-wise flash journal scans.
+
+Update an installed station with a compatible recording layout over USB first (`python Firmware/upload.py station --application-only`). Then use **Firmware updates** to send each configured node its signed package. Blank boards require the initial USB installation.
+
+[Download 4.4.16](Firmware/releases/w-charger-4.4.16.zip) · [Installation and checksums](Firmware/releases/README.md) · [Assembly review](Firmware/ASSEMBLY_REVIEW.md) · [Deletion, reset and station transfer](Firmware/sensor/README.md#discovery-and-re-adding-sensors)
+
+### Commissioning introduced in 4.4.11
 
 A new node sleeps for ten seconds between initial searches. If an unpaired node has been powered for more than ten minutes, first contact can take a five-minute sleep plus startup and radio time. Open **Nearby sensors** in setup or **Find sensors** on the dashboard to start a six-minute enrollment window. After the node hears the invitation it can retry three times with ten-second sleeps.
 
@@ -33,10 +44,6 @@ A new node sleeps for ten seconds between initial searches. If an unpaired node 
 | A nearby node | Choose a name and interval. Keep automatic module detection or choose the installed sensor. |
 | Settings saved | The station has stored your choices. The node applies them at a radio contact. |
 | Node confirmed | The node has acknowledged the current configuration. The wizard separately reports the first valid measurement. For MAX30102, start a recording with SW2. |
-
-Update an installed station with a compatible recording layout over USB first. Then use **Firmware updates** to send each configured node its signed package. Blank boards require the initial USB installation.
-
-[Download 4.4.11](Firmware/releases/w-charger-4.4.11.zip) · [Installation and checksums](Firmware/releases/README.md) · [Deletion, reset and station transfer](Firmware/sensor/README.md#discovery-and-re-adding-sensors)
 
 ### Features introduced in 4.4.10
 

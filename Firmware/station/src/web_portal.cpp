@@ -7,6 +7,7 @@
 #include "sensor_timing.h"
 #include <memory>
 #include <new>
+#include <optional>
 
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
@@ -19,6 +20,7 @@
 
 #include "web_pages.h"
 #include "web_input.h"
+#include "identity_text.h"
 #include "history_json.h"
 #include "accept_encoding.h"
 #include "dashboard_gzip.h"
@@ -27,19 +29,56 @@
 namespace station {
 
 namespace {
-constexpr size_t kMaxScannedNetworks = 20;
-constexpr char kSessionCookieName[] = "wch_session";
+void expireSessionCookie(WebServer& server) {
+  server.sendHeader("Set-Cookie", "wch_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
+}
 constexpr char kPasswordHashDomain[] = "W-Charger website password v1";
 constexpr uint64_t kSessionLifetimeMs = 30ULL * 60ULL * 1000ULL;
 constexpr uint32_t kSessionLifetimeSeconds = kSessionLifetimeMs / 1000UL;
+
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+String webArg(WebServer& server, const char* name) {
+  return server.arg(String(name));
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+bool webHasArg(WebServer& server, const char* name) {
+  return server.hasArg(String(name));
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+String webHeader(const WebServer& server, const char* name) {
+  return server.header(String(name));
+}
+
+void* allocatePsramOrGuardedInternal(size_t bytes, size_t fallbackBytes = 0,
+                                     bool* usedFallback = nullptr) {
+  if (usedFallback) *usedFallback = false;
+  void* ptr = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (ptr) return ptr;
+  const size_t internalBytes = fallbackBytes ? fallbackBytes : bytes;
+  if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >
+      internalBytes + 96U * 1024U) {
+    ptr = heap_caps_malloc(internalBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (ptr && usedFallback) *usedFallback = true;
+  }
+  return ptr;
+}
 
 bool readUnsignedArgument(WebServer& server, const char* name,
                           uint32_t& value, uint32_t minimum = 0,
                           uint32_t maximum = UINT32_MAX,
                           bool optional = false) {
-  if (!server.hasArg(name)) return optional;
-  return webinput::unsignedDecimal(server.arg(name).c_str(), value,
-                                  minimum, maximum);
+  const String key(name);
+  const String argument = server.arg(key);
+  if (argument.isEmpty()) return optional && !server.hasArg(key);
+  return webinput::unsignedDecimal({argument.c_str(), argument.length()}, value, minimum, maximum);
 }
 
 bool readFieldArgument(WebServer& server, const char* name, uint8_t& field) {
@@ -135,6 +174,10 @@ class BufferedJsonClientWriter {
 };
 
 void sendStreamedJsonDocument(WebServer& server, const JsonDocument& document) {
+  if (document.overflowed()) {
+    server.send(503, "application/json", "{\"success\":false}");
+    return;
+  }
   const size_t length = measureJson(document);
   server.client().setNoDelay(true);
   server.setContentLength(length);
@@ -145,34 +188,71 @@ void sendStreamedJsonDocument(WebServer& server, const JsonDocument& document) {
   server.setContentLength(CONTENT_LENGTH_NOT_SET);
 }
 
-// Allocate rollback snapshots off loopTask's stack so config handlers save
-// ~1 KiB of stack headroom during NVS/flash writes.
+int freeChannelSlot(const StationConfig& config) {
+  for (size_t i = 0; i < kMaxThingSpeakChannels; ++i)
+    if (!config.thingSpeakChannels[i].occupied) return static_cast<int>(i);
+  return -1;
+}
+
+void syncDefaultChannel(StationConfig& config) {
+  const auto& profile = config.thingSpeakChannels[0];
+  config.thingSpeakDefaultChannelId = profile.channelId;
+  memcpy(config.thingSpeakReadApiKey, profile.readApiKey, sizeof(profile.readApiKey));
+  memcpy(config.thingSpeakWriteApiKey, profile.writeApiKey, sizeof(profile.writeApiKey));
+}
+
+void clearChannelProfile(StationConfig& config, size_t slot) {
+  config.thingSpeakChannels[slot] = {};
+  if (!slot) syncDefaultChannel(config);
+}
+
+// A single-slot edit also changes the legacy default fields for slot zero.
+// Keep rollback storage off loopTask's stack during NVS writes.
+struct ChannelBackup {
+  ThingSpeakChannelProfile profile;
+  uint32_t defaultId;
+  char readKey[33], writeKey[33];
+
+  ChannelBackup(const StationConfig& config, size_t slot) : profile(config.thingSpeakChannels[slot]) {
+    if (slot) return;
+    defaultId = config.thingSpeakDefaultChannelId;
+    memcpy(readKey, config.thingSpeakReadApiKey, sizeof(readKey));
+    memcpy(writeKey, config.thingSpeakWriteApiKey, sizeof(writeKey));
+  }
+  void restore(StationConfig& config, size_t slot) const {
+    config.thingSpeakChannels[slot] = profile;
+    if (slot) return;
+    config.thingSpeakDefaultChannelId = defaultId;
+    memcpy(config.thingSpeakReadApiKey, readKey, sizeof(readKey));
+    memcpy(config.thingSpeakWriteApiKey, writeKey, sizeof(writeKey));
+  }
+};
+
 std::unique_ptr<StationConfig> cloneStationConfig(const StationConfig& source) {
   std::unique_ptr<StationConfig> copy(new (std::nothrow) StationConfig(source));
   return copy;
 }
 
-void hashAdminPassword(const String& password, char output[65]) {
+bool hashAdminPassword(const String& password, char output[65]) {
   static constexpr char kHex[] = "0123456789abcdef";
   mbedtls_sha256_context ctx;
   mbedtls_sha256_init(&ctx);
-  mbedtls_sha256_starts(&ctx, 0);
   const uint64_t deviceId = ESP.getEfuseMac();
-  mbedtls_sha256_update(&ctx,
-                        reinterpret_cast<const uint8_t*>(kPasswordHashDomain),
-                        strlen(kPasswordHashDomain));
-  mbedtls_sha256_update(&ctx, reinterpret_cast<const uint8_t*>(&deviceId),
-                        sizeof(deviceId));
-  mbedtls_sha256_update(&ctx, reinterpret_cast<const uint8_t*>(password.c_str()),
-                        password.length());
-  uint8_t digest[32]{};
-  mbedtls_sha256_finish(&ctx, digest);
+  uint8_t digest[32];
+  const bool ok = mbedtls_sha256_starts(&ctx, 0) == 0 &&
+      mbedtls_sha256_update(&ctx, reinterpret_cast<const uint8_t*>(kPasswordHashDomain),
+                            strlen(kPasswordHashDomain)) == 0 &&
+      mbedtls_sha256_update(&ctx, reinterpret_cast<const uint8_t*>(&deviceId), sizeof(deviceId)) == 0 &&
+      mbedtls_sha256_update(&ctx, reinterpret_cast<const uint8_t*>(password.c_str()), password.length()) == 0 &&
+      mbedtls_sha256_finish(&ctx, digest) == 0;
   mbedtls_sha256_free(&ctx);
+  if (!ok) return false;
   for (size_t i = 0; i < sizeof(digest); ++i) {
     output[i * 2] = kHex[digest[i] >> 4U];
     output[i * 2 + 1] = kHex[digest[i] & 0x0FU];
   }
   output[64] = '\0';
+  return true;
 }
 
 bool constantTimeEquals(const char* first, const char* second,
@@ -192,22 +272,18 @@ void randomToken(char output[33]) {
            static_cast<unsigned long>(esp_random()));
 }
 
-void appendFormValue(String& body, const char* name, const String& value) {
-  if (!body.isEmpty()) {
-    body += '&';
-  }
-  body += name;
-  body += '=';
-  body += ThingSpeakService::urlEncode(value);
+bool appendFormValue(String& body, const char* name, const String& value) {
+  return (body.isEmpty() || body.concat('&')) && body.concat(name) && body.concat('=') &&
+         webinput::appendUrlEncoded(body, value.c_str(), value.length());
 }
 
 void extractApiKeys(JsonObjectConst channel, String& readKey,
                     String& writeKey) {
   for (JsonObjectConst key : channel["api_keys"].as<JsonArrayConst>()) {
-    if (key["write_flag"] | false) {
-      writeKey = key["api_key"].as<String>();
-    } else if (readKey.isEmpty()) {
-      readKey = key["api_key"].as<String>();
+    const bool write = key["write_flag"] | false;
+    if (write || readKey.isEmpty()) {
+      String& destination = write ? writeKey : readKey;
+      destination = key["api_key"].as<String>();
     }
   }
 }
@@ -231,51 +307,45 @@ String tagsAsText(JsonVariantConst value) {
 
 bool validOptionalDecimal(const String& text, double minimum,
                           double maximum) {
-  if (text.isEmpty()) {
-    return true;
-  }
+  if (text.isEmpty()) return true;
+  const char* start = text.c_str();
   char* end = nullptr;
-  const double value = strtod(text.c_str(), &end);
-  return end != text.c_str() && *end == '\0' && isfinite(value) &&
-         value >= minimum && value <= maximum;
+  const double value = strtod(start, &end);
+  // Finite bounds reject NaN and infinities. Require the entire String, including embedded NULs.
+  return end == start + text.length() && value >= minimum && value <= maximum;
 }
 
-bool validManagedChannelRequest(WebServer& server) {
-  if (server.arg("name").isEmpty() || server.arg("name").length() > 80 ||
-      server.arg("description").length() > 255 ||
-      server.arg("metadata").length() > 512 ||
-      server.arg("tags").length() > 160 || server.arg("url").length() > 200 ||
-      !validOptionalDecimal(server.arg("latitude"), -90.0, 90.0) ||
-      !validOptionalDecimal(server.arg("longitude"), -180.0, 180.0) ||
-      !validOptionalDecimal(server.arg("elevation"), -10000.0, 100000.0)) {
-    return false;
-  }
-  for (uint8_t field = 1; field <= 8; ++field) {
-    if (server.arg("field" + String(field)).length() > 80) {
-      return false;
-    }
-  }
-  return true;
-}
+enum class ChannelForm { Ready, Invalid, NoMemory };
 
-String managedChannelSettings(WebServer& server) {
-  String body;
+ChannelForm managedChannelSettings(WebServer& server, const String& name, String& body) {
+  if (name.isEmpty() || name.length() > 80) return ChannelForm::Invalid;
   body.reserve(900);
-  appendFormValue(body, "name", server.arg("name"));
-  appendFormValue(body, "description", server.arg("description"));
-  appendFormValue(body, "metadata", server.arg("metadata"));
-  appendFormValue(body, "tags", server.arg("tags"));
-  appendFormValue(body, "url", server.arg("url"));
-  appendFormValue(body, "latitude", server.arg("latitude"));
-  appendFormValue(body, "longitude", server.arg("longitude"));
-  appendFormValue(body, "elevation", server.arg("elevation"));
-  appendFormValue(body, "public_flag",
-                  server.hasArg("publicFlag") ? "true" : "false");
-  for (uint8_t field = 1; field <= 8; ++field) {
-    const String key = "field" + String(field);
-    appendFormValue(body, key.c_str(), server.arg(key));
+  if (!appendFormValue(body, "name", name)) return ChannelForm::NoMemory;
+  struct TextField { const char* key; size_t limit; };
+  static constexpr TextField text[] = {
+      {"description", 255}, {"metadata", 512}, {"tags", 160}, {"url", 200}};
+  for (const auto& field : text) {
+    const String value = webArg(server, field.key);
+    if (value.length() > field.limit) return ChannelForm::Invalid;
+    if (!appendFormValue(body, field.key, value)) return ChannelForm::NoMemory;
   }
-  return body;
+  struct Coordinate { const char* key; int minimum, maximum; };
+  static constexpr Coordinate coordinates[] = {
+      {"latitude", -90, 90}, {"longitude", -180, 180}, {"elevation", -10000, 100000}};
+  for (const auto& field : coordinates) {
+    const String value = webArg(server, field.key);
+    if (!validOptionalDecimal(value, field.minimum, field.maximum)) return ChannelForm::Invalid;
+    if (!appendFormValue(body, field.key, value)) return ChannelForm::NoMemory;
+  }
+  if (!body.concat(webHasArg(server, "publicFlag") ? "&public_flag=true" : "&public_flag=false"))
+    return ChannelForm::NoMemory;
+  char key[] = "field1";
+  for (; key[5] <= '8'; ++key[5]) {
+    const String value = webArg(server, key);
+    if (value.length() > 80) return ChannelForm::Invalid;
+    if (!appendFormValue(body, key, value)) return ChannelForm::NoMemory;
+  }
+  return ChannelForm::Ready;
 }
 
 bool validThingSpeakFields(const ThingSpeakFieldMapping& fields,
@@ -283,49 +353,54 @@ bool validThingSpeakFields(const ThingSpeakFieldMapping& fields,
   const uint8_t values[] = {fields.temperature, fields.humidity,
                             fields.pressure, fields.iaq, fields.battery,
                             fields.gasResistance};
-  constexpr size_t count = sizeof(values) / sizeof(values[0]);
-  bool hasField = false;
-  for (size_t i = 0; i < count; ++i) {
-    if (values[i] > 8) {
-      return false;
-    }
-    if (values[i] == 0) {
-      continue;
-    }
-    hasField = true;
-    for (size_t j = i + 1; j < count; ++j) {
-      if (values[i] == values[j]) {
-        return false;
-      }
-    }
+  uint32_t used = 0;
+  for (const uint8_t field : values) {
+    if (!field) continue;
+    if (field > 8 || (used & (1U << field))) return false;
+    used |= 1U << field;
   }
-  return hasField || !requireOne;
+  return used || !requireOne;
 }
 
 void sendNoCache(WebServer& server) {
-  server.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-  server.sendHeader("Pragma", "no-cache");
-  server.sendHeader("X-Content-Type-Options", "nosniff");
-  server.sendHeader("X-Frame-Options", "DENY");
-  server.sendHeader("Referrer-Policy", "no-referrer");
-  server.sendHeader("Permissions-Policy",
-                    "camera=(), microphone=(), geolocation=()");
-  server.sendHeader("Cross-Origin-Resource-Policy", "same-origin");
-  server.sendHeader(
-      "Content-Security-Policy",
+  static constexpr struct { const char* name; const char* value; } headers[] = {
+      {"Cache-Control", "no-store, no-cache, must-revalidate"},
+      {"Pragma", "no-cache"},
+      {"X-Content-Type-Options", "nosniff"},
+      {"X-Frame-Options", "DENY"},
+      {"Referrer-Policy", "no-referrer"},
+      {"Permissions-Policy",
+       "camera=(), microphone=(), geolocation=()"},
+      {"Cross-Origin-Resource-Policy", "same-origin"},
+      {"Content-Security-Policy",
       "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src "
       "'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
       "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
-      "form-action 'self'");
+      "form-action 'self'"},
+  };
+  for (const auto& header : headers) server.sendHeader(header.name, header.value);
 }
 
-template <size_t N>
-void sendPage(WebServer& server, const char* plain, const unsigned char (&gzip)[N]) {
+bool sendResultDocument(WebServer& server, const JsonDocument& document, int status) {
+  sendNoCache(server);
+  String output;
+  const size_t length = document.overflowed() ? 0 : measureJson(document);
+  if (!length || !output.reserve(length) || serializeJson(document, output) != length ||
+      output.length() != length) {
+    server.send(503, "application/json",
+                "{\"success\":false,\"message\":\"Configuration memory temporarily unavailable\"}");
+    return false;
+  }
+  server.send(status, "application/json", output);
+  return true;
+}
+
+void sendPage(WebServer& server, const char* plain, const unsigned char* gzip, size_t length) {
   server.sendHeader("Vary", "Accept-Encoding");
-  if (acceptsDashboardGzip(server.header("Accept-Encoding").c_str())) {
+  if (acceptsDashboardGzip(webHeader(server, "Accept-Encoding").c_str())) {
     server.sendHeader("Content-Encoding", "gzip");
     server.send_P(200, "text/html; charset=utf-8",
-                  reinterpret_cast<const char*>(gzip), N);
+                  reinterpret_cast<const char*>(gzip), length);
   } else {
     server.send_P(200, "text/html; charset=utf-8", plain);
   }
@@ -343,7 +418,7 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
   gateway_ = &gateway;
   refreshCsrfToken();
   clearAuthSessions();
-  dashboardLayout_ = store_->loadDashboardLayout();
+  store_->loadDashboardLayout(dashboardLayout_);
   dashboardLayoutLoaded_ = true;
   const char* collectedHeaders[] = {"Cookie", "Origin", "Accept-Encoding"};
   server_.collectHeaders(collectedHeaders, 3);
@@ -355,9 +430,9 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
     }
     sendNoCache(server_);
     if (config_->wifiSsid[0] == '\0') {
-      sendPage(server_, kSetupWizardPage, kSetupWizardGzip);
+      sendPage(server_, kSetupWizardPage, kSetupWizardGzip, sizeof(kSetupWizardGzip));
     } else {
-      sendPage(server_, kDashboardPage, kDashboardGzip);
+      sendPage(server_, kDashboardPage, kDashboardGzip, sizeof(kDashboardGzip));
     }
   });
   server_.on("/setup", HTTP_GET, [this]() {
@@ -367,36 +442,33 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
       server_.send(302, "text/plain", "");
       return;
     }
-    sendPage(server_, kSetupWizardPage, kSetupWizardGzip);
+    sendPage(server_, kSetupWizardPage, kSetupWizardGzip, sizeof(kSetupWizardGzip));
   });
   server_.on("/dashboard", HTTP_GET, [this]() {
     if (!requireAuthentication(true)) {
       return;
     }
     sendNoCache(server_);
-    sendPage(server_, kDashboardPage, kDashboardGzip);
+    sendPage(server_, kDashboardPage, kDashboardGzip, sizeof(kDashboardGzip));
   });
   server_.on("/login", HTTP_GET, [this]() { handleLogin(); });
   server_.on("/login", HTTP_POST, [this]() { handleLogin(); });
-  server_.on("/logout", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) handleLogout();
-  });
   server_.on("/api/status", HTTP_GET, [this]() {
     if (!requireAuthentication()) return;
-    if (server_.hasArg("reconnect")) {
+    if (webHasArg(server_, "reconnect")) {
       JsonDocument doc;
       doc["wifi"]["connected"] = wifi_->stationConnected();
       sendNoCache(server_);
       sendStreamedJsonDocument(server_, doc);
-    } else if (server_.hasArg("setupSensors")) sendDiscoveryStatus();
+    } else if (webHasArg(server_, "setupSensors")) sendDiscoveryStatus();
     else sendJsonStatus();
   });
   server_.on("/api/ota", HTTP_GET, [this]() {
     if (!requireAuthentication()) return;
     JsonDocument doc;
     otaService.json(doc.to<JsonObject>());
-    String body; serializeJson(doc, body);
-    sendNoCache(server_); server_.send(200, "application/json", body);
+    sendNoCache(server_);
+    sendStreamedJsonDocument(server_, doc);
   });
   server_.on("/updates", HTTP_GET, [this]() {
     if (!requireAuthentication(true)) return;
@@ -414,7 +486,7 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
     const bool authorized = otaUploadAuthorized_;
     bool ok = otaUploadOk_;
     const bool ended = otaUploadEnded_;
-    String error = otaUploadError_;
+    String error = std::move(otaUploadError_);
     otaUploadSeen_ = false;
     otaUploadAuthorized_ = false;
     otaUploadOk_ = false;
@@ -433,7 +505,7 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
       ok = false;
       error = "Upload incomplete";
     }
-    sendJsonResult(ok, ok ? "Update queued for the next node contact" : error);
+    sendJsonResult(ok, ok ? "Update queued for the next node contact" : error.c_str());
   }, [this]() {
 #ifdef ESP_PLATFORM
     (void)esp_task_wdt_reset();
@@ -453,7 +525,7 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
       otaUploadOk_ = false; otaUploadError_ = "Upload failed";
       if (!otaUploadAuthorized_) return;
       uint8_t mac[6];
-      if (!SensorRegistry::parseMac(server_.arg("mac"), mac)) {
+      if (!SensorRegistry::parseMac(webArg(server_, "mac"), mac)) {
         otaUploadError_ = "Invalid node address"; return;
       }
       SensorConfig node{};
@@ -475,84 +547,51 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
       otaUploadError_ = "Upload aborted";
     }
   });
-  server_.on("/api/history", HTTP_GET, [this]() {
-    if (requireAuthentication()) sendJsonHistory();
-  });
-  server_.on("/api/recordings", HTTP_GET, [this]() { if (requireAuthentication()) sendRecordings(); });
-  server_.on("/api/recording", HTTP_GET, [this]() { if (requireAuthentication()) sendRecording(); });
-  server_.on("/api/motion-reference", HTTP_POST, [this]() { if (requireAuthentication() && verifyCsrf()) setMotionReference(); });
-  server_.on("/api/recording/delete", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) deleteRecording();
-  });
-  server_.on("/api/config", HTTP_GET, [this]() {
-    if (requireAuthentication()) sendJsonConfig();
-  });
-  server_.on("/api/dashboard-layout",HTTP_POST,[this](){if(requireAuthentication()&&verifyCsrf())saveDashboardLayout();});
-  server_.on("/api/wifi-scan", HTTP_GET, [this]() {
-    if (requireAuthentication()) sendWifiScan();
-  });
-  server_.on("/api/setup", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) saveSetup();
-  });
+  struct ApiRoute {
+    const char* path;
+    HTTPMethod method;
+    void (WebPortal::*handler)();
+  };
+  static constexpr ApiRoute routes[] = {
+      {"/logout", HTTP_POST, &WebPortal::handleLogout},
+      {"/api/history", HTTP_GET, &WebPortal::sendJsonHistory},
+      {"/api/recordings", HTTP_GET, &WebPortal::sendRecordings},
+      {"/api/recording", HTTP_GET, &WebPortal::sendRecording},
+      {"/api/motion-reference", HTTP_POST, &WebPortal::setMotionReference},
+      {"/api/recording/delete", HTTP_POST, &WebPortal::deleteRecording},
+      {"/api/config", HTTP_GET, &WebPortal::sendJsonConfig},
+      {"/api/dashboard-layout", HTTP_POST, &WebPortal::saveDashboardLayout},
+      {"/api/wifi-scan", HTTP_GET, &WebPortal::sendWifiScan},
+      {"/api/setup", HTTP_POST, &WebPortal::saveSetup},
+      {"/api/setup-sensor", HTTP_POST, &WebPortal::saveSetupSensor},
+      {"/api/station", HTTP_POST, &WebPortal::saveStation},
+      {"/api/sensor", HTTP_POST, &WebPortal::saveSensor},
+      {"/api/channel-profile", HTTP_POST, &WebPortal::saveChannelProfile},
+      {"/api/delete-channel-profile", HTTP_POST, &WebPortal::deleteChannelProfile},
+      {"/api/create-channel", HTTP_POST, &WebPortal::createThingSpeakChannel},
+      {"/api/thingspeak/channels", HTTP_GET, &WebPortal::listThingSpeakChannels},
+      {"/api/thingspeak/channels", HTTP_POST, &WebPortal::startThingSpeakChannelList},
+      {"/api/thingspeak/operation", HTTP_GET, &WebPortal::pollThingSpeakMutation},
+      {"/api/thingspeak/channel-create", HTTP_POST, &WebPortal::createManagedThingSpeakChannel},
+      {"/api/thingspeak/channel-update", HTTP_POST, &WebPortal::updateManagedThingSpeakChannel},
+      {"/api/thingspeak/channel-clear", HTTP_POST, &WebPortal::clearManagedThingSpeakChannel},
+      {"/api/thingspeak/channel-delete", HTTP_POST, &WebPortal::deleteManagedThingSpeakChannel},
+      {"/api/reset-sensor", HTTP_POST, &WebPortal::resetSensor},
+      {"/api/reset-sensor-iaq", HTTP_POST, &WebPortal::resetSensorIaqCalibration},
+      {"/api/delete-sensor", HTTP_POST, &WebPortal::deleteSensor},
+      {"/api/factory-reset", HTTP_POST, &WebPortal::factoryReset},
+  };
+  for (const auto& route : routes) {
+    server_.on(route.path, route.method, [this, endpoint = &route]() {
+      if (!requireAuthentication()) return;
+      if (endpoint->method != HTTP_GET && !verifyCsrf()) return;
+      (this->*endpoint->handler)();
+    });
+  }
   server_.on("/api/enrollment", HTTP_POST, [this]() {
     if (!requireAuthentication() || !verifyCsrf()) return;
     registry_->openEnrollmentWindow();
     sendJsonResult(true, "Listening for nearby sensors.");
-  });
-  server_.on("/api/setup-sensor", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) saveSetupSensor();
-  });
-  server_.on("/api/station", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) saveStation();
-  });
-  server_.on("/api/sensor", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) saveSensor();
-  });
-  server_.on("/api/channel-profile", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) saveChannelProfile();
-  });
-  server_.on("/api/delete-channel-profile", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) deleteChannelProfile();
-  });
-  server_.on("/api/create-channel", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) createThingSpeakChannel();
-  });
-  server_.on("/api/thingspeak/channels", HTTP_GET, [this]() {
-    if (requireAuthentication()) listThingSpeakChannels();
-  });
-  server_.on("/api/thingspeak/channels", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) startThingSpeakChannelList();
-  });
-  server_.on("/api/thingspeak/operation", HTTP_GET, [this]() {
-    if (requireAuthentication()) pollThingSpeakMutation();
-  });
-  server_.on("/api/thingspeak/channel-create", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf())
-      createManagedThingSpeakChannel();
-  });
-  server_.on("/api/thingspeak/channel-update", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf())
-      updateManagedThingSpeakChannel();
-  });
-  server_.on("/api/thingspeak/channel-clear", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf())
-      clearManagedThingSpeakChannel();
-  });
-  server_.on("/api/thingspeak/channel-delete", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf())
-      deleteManagedThingSpeakChannel();
-  });
-  server_.on("/api/reset-sensor", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) resetSensor();
-  });
-  server_.on("/api/reset-sensor-iaq", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) resetSensorIaqCalibration();
-  });
-  server_.on("/api/delete-sensor", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) deleteSensor();
-  });
-  server_.on("/api/factory-reset", HTTP_POST, [this]() {
-    if (requireAuthentication() && verifyCsrf()) factoryReset();
   });
   server_.on("/favicon.ico", HTTP_GET, [this]() {
     sendNoCache(server_);
@@ -565,26 +604,16 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
     server_.sendHeader("Location", "/", true);
     server_.send(302, "text/plain", "");
   };
-  server_.on("/generate_204", HTTP_ANY, captiveRedirect);
-  server_.on("/gen_204", HTTP_ANY, captiveRedirect);
-  server_.on("/hotspot-detect.html", HTTP_ANY, captiveRedirect);
-  server_.on("/library/test/success.html", HTTP_ANY, captiveRedirect);
-  server_.on("/fwlink", HTTP_ANY, captiveRedirect);
-  server_.on("/connecttest.txt", HTTP_ANY, captiveRedirect);
-  server_.on("/redirect", HTTP_ANY, captiveRedirect);
-  server_.on("/canonical.html", HTTP_ANY, captiveRedirect);
-  server_.on("/success.txt", HTTP_ANY, captiveRedirect);
-  server_.on("/ncsi.txt", HTTP_ANY, captiveRedirect);
-  // Common HTTP-only connectivity probes. HTTPS probes cannot be redirected
-  // safely because the device does not own their TLS certificates; users can
-  // always open http://192.168.4.1/ directly in that case.
-  server_.on("/connectivity-check.html", HTTP_ANY, captiveRedirect);
-  server_.on("/check_network_status.txt", HTTP_ANY, captiveRedirect);
-  server_.on("/portal.html", HTTP_ANY, captiveRedirect);
-  server_.on("/success.html", HTTP_ANY, captiveRedirect);
-  server_.on("/wifi/wifidog", HTTP_ANY, captiveRedirect);
-  server_.on("/kindle-wifi/wifistub.html", HTTP_ANY, captiveRedirect);
-  server_.on("/.well-known/captive-portal", HTTP_ANY, captiveRedirect);
+  // HTTP probes only. HTTPS probes require the original host's certificate.
+  static constexpr const char* probes[] = {
+      "/generate_204", "/gen_204", "/hotspot-detect.html",
+      "/library/test/success.html", "/fwlink", "/connecttest.txt",
+      "/redirect", "/canonical.html", "/success.txt",
+      "/ncsi.txt", "/connectivity-check.html", "/check_network_status.txt",
+      "/portal.html", "/success.html", "/wifi/wifidog",
+      "/kindle-wifi/wifistub.html", "/.well-known/captive-portal",
+  };
+  for (const char* path : probes) server_.on(path, HTTP_ANY, captiveRedirect);
   server_.onNotFound([this, captiveRedirect]() {
     const bool apiPath = server_.uri().startsWith("/api/");
     if (apiPath ||
@@ -615,54 +644,18 @@ int WebPortal::findActiveSessionIndex(bool pruneExpired) {
       }
     }
   }
-  const String cookies = server_.header("Cookie");
-  const String prefix = String(kSessionCookieName) + '=';
-  int start = 0;
-  while (start < static_cast<int>(cookies.length())) {
-    int end = cookies.indexOf(';', start);
-    if (end < 0) {
-      end = cookies.length();
+  const String cookies = webHeader(server_, "Cookie");
+  std::string_view remaining(cookies.c_str(), cookies.length());
+  while (!remaining.empty()) {
+    const auto token = webinput::nextSessionToken(remaining);
+    if (token.empty()) break;
+    for (size_t i = 0; i < 4; ++i) {
+      const auto& session = authSessions_[i];
+      if (session.active && (pruneExpired || now - session.createdAtMs < kSessionLifetimeMs) &&
+          constantTimeEquals(token.data(), session.token, 32)) return static_cast<int>(i);
     }
-    String cookie = cookies.substring(start, end);
-    cookie.trim();
-    if (cookie.startsWith(prefix)) {
-      const String token = cookie.substring(prefix.length());
-      if (token.length() == 32) {
-        for (size_t i = 0; i < 4; ++i) {
-          if (authSessions_[i].active &&
-              now - authSessions_[i].createdAtMs < kSessionLifetimeMs &&
-              constantTimeEquals(token.c_str(), authSessions_[i].token, 32)) {
-            return static_cast<int>(i);
-          }
-        }
-      }
-    }
-    start = end + 1;
   }
   return -1;
-}
-
-String WebPortal::currentSessionToken() {
-  const int activeIndex = findActiveSessionIndex(false);
-  if (activeIndex >= 0) {
-    return String(authSessions_[activeIndex].token);
-  }
-  const String cookies = server_.header("Cookie");
-  const String prefix = String(kSessionCookieName) + '=';
-  int start = 0;
-  while (start < static_cast<int>(cookies.length())) {
-    int end = cookies.indexOf(';', start);
-    if (end < 0) {
-      end = cookies.length();
-    }
-    String cookie = cookies.substring(start, end);
-    cookie.trim();
-    if (cookie.startsWith(prefix)) {
-      return cookie.substring(prefix.length());
-    }
-    start = end + 1;
-  }
-  return String();
 }
 
 bool WebPortal::isAuthenticated() {
@@ -681,13 +674,8 @@ bool WebPortal::requireAuthentication(bool redirectToLogin) {
     server_.sendHeader("Location", "/login", true);
     server_.send(302, "text/plain", "");
   } else {
-    JsonDocument document;
-    document["success"] = false;
-    document["message"] = "Authentication required";
-    document["authenticationRequired"] = true;
-    String output;
-    serializeJson(document, output);
-    server_.send(401, "application/json", output);
+    server_.send(401, "application/json",
+                 R"({"success":false,"message":"Authentication required","authenticationRequired":true})");
   }
   return false;
 }
@@ -696,41 +684,36 @@ bool WebPortal::verifyAdminPassword(const String& password) const {
   if (!authenticationEnabled() || password.length() > 64) {
     return false;
   }
-  char candidate[65]{};
-  hashAdminPassword(password, candidate);
-  return constantTimeEquals(candidate, config_->adminPassword, 64);
+  char candidate[65];
+  return hashAdminPassword(password, candidate) &&
+      constantTimeEquals(candidate, config_->adminPassword, 64);
 }
 
-void WebPortal::setAdminPassword(const String& password) {
-  if (password.isEmpty()) {
-    config_->adminPassword[0] = '\0';
-    return;
-  }
-  hashAdminPassword(password, config_->adminPassword);
+bool WebPortal::setAdminPassword(const String& password) {
+  if (!password.isEmpty()) return hashAdminPassword(password, config_->adminPassword);
+  config_->adminPassword[0] = '\0';
+  return true;
 }
 
 void WebPortal::refreshCsrfToken() { randomToken(csrfToken_); }
 
 const char* WebPortal::createAuthSession() {
   const uint64_t now = lil::timing::signedUsToMs(esp_timer_get_time());
-  size_t selected = 0;
+  AuthSession* available = nullptr;
+  AuthSession* oldest = nullptr;
   uint64_t oldestAge = 0;
-  for (size_t i = 0; i < 4; ++i) {
-    AuthSession& session = authSessions_[i];
-    if (session.active && now - session.createdAtMs >= kSessionLifetimeMs) {
-      session = AuthSession{};
-    }
-    if (!session.active) {
-      selected = i;
-      break;
-    }
-    const uint64_t age = now - session.createdAtMs;
-    if (i == 0 || age > oldestAge) {
-      selected = i;
+  for (auto& candidate : authSessions_) {
+    const uint64_t age = now - candidate.createdAtMs;
+    if (!candidate.active || age >= kSessionLifetimeMs) {
+      if (!available) available = &candidate;
+    } else if (!oldest || age > oldestAge) {
+      oldest = &candidate;
       oldestAge = age;
     }
+    if (available && oldest) break;
   }
-  AuthSession& session = authSessions_[selected];
+  if (!oldest) refreshCsrfToken();
+  AuthSession& session = available ? *available : *oldest;
   randomToken(session.token);
   session.createdAtMs = now;
   session.active = true;
@@ -765,132 +748,86 @@ void WebPortal::clearLoginFailures() {
 }
 
 bool WebPortal::validRequestOrigin() const {
-  const String origin = server_.header("Origin");
-  if (origin.isEmpty()) {
-    return true;
-  }
+  String origin = webHeader(server_, "Origin");
+  if (origin.isEmpty()) return true;
   String host = server_.hostHeader();
-  if (host.isEmpty()) {
-    return false;
+  if (host.isEmpty()) return false;
+  origin.toLowerCase();
+  host.toLowerCase();
+  return webinput::matchesOrigin({origin.c_str(), origin.length()}, {host.c_str(), host.length()});
+}
+
+bool WebPortal::hasActiveSession() const {
+  const uint64_t now = lil::timing::signedUsToMs(esp_timer_get_time());
+  for (const AuthSession& session : authSessions_) {
+    if (session.active && now - session.createdAtMs < kSessionLifetimeMs) return true;
   }
-  auto normalizeDefaultPort = [](const String& value, const char* scheme,
-                                 const char* defaultPort) -> String {
-    if (value.startsWith(scheme)) {
-      const String suffix(defaultPort);
-      if (value.endsWith(suffix)) {
-        return value.substring(0, value.length() - suffix.length());
-      }
-    }
-    return value;
-  };
-  String originLower = origin;
-  originLower.toLowerCase();
-  String hostLower = host;
-  hostLower.toLowerCase();
-  const String normalizedOrigin =
-      originLower.startsWith("https://")
-          ? normalizeDefaultPort(originLower, "https://", ":443")
-          : normalizeDefaultPort(originLower, "http://", ":80");
-  String httpHost = "http://" + hostLower;
-  String httpsHost = "https://" + hostLower;
-  httpHost = normalizeDefaultPort(httpHost, "http://", ":80");
-  httpsHost = normalizeDefaultPort(httpsHost, "https://", ":443");
-  return normalizedOrigin == httpHost || normalizedOrigin == httpsHost;
+  return false;
 }
 
 void WebPortal::handleLogin() {
   sendNoCache(server_);
-  if (!authenticationEnabled()) {
+  const bool get = server_.method() == HTTP_GET;
+  if (!authenticationEnabled() || (get && isAuthenticated())) {
     server_.sendHeader("Location", "/dashboard", true);
     server_.send(302, "text/plain", "");
     return;
   }
-  if (server_.method() == HTTP_GET) {
-    if (isAuthenticated()) {
-      server_.sendHeader("Location", "/dashboard", true);
-      server_.send(302, "text/plain", "");
-      return;
-    }
+  if (get) {
     server_.send_P(200, "text/html; charset=utf-8", kLoginPage);
     return;
   }
 
   if (!validRequestOrigin()) {
-    JsonDocument document;
-    document["success"] = false;
-    document["message"] = "Request origin is not allowed";
-    String output;
-    serializeJson(document, output);
-    server_.send(403, "application/json", output);
+    server_.send(403, "application/json",
+                 R"({"success":false,"message":"Request origin is not allowed"})");
     return;
   }
 
   uint32_t retryAfterSeconds = 0;
   if (loginBlocked(retryAfterSeconds)) {
     server_.sendHeader("Retry-After", String(retryAfterSeconds));
-    JsonDocument document;
-    document["success"] = false;
-    document["message"] = "Too many attempts. Try again in a few seconds.";
-    String output;
-    serializeJson(document, output);
-    server_.send(429, "application/json", output);
+    server_.send(429, "application/json",
+                 R"({"success":false,"message":"Too many attempts. Try again in a few seconds."})");
     return;
   }
-  if (!verifyAdminPassword(server_.arg("password"))) {
-    const bool nowBlocked = recordFailedLogin(retryAfterSeconds);
-    JsonDocument document;
-    document["success"] = false;
-    document["message"] = nowBlocked
-                              ? "Too many attempts. Try again in 30 seconds."
-                              : "Incorrect password";
-    String output;
-    serializeJson(document, output);
-    if (nowBlocked) {
+  if (!verifyAdminPassword(webArg(server_, "password"))) {
+    if (recordFailedLogin(retryAfterSeconds)) {
       server_.sendHeader("Retry-After", String(retryAfterSeconds));
+      server_.send(429, "application/json",
+                   R"({"success":false,"message":"Too many attempts. Try again in 30 seconds."})");
+    } else {
+      server_.send(401, "application/json", R"({"success":false,"message":"Incorrect password"})");
     }
-    server_.send(nowBlocked ? 429 : 401, "application/json", output);
     return;
   }
 
   clearLoginFailures();
-  bool anyActiveBefore = false;
-  const uint64_t now = lil::timing::signedUsToMs(esp_timer_get_time());
-  for (const AuthSession& session : authSessions_) {
-    if (session.active && now - session.createdAtMs < kSessionLifetimeMs) {
-      anyActiveBefore = true;
-      break;
-    }
+  String cookie;
+  // Reserve space before issuing a session, including all cookie attributes.
+  static constexpr char path[] = "; Path=/; Max-Age=";
+  static constexpr char attributes[] = "; HttpOnly; SameSite=Strict";
+  if (!cookie.reserve(sizeof(webinput::kSessionCookiePrefix) + sizeof(AuthSession::token) +
+                      sizeof(path) + 10 + sizeof(attributes))) {
+    server_.send(503, "application/json", R"({"success":false,"message":"Session memory unavailable"})");
+    return;
   }
-  const char* sessionToken = createAuthSession();
-  if (!anyActiveBefore) {
-    refreshCsrfToken();
-  }
-  server_.sendHeader(
-      "Set-Cookie",
-      String(kSessionCookieName) + '=' + sessionToken +
-          "; Path=/; Max-Age=" + String(kSessionLifetimeSeconds) +
-          "; HttpOnly; SameSite=Strict");
+  cookie += webinput::kSessionCookiePrefix;
+  cookie += createAuthSession();
+  cookie += path;
+  cookie += kSessionLifetimeSeconds;
+  cookie += attributes;
+  server_.sendHeader("Set-Cookie", cookie);
   server_.send(200, "application/json", "{\"success\":true}");
 }
 
 void WebPortal::handleLogout() {
   sendNoCache(server_);
   revokeCurrentSession();
-  bool anyActiveAfter = false;
-  const uint64_t now = lil::timing::signedUsToMs(esp_timer_get_time());
-  for (const AuthSession& session : authSessions_) {
-    if (session.active && now - session.createdAtMs < kSessionLifetimeMs) {
-      anyActiveAfter = true;
-      break;
-    }
-  }
-  if (!anyActiveAfter) {
+  if (!hasActiveSession()) {
     refreshCsrfToken();
   }
-  server_.sendHeader(
-      "Set-Cookie",
-      String(kSessionCookieName) +
-          "=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
+  expireSessionCookie(server_);
   server_.send(200, "application/json", "{\"success\":true}");
 }
 
@@ -902,7 +839,7 @@ bool WebPortal::verifyCsrf() {
         "{\"success\":false,\"message\":\"Request origin is not allowed\"}");
     return false;
   }
-  const String token = server_.arg("csrf");
+  const String token = webArg(server_, "csrf");
   if (token.length() == 32 && constantTimeEquals(token.c_str(), csrfToken_, 32)) {
     return true;
   }
@@ -944,7 +881,9 @@ void WebPortal::sendDiscoveryStatus() {
   for (size_t i = 0; i < count; ++i) {
     const auto& row = rows[i];
     auto item = sensors.add<JsonObject>();
-    item["mac"] = SensorRegistry::formatMac(row.mac);
+    char macText[18];
+    formatMacText(row.mac, macText);
+    item["mac"] = macText;
     item["name"] = row.name;
     item["sensorType"] = row.sensorType;
     item["pcbVersion"] = row.pcbVersion;
@@ -966,50 +905,365 @@ void WebPortal::sendDiscoveryStatus() {
   sendStreamedJsonDocument(server_, doc);
 }
 
+// Direct zero-DOM chunked JSON writer for /api/status using a 2*TCP-MSS buffer
+// to avoid per-second PSRAM ArduinoJson DOM construction and double traversal.
+class StatusChunkWriter {
+ public:
+  static constexpr size_t kBufBytes = 2920;  // 2 * 1460-byte TCP MSS.
+  static constexpr size_t kFlushThreshold = 2400;
+
+  StatusChunkWriter(WebServer& server, char* buf, size_t cap)
+      : server_(server), buf_(buf), cap_(cap) {}
+
+  bool failed() const { return failed_; }
+
+  [[gnu::noinline]] bool flush() {
+    if (failed_) return false;
+    if (used_ == 0) return true;
+#ifdef ESP_PLATFORM
+    (void)esp_task_wdt_reset();
+#endif
+    if (!server_.client().connected()) {
+      failed_ = true;
+      used_ = 0;
+      return false;
+    }
+    if (!started_) {
+      server_.client().setNoDelay(true);
+      server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
+      server_.send(200, "application/json", "");
+      started_ = true;
+    }
+    server_.sendContent(buf_, used_);
+    used_ = 0;
+    if (!server_.client().connected()) {
+      failed_ = true;
+      return false;
+    }
+    return true;
+  }
+
+  void finish() {
+    (void)flush();
+    if (started_) {
+      if (failed_) server_.client().stop();
+      else if (server_.client().connected()) server_.sendContent("");
+      server_.setContentLength(CONTENT_LENGTH_NOT_SET);
+    }
+  }
+
+  [[gnu::noinline]] void openObj(const char* key = nullptr) {
+    if (key) {
+      if (!writeKey(key)) return;
+    } else {
+      if (!prepare()) return;
+      if (!first_ && !appendRawChar(buf_, cap_, used_, ',')) { failed_ = true; return; }
+    }
+    if (!appendRawChar(buf_, cap_, used_, '{')) { failed_ = true; return; }
+    first_ = true;
+  }
+
+  [[gnu::noinline]] void closeObj() {
+    if (!prepare()) return;
+    if (!appendRawChar(buf_, cap_, used_, '}')) { failed_ = true; return; }
+    first_ = false;
+  }
+
+  [[gnu::noinline]] void openArr(const char* key) {
+    if (!writeKey(key)) return;
+    if (!appendRawChar(buf_, cap_, used_, '[')) { failed_ = true; return; }
+    first_ = true;
+  }
+
+  [[gnu::noinline]] void closeArr() {
+    if (!prepare()) return;
+    if (!appendRawChar(buf_, cap_, used_, ']')) { failed_ = true; return; }
+    first_ = false;
+  }
+
+  [[gnu::noinline]] void arrU32(uint32_t v) {
+    if (!prepare()) return;
+    if ((!first_ && !appendRawChar(buf_, cap_, used_, ',')) ||
+        !appendU32(buf_, cap_, used_, v)) {
+      failed_ = true;
+      return;
+    }
+    first_ = false;
+  }
+
+  [[gnu::noinline]] void kvStr(const char* key, const char* s) {
+    if (!writeKey(key)) return;
+    if (appendJsonString(buf_, cap_, used_, s)) return;
+    if (!flush() || !appendJsonString(buf_, cap_, used_, s)) failed_ = true;
+  }
+
+  [[gnu::noinline]] void kvBool(const char* key, bool v) {
+    if (!writeKey(key)) return;
+    const bool ok = v ? appendLit(buf_, cap_, used_, "true")
+                      : appendLit(buf_, cap_, used_, "false");
+    if (!ok) failed_ = true;
+  }
+
+  [[gnu::noinline]] void kvU32(const char* key, uint32_t v) {
+    if (!writeKey(key)) return;
+    if (!appendU32(buf_, cap_, used_, v)) failed_ = true;
+  }
+
+  [[gnu::noinline]] void kvI32(const char* key, int32_t v) {
+    if (!writeKey(key)) return;
+    if (!appendI32(buf_, cap_, used_, v)) failed_ = true;
+  }
+
+  [[gnu::noinline]] void kvU64(const char* key, uint64_t v) {
+    if (!writeKey(key)) return;
+    if (!appendU64(buf_, cap_, used_, v)) failed_ = true;
+  }
+
+  [[gnu::noinline]] void kvI64(const char* key, int64_t v) {
+    if (!writeKey(key)) return;
+    if (!appendI64(buf_, cap_, used_, v)) failed_ = true;
+  }
+
+  [[gnu::noinline]] void kvFloat(const char* key, float v, uint8_t decimals = 4) {
+    if (!writeKey(key)) return;
+    if (!appendScaledFloat(buf_, cap_, used_, v, decimals)) failed_ = true;
+  }
+
+ private:
+  [[gnu::noinline]] bool prepare() {
+    if (failed_) return false;
+    return used_ < kFlushThreshold || flush();
+  }
+
+  [[gnu::noinline]] bool writeKey(const char* key) {
+    if (!prepare()) return false;
+    const bool ok = (first_ || appendRawChar(buf_, cap_, used_, ',')) &&
+                    appendRawChar(buf_, cap_, used_, '"') &&
+                    appendRawStr(buf_, cap_, used_, key) &&
+                    appendLit(buf_, cap_, used_, "\":");
+    if (!ok) {
+      failed_ = true;
+      return false;
+    }
+    first_ = false;
+    return true;
+  }
+
+  WebServer& server_;
+  char* buf_;
+  size_t cap_;
+  size_t used_ = 0;
+  bool first_ = true;
+  bool started_ = false;
+  bool failed_ = false;
+};
+
+// Keep per-sensor serialization separate to limit register spills on the S3.
+[[gnu::noinline]]
+static void appendSensorStatus(StatusChunkWriter& w, const SensorView& view,
+                               uint64_t snapshotMs, SensorRegistry& registry) {
+  const auto& telemetry = view.runtime.telemetry;
+  const auto sensorType = telemetry.sensorType;
+  const uint16_t capabilities = telemetry.capabilities;
+  const bool liveSensor = lil::protocol::isLiveSensor(sensorType);
+  const bool batteryProtection =
+      (telemetry.flags & lil::protocol::kBatteryProtectionActive) != 0;
+  const bool recordingActive = (view.runtime.hasRecordingStatus &&
+      view.runtime.recording.state == lil::recording::State::Recording) ||
+      (view.runtime.hasTelemetry &&
+       liveSensor &&
+       (telemetry.operatingMode == lil::protocol::SensorOperatingMode::kContinuousMotion ||
+        telemetry.operatingMode == lil::protocol::SensorOperatingMode::kContinuousPrecision));
+  const bool periodicPrecision =
+      (sensorType == lil::protocol::EnvironmentalSensorType::kLsm6dsox ||
+       sensorType == lil::protocol::EnvironmentalSensorType::kTmp117) &&
+      !recordingActive;
+  const uint64_t ageMs = (view.runtime.hasTelemetry &&
+                          snapshotMs >= view.runtime.lastSeenMonotonicMs)
+                             ? snapshotMs - view.runtime.lastSeenMonotonicMs
+                             : 0;
+  const uint32_t onlineLimitMs =
+      batteryProtection ? 26UL * 60UL * 60UL * 1000UL :
+      liveSensor && !periodicPrecision ? 15000UL :
+      max(view.config.sleepSeconds < 60 ? 5000UL : 120000UL, view.config.sleepSeconds * 3000UL);
+  char macText[18];
+  formatMacText(view.config.mac, macText);
+  w.openObj();
+  w.kvStr("mac", macText);
+  w.kvStr("name", view.config.name);
+  uint32_t historyRevision = 0;
+  auto* history = registry.normalHistory();
+  if (history) {
+    const auto info = history->info(view.config.mac);
+    historyRevision = info.revision;
+    w.kvBool("normalHistory", !recordingActive &&
+        view.config.environmentalSensorType != lil::protocol::EnvironmentalSensorType::kMax30102 &&
+        sensorType != lil::protocol::EnvironmentalSensorType::kMax30102);
+    w.openObj("history");
+    w.kvU32("points", info.points);
+    w.kvU32("durablePoints", info.durablePoints);
+    w.kvU32("pendingPoints", info.pendingPoints);
+    w.kvU32("capacityPoints", info.capacityPoints);
+    w.kvU32("oldest", info.oldest);
+    w.kvU32("newest", info.newest);
+    w.kvU32("intervalSeconds", info.intervalSeconds);
+    w.kvBool("writeFailed", info.writeFailed);
+    w.kvU32("dropped", info.dropped);
+    w.kvBool("available", info.available);
+    w.closeObj();
+  }
+  w.kvU32("sleepSeconds", view.config.sleepSeconds);
+  w.kvU32("revision", view.config.revision);
+  w.kvBool("provisioned", view.config.provisioned);
+  w.kvU32("profileSlot", view.config.thingSpeakProfileSlot);
+  w.kvU32("channelId", view.config.thingSpeakChannelId);
+  w.kvBool("uploadEnabled", view.config.cloudUploadEnabled);
+  w.kvBool("writeKeySet", view.config.thingSpeakWriteKey[0] != '\0');
+  w.kvU32("temperatureField", view.config.thingSpeakFields.temperature);
+  w.kvU32("humidityField", view.config.thingSpeakFields.humidity);
+  w.kvU32("pressureField", view.config.thingSpeakFields.pressure);
+  w.kvU32("iaqField", view.config.thingSpeakFields.iaq);
+  w.kvU32("batteryField", view.config.thingSpeakFields.battery);
+  w.kvU32("gasResistanceField", view.config.thingSpeakFields.gasResistance);
+  w.kvU32("configuredSensorType",
+          static_cast<uint8_t>(view.config.environmentalSensorType));
+  w.kvBool("configPending", !commissioningConfirmed(view.config, view.runtime));
+  w.kvBool("resetPending", (view.config.pendingFlags & lil::protocol::kFactoryReset) != 0);
+  w.kvU32("sensorType", static_cast<uint8_t>(sensorType));
+  w.kvFloat("temperatureOffsetC", view.config.temperatureOffsetC, 4);
+  w.kvFloat("batteryCalibrationFactor", view.config.batteryCalibrationFactor, 4);
+  w.kvBool("seen", view.runtime.hasTelemetry);
+  w.kvBool("restored", view.runtime.hasPersistedTelemetry);
+  w.kvBool("online", view.runtime.hasTelemetry && ageMs <= onlineLimitMs);
+  w.kvU64("ageMs", ageMs);
+  w.kvI32("rssi", view.runtime.stationRssi);
+  w.kvFloat("sensorTxPowerDbm",
+            static_cast<float>(view.runtime.sensorTxPowerQuarterDbm) * 0.25F, 2);
+  const auto& timing = telemetry.live;
+  w.kvBool("timingKnown",
+           view.runtime.hasTelemetry &&
+           (timing.flags & lil::protocol::kLiveTimingKnown) != 0);
+  w.kvI64("acquisitionAgeMs",
+          (!view.runtime.hasTelemetry || timing.acquisitionAgeMs == UINT16_MAX)
+              ? -1
+              : int64_t(timing.acquisitionAgeMs) + int64_t(ageMs));
+  w.kvI64("estimateAgeMs",
+          (!view.runtime.hasTelemetry || timing.estimateAgeMs == UINT16_MAX)
+              ? -1
+              : int64_t(timing.estimateAgeMs) + int64_t(ageMs));
+  w.kvU32("measurementWindowMs", uint16_t(timing.windowMs));
+  w.kvU32("warmupMs", uint16_t(timing.warmupMs));
+  w.kvU32("processingMs", uint16_t(timing.processingMs));
+  w.kvU32("receivedIntervalMs", view.runtime.receivedIntervalMs);
+  if (view.runtime.hasRecordingStatus && !batteryProtection) {
+    const auto& recording = view.runtime.recording;
+    char session[17];
+    formatSessionText(recording.session, session);
+    w.openObj("recording");
+    w.kvU32("state", static_cast<uint8_t>(recording.state));
+    w.kvU32("pending", uint32_t(recording.pending));
+    w.kvU32("capacity", uint32_t(recording.capacity));
+    w.kvU32("elapsedMs", uint32_t(recording.elapsedMs));
+    w.kvU32("dropped", uint32_t(recording.dropped));
+    w.kvStr("session", session);
+    w.closeObj();
+  }
+  const auto& pulse = telemetry.pulse;
+  w.kvFloat("heartRate",
+            (capabilities & lil::protocol::kHeartRate) ? float(pulse.beatsPerMinute) : 0.0F, 2);
+  w.kvU32("red", uint32_t(pulse.red));
+  w.kvU32("infrared", uint32_t(pulse.infrared));
+  w.kvU32("pulseQuality", pulse.quality);
+  w.kvU32("pulseStatus", pulse.status);
+  w.kvBool("live", !batteryProtection && liveSensor);
+  w.kvBool("batteryProtection", batteryProtection);
+  w.kvU32("liveRevision", view.runtime.receivedPackets);
+  w.kvBool("normalSampling", periodicPrecision);
+  w.kvU32("reportIntervalMs",
+          batteryProtection ? 86400000UL : liveSensor && !periodicPrecision ?
+              (sensorType == lil::protocol::EnvironmentalSensorType::kLsm6dsox && recordingActive ?
+                  lil::timing::imuRecordingIntervalMs(view.runtime.recording.elapsedMs) :
+                  lil::protocol::liveReportIntervalMs(sensorType)) : view.config.sleepSeconds * 1000UL);
+  const auto& motion = telemetry.motion;
+  static constexpr char kAxisKeys[6][3] = {"ax", "ay", "az", "gx", "gy", "gz"};
+  w.openObj("motionReference");
+  w.kvBool("enabled", view.motionReference.enabled);
+  for (size_t axis = 0; axis < 3; ++axis) {
+    w.kvFloat(kAxisKeys[axis], view.motionReference.accelerationG[axis], 6);
+    w.kvFloat(kAxisKeys[axis + 3], view.motionReference.angularRateDps[axis], 4);
+  }
+  w.closeObj();
+  for (size_t axis = 0; axis < 3; ++axis) {
+    w.kvFloat(kAxisKeys[axis], float(motion.accelerationG[axis]), 6);
+    w.kvFloat(kAxisKeys[axis + 3], float(motion.angularRateDps[axis]), 4);
+  }
+  w.kvFloat("peakAcceleration", float(motion.peakAccelerationG), 6);
+  w.kvFloat("peakAngularRate", float(motion.peakAngularRateDps), 4);
+  w.kvU32("motionSamples", uint16_t(motion.sampleCount));
+  w.kvBool("motionOverrun", motion.fifoOverrun != 0);
+  w.kvFloat("temperature", float(telemetry.temperatureC),
+            sensorType == lil::protocol::EnvironmentalSensorType::kTmp117 ? 6 : 4);
+  w.kvFloat("humidity", float(telemetry.humidityPercent), 4);
+  w.kvFloat("pressure", float(telemetry.pressureHpa), 4);
+  w.kvFloat("iaq", float(telemetry.iaq), 4);
+  w.kvU32("iaqAccuracy", telemetry.iaqAccuracy);
+  w.kvU32("iaqCalibrationPhase",
+          static_cast<uint8_t>(telemetry.iaqCalibrationPhase));
+  w.kvU32("iaqCalibrationElapsedMinutes",
+          uint16_t(telemetry.iaqCalibrationElapsedMinutes));
+  w.kvU32("iaqCalibrationRemainingMinutes",
+          uint16_t(telemetry.iaqCalibrationRemainingMinutes));
+  w.kvBool("bme680QuickStartComplete", view.config.bme680QuickStartComplete);
+  w.kvFloat("gasResistanceOhms", float(telemetry.gasResistanceOhms), 4);
+  if (capabilities & lil::protocol::kSpectral) {
+    w.openArr("spectral");
+    for (size_t ch = 0; ch < 10; ++ch) {
+      w.arrU32(uint16_t(telemetry.extended.spectral.channels[ch]));
+    }
+    w.closeArr();
+    w.kvU32("spectralGain", uint8_t(telemetry.extended.spectral.gainCode));
+    w.kvU32("spectralIntMs", uint16_t(telemetry.extended.spectral.integrationMs));
+    w.kvU32("spectralStatus", uint8_t(telemetry.extended.spectral.status));
+  }
+  if (capabilities & lil::protocol::kDistance) {
+    w.kvU32("distanceMm", uint16_t(telemetry.extended.distance.distanceMm));
+    w.kvU32("signalRateKcps", uint16_t(telemetry.extended.distance.signalRateKcps));
+    w.kvU32("ambientRateKcps", uint16_t(telemetry.extended.distance.ambientRateKcps));
+    w.kvU32("rangeStatus", uint8_t(telemetry.extended.distance.rangeStatus));
+    w.kvU32("distanceMode", uint8_t(telemetry.extended.distance.mode));
+  } else if (sensorType ==
+             lil::protocol::EnvironmentalSensorType::kVl53l1x) {
+    w.kvU32("rangeStatus", uint8_t(telemetry.extended.distance.rangeStatus));
+  }
+  if (capabilities & lil::protocol::kAirQualityGas) {
+    w.kvU32("eco2", uint16_t(telemetry.extended.airQuality.eco2Ppm));
+    w.kvU32("tvoc", uint16_t(telemetry.extended.airQuality.tvocPpb));
+    w.kvU32("ccsRawCurrent", uint8_t(telemetry.extended.airQuality.rawCurrentUa));
+    w.kvU32("ccsRawAdc", uint16_t(telemetry.extended.airQuality.rawAdc));
+    w.kvU32("ccsStatus", uint8_t(telemetry.extended.airQuality.status));
+    w.kvU32("ccsError", uint8_t(telemetry.extended.airQuality.errorId));
+  } else if (sensorType ==
+             lil::protocol::EnvironmentalSensorType::kCcs811) {
+    w.kvU32("ccsStatus", uint8_t(telemetry.extended.airQuality.status));
+    w.kvU32("ccsError", uint8_t(telemetry.extended.airQuality.errorId));
+  }
+  w.kvU32("capabilities", capabilities);
+  w.kvU32("telemetryFlags", uint16_t(telemetry.flags));
+  w.kvU32("batteryMv", uint16_t(telemetry.batteryMillivolts));
+  w.kvU32("pcbVersion", telemetry.pcbVersion);
+  w.kvU32("operatingMode", static_cast<uint8_t>(
+      (view.runtime.hasTelemetry || view.runtime.hasPersistedTelemetry)
+          ? telemetry.operatingMode
+          : lil::protocol::SensorOperatingMode::kUnknown));
+  w.kvU32("appliedRevision", uint32_t(telemetry.appliedConfigRevision));
+  w.kvU32("historyRevision",
+          history ? historyRevision : registry.historyRevision(view.config.mac));
+  w.closeObj();
+}
+
 void WebPortal::sendJsonStatus() {
-  JsonDocument document(psramJsonAllocator());
-  document["capacity"] = kMaxSensors;
-  document["storageAvailable"] = store_->storageAvailable();
-  document["uptimeMs"] = lil::timing::signedUsToMs(esp_timer_get_time());
-  document["freeHeap"] = ESP.getFreeHeap();
-  JsonObject memory = document["memory"].to<JsonObject>();
-  constexpr uint32_t internalCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-  constexpr uint32_t externalCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-  memory["internalFreeBytes"] = heap_caps_get_free_size(internalCaps);
-  memory["internalMinimumFreeBytes"] = heap_caps_get_minimum_free_size(internalCaps);
-  memory["internalLargestBlockBytes"] = heap_caps_get_largest_free_block(internalCaps);
-  memory["psramFreeBytes"] = heap_caps_get_free_size(externalCaps);
-  memory["psramLargestBlockBytes"] = heap_caps_get_largest_free_block(externalCaps);
-  JsonObject wifi = document["wifi"].to<JsonObject>();
-  wifi["connected"] = wifi_->stationConnected();
-  wifi["ssid"] = wifi_->stationSsid();
-  wifi["ip"] = wifi_->stationIp();
-  wifi["apActive"] = wifi_->setupPortalActive();
-  wifi["apIp"] = wifi_->accessPointIp();
-  wifi["apSsid"] = wifi_->accessPointSsid();
-  wifi["channel"] = wifi_->channel();
-  wifi["hostname"] = "w-charger";
-
-  JsonObject espnow = document["espnow"].to<JsonObject>();
-  espnow["received"] = gateway_->receivedPackets();
-  espnow["invalid"] = gateway_->invalidPackets();
-  espnow["dropped"] = gateway_->droppedPackets();
-  espnow["persistenceDrops"] = gateway_->persistenceDrops();
-  espnow["peerFailures"] = gateway_->peerFailures();
-  espnow["replyBusyDrops"] = gateway_->replyBusyDrops();
-  espnow["replyMacFailures"] = gateway_->replyMacFailures();
-  JsonObject cloud = document["cloud"].to<JsonObject>();
-  cloud["lastHttpStatus"] = thingSpeak_->lastHttpStatus();
-  cloud["lastEntryId"] = thingSpeak_->lastEntryId();
-  cloud["lastUploadFailed"] = thingSpeak_->lastUploadFailed();
-  cloud["successfulUploads"] = thingSpeak_->successfulUploads();
-  cloud["failedUploads"] = thingSpeak_->failedUploads();
-  cloud["lastAttemptAgeMs"] = thingSpeak_->lastAttemptAgeMs();
-  cloud["lastSuccessAgeMs"] = thingSpeak_->lastSuccessAgeMs();
-  cloud["droppedJobs"] = thingSpeak_->droppedJobs();
-
   // WebServer handlers are serialized; allocate the view snapshot buffer lazily
-  // in PSRAM (with internal-RAM fallback) to keep 7.8 KiB out of internal DRAM.
+  // in PSRAM (with internal-RAM fallback) to keep the sensor array out of internal DRAM.
   if (sensorViews_ == nullptr) {
     void* raw = heap_caps_malloc(kMaxSensors * sizeof(SensorView),
                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1024,225 +1278,105 @@ void WebPortal::sendJsonStatus() {
     }
     sensorViews_ = new (raw) SensorView[kMaxSensors]();
   }
-  const size_t count = registry_->views(sensorViews_, kMaxSensors);
-  const uint64_t snapshotMs = lil::timing::signedUsToMs(esp_timer_get_time());
-  auto* history = registry_->normalHistory();
-  size_t provisionedCount = 0;
-  size_t pendingCount = 0;
-  size_t uploadEnabledCount = 0;
-  JsonArray sensors = document["sensors"].to<JsonArray>();
-  for (size_t i = 0; i < count; ++i) {
-    const SensorView& view = sensorViews_[i];
-    const bool batteryProtection =
-        (view.runtime.telemetry.flags & lil::protocol::kBatteryProtectionActive) != 0;
-    const bool recordingActive = (view.runtime.hasRecordingStatus &&
-        view.runtime.recording.state == lil::recording::State::Recording) ||
-        (view.runtime.hasTelemetry &&
-         lil::protocol::isLiveSensor(view.runtime.telemetry.sensorType) &&
-         (view.runtime.telemetry.operatingMode == lil::protocol::SensorOperatingMode::kContinuousMotion ||
-          view.runtime.telemetry.operatingMode == lil::protocol::SensorOperatingMode::kContinuousPrecision));
-    const bool periodicPrecision =
-        (view.runtime.telemetry.sensorType == lil::protocol::EnvironmentalSensorType::kLsm6dsox ||
-         view.runtime.telemetry.sensorType == lil::protocol::EnvironmentalSensorType::kTmp117) &&
-        !recordingActive;
-    const uint64_t ageMs = (view.runtime.hasTelemetry &&
-                            snapshotMs >= view.runtime.lastSeenMonotonicMs)
-                               ? snapshotMs - view.runtime.lastSeenMonotonicMs
-                               : 0;
-    const uint32_t onlineLimitMs =
-        batteryProtection ? 26UL * 60UL * 60UL * 1000UL :
-        lil::protocol::isLiveSensor(view.runtime.telemetry.sensorType) && !periodicPrecision ? 15000UL :
-        max(view.config.sleepSeconds < 60 ? 5000UL : 120000UL, view.config.sleepSeconds * 3000UL);
-    JsonObject item = sensors.add<JsonObject>();
-    item["mac"] = SensorRegistry::formatMac(view.config.mac);
-    item["name"] = view.config.name;
-    uint32_t historyRevision = 0;
-    if(history){
-      const auto info=history->info(view.config.mac);
-      historyRevision = info.revision;
-      item["normalHistory"] = !recordingActive &&
-          view.config.environmentalSensorType != lil::protocol::EnvironmentalSensorType::kMax30102 &&
-          view.runtime.telemetry.sensorType != lil::protocol::EnvironmentalSensorType::kMax30102;
-      JsonObject retention=item["history"].to<JsonObject>();
-      retention["points"]=info.points;retention["durablePoints"]=info.durablePoints;
-      retention["pendingPoints"]=info.pendingPoints;retention["capacityPoints"]=info.capacityPoints;
-      retention["oldest"]=info.oldest;retention["newest"]=info.newest;
-      retention["intervalSeconds"]=info.intervalSeconds;retention["writeFailed"]=info.writeFailed;
-      retention["dropped"]=info.dropped;retention["available"]=info.available;
-    }
-    item["sleepSeconds"] = view.config.sleepSeconds;
-    item["revision"] = view.config.revision;
-    item["provisioned"] = view.config.provisioned;
-    item["profileSlot"] = view.config.thingSpeakProfileSlot;
-    item["channelId"] = view.config.thingSpeakChannelId;
-    item["uploadEnabled"] = view.config.cloudUploadEnabled;
-    item["writeKeySet"] = view.config.thingSpeakWriteKey[0] != '\0';
-    item["temperatureField"] = view.config.thingSpeakFields.temperature;
-    item["humidityField"] = view.config.thingSpeakFields.humidity;
-    item["pressureField"] = view.config.thingSpeakFields.pressure;
-    item["iaqField"] = view.config.thingSpeakFields.iaq;
-    item["batteryField"] = view.config.thingSpeakFields.battery;
-    item["gasResistanceField"] =
-        view.config.thingSpeakFields.gasResistance;
-    item["configuredSensorType"] =
-        static_cast<uint8_t>(view.config.environmentalSensorType);
-    item["configPending"] = !commissioningConfirmed(view.config, view.runtime);
-    item["resetPending"] = (view.config.pendingFlags & lil::protocol::kFactoryReset) != 0;
-    item["sensorType"] =
-        static_cast<uint8_t>(view.runtime.telemetry.sensorType);
-    item["temperatureOffsetC"] = view.config.temperatureOffsetC;
-    item["batteryCalibrationFactor"] =
-        view.config.batteryCalibrationFactor;
-    item["seen"] = view.runtime.hasTelemetry;
-    item["restored"] = view.runtime.hasPersistedTelemetry;
-    item["online"] = view.runtime.hasTelemetry && ageMs <= onlineLimitMs;
-    item["ageMs"] = ageMs;
-    item["rssi"] = view.runtime.stationRssi;
-    item["sensorTxPowerDbm"] =
-        static_cast<float>(view.runtime.sensorTxPowerQuarterDbm) / 4.0F;
-    const auto& timing = view.runtime.telemetry.live;
-    item["timingKnown"] = view.runtime.hasTelemetry &&
-                          (timing.flags & lil::protocol::kLiveTimingKnown) != 0;
-    item["acquisitionAgeMs"] =
-        (!view.runtime.hasTelemetry || timing.acquisitionAgeMs == UINT16_MAX)
-            ? -1
-            : int64_t(timing.acquisitionAgeMs) + int64_t(ageMs);
-    item["estimateAgeMs"] =
-        (!view.runtime.hasTelemetry || timing.estimateAgeMs == UINT16_MAX)
-            ? -1
-            : int64_t(timing.estimateAgeMs) + int64_t(ageMs);
-    // Materialize packed wire fields before ArduinoJson binds its argument.
-    item["measurementWindowMs"] = uint16_t(timing.windowMs);
-    item["warmupMs"] = uint16_t(timing.warmupMs);
-    item["processingMs"] = uint16_t(timing.processingMs);
-    item["receivedIntervalMs"] = view.runtime.receivedIntervalMs;
-    if (view.runtime.hasRecordingStatus && !batteryProtection) {
-      const auto& recording = view.runtime.recording;
-      auto r = item["recording"].to<JsonObject>();
-      r["state"] = static_cast<uint8_t>(recording.state);
-      r["pending"] = uint32_t(recording.pending); r["capacity"] = uint32_t(recording.capacity);
-      r["elapsedMs"] = uint32_t(recording.elapsedMs); r["dropped"] = uint32_t(recording.dropped);
-      char session[17]; snprintf(session, sizeof(session), "%016llx", static_cast<unsigned long long>(recording.session));
-      r["session"] = session;
-    }
-    const auto& pulse = view.runtime.telemetry.pulse;
-    item["heartRate"] = (view.runtime.telemetry.capabilities & lil::protocol::kHeartRate) ? pulse.beatsPerMinute : 0;
-    item["red"] = uint32_t(pulse.red); item["infrared"] = uint32_t(pulse.infrared);
-    item["pulseQuality"] = pulse.quality; item["pulseStatus"] = pulse.status;
-    item["live"] = !batteryProtection && lil::protocol::isLiveSensor(view.runtime.telemetry.sensorType);
-    item["batteryProtection"] = batteryProtection;
-    item["liveRevision"] = view.runtime.receivedPackets;
-    item["normalSampling"] = periodicPrecision;
-    item["reportIntervalMs"] = batteryProtection ? 86400000UL : lil::protocol::isLiveSensor(view.runtime.telemetry.sensorType) && !periodicPrecision ?
-        (view.runtime.telemetry.sensorType == lil::protocol::EnvironmentalSensorType::kLsm6dsox && recordingActive ?
-            lil::timing::imuRecordingIntervalMs(view.runtime.recording.elapsedMs) :
-            lil::protocol::liveReportIntervalMs(view.runtime.telemetry.sensorType)) : view.config.sleepSeconds * 1000;
-    const auto& motion = view.runtime.telemetry.motion;
-    auto reference = item["motionReference"].to<JsonObject>();
-    reference["enabled"] = view.motionReference.enabled;
-    const char* accelerationKeys[] = {"ax", "ay", "az"};
-    const char* angularKeys[] = {"gx", "gy", "gz"};
-    for (size_t axis = 0; axis < 3; ++axis) {
-      item[accelerationKeys[axis]] = float(motion.accelerationG[axis]);
-      item[angularKeys[axis]] = float(motion.angularRateDps[axis]);
-      reference[accelerationKeys[axis]] = view.motionReference.accelerationG[axis];
-      reference[angularKeys[axis]] = view.motionReference.angularRateDps[axis];
-    }
-    item["peakAcceleration"] = float(motion.peakAccelerationG);
-    item["peakAngularRate"] = float(motion.peakAngularRateDps);
-    item["motionSamples"] = uint16_t(motion.sampleCount);
-    item["motionOverrun"] = motion.fifoOverrun != 0;
-    item["temperature"] = float(view.runtime.telemetry.temperatureC);
-    item["humidity"] = float(view.runtime.telemetry.humidityPercent);
-    item["pressure"] = float(view.runtime.telemetry.pressureHpa);
-    item["iaq"] = float(view.runtime.telemetry.iaq);
-    item["iaqAccuracy"] = view.runtime.telemetry.iaqAccuracy;
-    item["iaqCalibrationPhase"] = static_cast<uint8_t>(
-        view.runtime.telemetry.iaqCalibrationPhase);
-    item["iaqCalibrationElapsedMinutes"] =
-        uint16_t(view.runtime.telemetry.iaqCalibrationElapsedMinutes);
-    item["iaqCalibrationRemainingMinutes"] =
-        uint16_t(view.runtime.telemetry.iaqCalibrationRemainingMinutes);
-    item["bme680QuickStartComplete"] =
-        view.config.bme680QuickStartComplete;
-    item["gasResistanceOhms"] =
-        float(view.runtime.telemetry.gasResistanceOhms);
-    if (view.runtime.telemetry.capabilities & lil::protocol::kSpectral) {
-      JsonArray sp = item["spectral"].to<JsonArray>();
-      for (size_t ch = 0; ch < 10; ++ch) {
-        sp.add(uint16_t(view.runtime.telemetry.extended.spectral.channels[ch]));
-      }
-      item["spectralGain"] = uint8_t(view.runtime.telemetry.extended.spectral.gainCode);
-      item["spectralIntMs"] = uint16_t(view.runtime.telemetry.extended.spectral.integrationMs);
-      item["spectralStatus"] = uint8_t(view.runtime.telemetry.extended.spectral.status);
-    }
-    if (view.runtime.telemetry.capabilities & lil::protocol::kDistance) {
-      item["distanceMm"] = uint16_t(view.runtime.telemetry.extended.distance.distanceMm);
-      item["signalRateKcps"] = uint16_t(view.runtime.telemetry.extended.distance.signalRateKcps);
-      item["ambientRateKcps"] = uint16_t(view.runtime.telemetry.extended.distance.ambientRateKcps);
-      item["rangeStatus"] = uint8_t(view.runtime.telemetry.extended.distance.rangeStatus);
-      item["distanceMode"] = uint8_t(view.runtime.telemetry.extended.distance.mode);
-    } else if (view.runtime.telemetry.sensorType ==
-               lil::protocol::EnvironmentalSensorType::kVl53l1x) {
-      item["rangeStatus"] = uint8_t(view.runtime.telemetry.extended.distance.rangeStatus);
-    }
-    if (view.runtime.telemetry.capabilities & lil::protocol::kAirQualityGas) {
-      item["eco2"] = uint16_t(view.runtime.telemetry.extended.airQuality.eco2Ppm);
-      item["tvoc"] = uint16_t(view.runtime.telemetry.extended.airQuality.tvocPpb);
-      item["ccsRawCurrent"] = uint8_t(view.runtime.telemetry.extended.airQuality.rawCurrentUa);
-      item["ccsRawAdc"] = uint16_t(view.runtime.telemetry.extended.airQuality.rawAdc);
-      item["ccsStatus"] = uint8_t(view.runtime.telemetry.extended.airQuality.status);
-      item["ccsError"] = uint8_t(view.runtime.telemetry.extended.airQuality.errorId);
-    } else if (view.runtime.telemetry.sensorType ==
-               lil::protocol::EnvironmentalSensorType::kCcs811) {
-      item["ccsStatus"] = uint8_t(view.runtime.telemetry.extended.airQuality.status);
-      item["ccsError"] = uint8_t(view.runtime.telemetry.extended.airQuality.errorId);
-    }
-    item["capabilities"] = uint16_t(view.runtime.telemetry.capabilities);
-    item["telemetryFlags"] = uint16_t(view.runtime.telemetry.flags);
-    item["batteryMv"] = uint16_t(view.runtime.telemetry.batteryMillivolts);
-    item["pcbVersion"] = view.runtime.telemetry.pcbVersion;
-    item["operatingMode"] = static_cast<uint8_t>(
-        (view.runtime.hasTelemetry || view.runtime.hasPersistedTelemetry)
-            ? view.runtime.telemetry.operatingMode
-            : lil::protocol::SensorOperatingMode::kUnknown);
-    item["appliedRevision"] = uint32_t(view.runtime.telemetry.appliedConfigRevision);
-    item["historyRevision"] = history ? historyRevision : registry_->historyRevision(view.config.mac);
-    if (view.config.provisioned) {
-      ++provisionedCount;
-      if (view.config.cloudUploadEnabled) {
-        ++uploadEnabledCount;
-      }
-    } else {
-      ++pendingCount;
-    }
+  auto* chunkBuf = static_cast<char*>(heap_caps_malloc(
+      StatusChunkWriter::kBufBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!chunkBuf) {
+    chunkBuf = static_cast<char*>(
+        heap_caps_malloc(StatusChunkWriter::kBufBytes, MALLOC_CAP_8BIT));
   }
-  cloud["configuredSensors"] = provisionedCount;
-  cloud["pendingSensors"] = pendingCount;
-  cloud["uploadEnabledSensors"] = uploadEnabledCount;
-
-  if (document.overflowed()) {
+  if (!chunkBuf) {
     sendNoCache(server_);
     server_.send(503, "application/json",
                  "{\"success\":false,\"message\":\"Status memory temporarily unavailable\"}");
     return;
   }
+
+  const size_t count = registry_->views(sensorViews_, kMaxSensors);
+  const uint64_t snapshotMs = lil::timing::signedUsToMs(esp_timer_get_time());
+  size_t provisionedCount = 0;
+  size_t pendingCount = 0;
+  size_t uploadEnabledCount = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if (sensorViews_[i].config.provisioned) {
+      ++provisionedCount;
+      if (sensorViews_[i].config.cloudUploadEnabled) ++uploadEnabledCount;
+    } else {
+      ++pendingCount;
+    }
+  }
+
   sendNoCache(server_);
-  sendStreamedJsonDocument(server_, document);
+  StatusChunkWriter w(server_, chunkBuf, StatusChunkWriter::kBufBytes);
+  w.openObj();
+  w.kvU32("capacity", kMaxSensors);
+  w.kvBool("storageAvailable", store_->storageAvailable());
+  w.kvU64("uptimeMs", snapshotMs);
+  w.kvU32("freeHeap", ESP.getFreeHeap());
+
+  constexpr uint32_t internalCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  constexpr uint32_t externalCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  multi_heap_info_t heap;
+  heap_caps_get_info(&heap, internalCaps);
+  w.openObj("memory");
+  w.kvU32("internalFreeBytes", heap.total_free_bytes);
+  w.kvU32("internalMinimumFreeBytes", heap.minimum_free_bytes);
+  w.kvU32("internalLargestBlockBytes", heap.largest_free_block);
+  heap_caps_get_info(&heap, externalCaps);
+  w.kvU32("psramFreeBytes", heap.total_free_bytes);
+  w.kvU32("psramLargestBlockBytes", heap.largest_free_block);
+  w.closeObj();
+
+  const String stationSsid = wifi_->stationSsid();
+  const String stationIp = wifi_->stationIp();
+  const String apIp = wifi_->accessPointIp();
+  w.openObj("wifi");
+  w.kvBool("connected", wifi_->stationConnected());
+  w.kvStr("ssid", stationSsid.c_str());
+  w.kvStr("ip", stationIp.c_str());
+  w.kvBool("apActive", wifi_->setupPortalActive());
+  w.kvStr("apIp", apIp.c_str());
+  w.kvStr("apSsid", wifi_->accessPointSsid());
+  w.kvU32("channel", wifi_->channel());
+  w.kvStr("hostname", "w-charger");
+  w.closeObj();
+
+  w.openObj("espnow");
+  w.kvU32("received", gateway_->receivedPackets());
+  w.kvU32("invalid", gateway_->invalidPackets());
+  w.kvU32("dropped", gateway_->droppedPackets());
+  w.kvU32("persistenceDrops", gateway_->persistenceDrops());
+  w.kvU32("peerFailures", gateway_->peerFailures());
+  w.kvU32("replyBusyDrops", gateway_->replyBusyDrops());
+  w.kvU32("replyMacFailures", gateway_->replyMacFailures());
+  w.closeObj();
+
+  w.openObj("cloud");
+  w.kvI32("lastHttpStatus", thingSpeak_->lastHttpStatus());
+  w.kvI32("lastEntryId", thingSpeak_->lastEntryId());
+  w.kvBool("lastUploadFailed", thingSpeak_->lastUploadFailed());
+  w.kvU32("successfulUploads", thingSpeak_->successfulUploads());
+  w.kvU32("failedUploads", thingSpeak_->failedUploads());
+  w.kvU64("lastAttemptAgeMs", thingSpeak_->lastAttemptAgeMs());
+  w.kvU64("lastSuccessAgeMs", thingSpeak_->lastSuccessAgeMs());
+  w.kvU32("droppedJobs", thingSpeak_->droppedJobs());
+  w.kvU32("configuredSensors", provisionedCount);
+  w.kvU32("pendingSensors", pendingCount);
+  w.kvU32("uploadEnabledSensors", uploadEnabledCount);
+  w.closeObj();
+
+  w.openArr("sensors");
+  for (size_t i = 0; i < count && !w.failed(); ++i) {
+    appendSensorStatus(w, sensorViews_[i], snapshotMs, *registry_);
+  }
+  w.closeArr();
+  w.closeObj();
+  w.finish();
+  heap_caps_free(chunkBuf);
 }
 
-
-namespace {
-uint64_t recordingSession(const String& text) {
-  if (text.length() != 16) return 0;
-  for (size_t i = 0; i < text.length(); ++i) if (!isxdigit(static_cast<unsigned char>(text[i]))) return 0;
-  return strtoull(text.c_str(), nullptr, 16);
-}
-
-}
 void WebPortal::sendRecordings() {
-  uint8_t mac[6]{}; SensorConfig config{};
-  if (!SensorRegistry::parseMac(server_.arg("mac"), mac) || !registry_->findConfig(mac, config)) {
+  uint8_t mac[6];
+  if (!SensorRegistry::parseMac(webArg(server_, "mac"), mac) || !registry_->contains(mac)) {
     sendJsonResult(false, "Sensor not found"); return;
   }
   JsonDocument doc(psramJsonAllocator()); doc["freeBytes"] = recordingArchive.freeBytes();
@@ -1252,492 +1386,152 @@ void WebPortal::sendRecordings() {
   sendNoCache(server_);
   sendStreamedJsonDocument(server_, doc);
 }
+template <class Append>
+static void sendPointPage(WebServer& server, const JsonDocument& header, size_t count,
+                          Append append) {
+  constexpr int external = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  constexpr int internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  size_t capacity = 16384, threshold = 11680;  // Eight TCP segments.
+  auto* buffer = static_cast<char*>(heap_caps_malloc(capacity, external));
+  if (!buffer) {
+    capacity = 4096;
+    threshold = 2920;
+    buffer = static_cast<char*>(heap_caps_malloc(capacity, internal));
+  }
+  sendNoCache(server);
+  bool started = false;
+  auto flush = [&](const char* bytes, size_t length) {
+#ifdef ESP_PLATFORM
+    (void)esp_task_wdt_reset();
+#endif
+    if (!server.client().connected()) return false;
+    if (!started) {
+      server.client().setNoDelay(true);
+      server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+      server.send(200, "application/json", "");
+      started = true;
+    }
+    server.sendContent(bytes, length);
+    return true;
+  };
+  const bool ok = buffer && writePointPage(header, count, buffer, capacity, threshold, append, flush);
+  heap_caps_free(buffer);
+  if (!started) {
+    server.send(503, "application/json", "{\"success\":false,\"message\":\"Page buffer unavailable\"}");
+    return;
+  }
+  if (!ok) server.client().stop();
+  else if (server.client().connected()) server.sendContent("");
+  server.setContentLength(CONTENT_LENGTH_NOT_SET);
+}
+
 void WebPortal::sendRecording() {
-  uint8_t mac[6]{}; SensorConfig config{};
-  const uint64_t session = recordingSession(server_.arg("session"));
-  if (!session || !SensorRegistry::parseMac(server_.arg("mac"), mac) || !registry_->findConfig(mac, config)) {
+  uint8_t mac[6];
+  const uint64_t session = recordingSession(webArg(server_, "session"));
+  if (!session || !SensorRegistry::parseMac(webArg(server_, "mac"), mac) || !registry_->contains(mac)) {
     sendJsonResult(false, "Invalid recording"); return;
   }
   uint32_t requestedCapacity = 128;
   if (!readUnsignedArgument(server_, "limit", requestedCapacity, 1, 512, true)) {
     sendJsonResult(false, "Invalid recording page size"); return;
   }
-  size_t capacity = requestedCapacity;
-  auto* records = static_cast<lil::recording::Record*>(heap_caps_calloc(
-      capacity, sizeof(lil::recording::Record), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!records) {
-    capacity = min(capacity, size_t(128));
-    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >
-        capacity * sizeof(lil::recording::Record) + 96U * 1024U)
-      records = static_cast<lil::recording::Record*>(heap_caps_calloc(
-          capacity, sizeof(lil::recording::Record), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  }
-  if (!records) { sendJsonResult(false, "Recording buffer unavailable"); return; }
   uint32_t offset = 0, fromMs = UINT32_MAX;
   if (!readUnsignedArgument(server_, "offset", offset, 0, UINT32_MAX, true) ||
       !readUnsignedArgument(server_, "fromMs", fromMs, 0, UINT32_MAX, true)) {
-    heap_caps_free(records); sendJsonResult(false, "Invalid recording cursor"); return;
+    sendJsonResult(false, "Invalid recording cursor"); return;
   }
+  size_t capacity = requestedCapacity;
+  const size_t fallbackCapacity = min(capacity, size_t(128));
+  bool usedFallback = false;
+  auto* records = static_cast<lil::recording::Record*>(
+      allocatePsramOrGuardedInternal(capacity * sizeof(lil::recording::Record),
+                                     fallbackCapacity * sizeof(lil::recording::Record),
+                                     &usedFallback));
+  if (usedFallback) capacity = fallbackCapacity;
+  if (!records) { sendJsonResult(false, "Recording buffer unavailable"); return; }
   RecordingInfo info{};
   const size_t count = recordingArchive.read(mac, session, offset, records, capacity, info, fromMs);
   if (!info.session) { heap_caps_free(records); sendJsonResult(false, "Recording not found"); return; }
   if (info.readError) { heap_caps_free(records); sendJsonResult(false, "Stored recording could not be read. Retry before exporting."); return; }
   JsonDocument metadata; recordingInfoJson(metadata.to<JsonObject>(), info);
   metadata["nextOffset"] = offset;
-  if (metadata.overflowed()) { heap_caps_free(records); sendJsonResult(false, "Recording metadata unavailable"); return; }
-  String opening; serializeJson(metadata, opening);
-  if (opening.length() <= 1) { heap_caps_free(records); sendJsonResult(false, "Recording metadata unavailable"); return; }
-  opening.remove(opening.length()-1);
-  opening += ",\"points\":[";
-  size_t chunkCap = 16384;
-  size_t chunkFlush = 11680;  // 8 * 1460-byte TCP MSS.
-  char* cb = static_cast<char*>(
-      heap_caps_malloc(chunkCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!cb) {
-    chunkCap = 4096;
-    chunkFlush = 2920;
-    cb = static_cast<char*>(
-        heap_caps_malloc(chunkCap, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  }
-  if (!cb) {
-    heap_caps_free(records);
-    sendJsonResult(false, "Recording response buffer unavailable");
-    return;
-  }
-  sendNoCache(server_); server_.client().setNoDelay(true); server_.setContentLength(CONTENT_LENGTH_UNKNOWN); server_.send(200, "application/json", "");
-  server_.sendContent(opening);
-  size_t clen = 0;
-  cb[0] = '\0';
-  for (size_t i = 0; i < count; ++i) {
-    const size_t savedLen = clen;
-    bool appended = (!i || appendRawChar(cb, chunkCap, clen, ',')) &&
-                    appendRecordingPointJson(cb, chunkCap, clen, records[i]);
-    if (!appended && savedLen > 0) {
-#ifdef ESP_PLATFORM
-      (void)esp_task_wdt_reset();
-#endif
-      if (!server_.client().connected()) {
-        heap_caps_free(cb);
-        heap_caps_free(records);
-        server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-        return;
-      }
-      server_.sendContent(cb, savedLen);
-      clen = 0;
-      cb[0] = '\0';
-      appended = (!i || appendRawChar(cb, chunkCap, clen, ',')) &&
-                 appendRecordingPointJson(cb, chunkCap, clen, records[i]);
-    }
-    if (!appended) {
-      heap_caps_free(cb);
-      heap_caps_free(records);
-      server_.client().stop();
-      server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-      return;
-    }
-    if (clen >= chunkFlush) {
-#ifdef ESP_PLATFORM
-      (void)esp_task_wdt_reset();
-#endif
-      if (!server_.client().connected()) {
-        heap_caps_free(cb);
-        heap_caps_free(records);
-        server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-        return;
-      }
-      server_.sendContent(cb, clen);
-      clen = 0;
-      cb[0] = '\0';
-    }
-  }
+  sendPointPage(server_, metadata, count, [records](char* dst, size_t cap, size_t& used, size_t i) {
+    return appendRecordingPointJson(dst, cap, used, records[i]);
+  });
   heap_caps_free(records);
-  if (!appendLit(cb, chunkCap, clen, "]}")) {
-    heap_caps_free(cb);
-    server_.client().stop();
-    server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-    return;
-  }
-  if (server_.client().connected()) {
-    server_.sendContent(cb, clen);
-    server_.sendContent("");
-  }
-  heap_caps_free(cb);
-  server_.setContentLength(CONTENT_LENGTH_NOT_SET);
 }
 void WebPortal::deleteRecording() {
-  uint8_t mac[6]{}; SensorView view{};
-  const uint64_t session = recordingSession(server_.arg("session"));
-  if (!session || !SensorRegistry::parseMac(server_.arg("mac"), mac) || !registry_->findView(mac, view)) {
+  uint8_t mac[6];
+  uint64_t pending;
+  const uint64_t session = recordingSession(webArg(server_, "session"));
+  if (!session || !SensorRegistry::parseMac(webArg(server_, "mac"), mac) ||
+      !registry_->pendingRecordingSession(mac, pending)) {
     sendJsonResult(false, "Invalid recording"); return;
   }
   // A partial session still being replayed cannot be removed underneath ACKs.
-  if (view.runtime.hasRecordingStatus && view.runtime.recording.session == session &&
-      view.runtime.recording.pending) { sendJsonResult(false, "Wait for synchronization or start a replacement recording on the sensor"); return; }
+  if (pending == session) {
+    sendJsonResult(false, "Wait for synchronization or start a replacement recording on the sensor");
+    return;
+  }
   const bool removed = recordingArchive.remove(mac, session);
   sendJsonResult(removed, removed ? "Recording deleted" : "Recording could not be deleted");
 }
 
 void WebPortal::setMotionReference() {
-  uint8_t mac[6]{};
-  const bool clear = server_.arg("clear") == "1";
-  const bool saved = SensorRegistry::parseMac(server_.arg("mac"), mac) && registry_->setMotionReference(mac, clear);
+  uint8_t mac[6];
+  const bool clear = webArg(server_, "clear") == "1";
+  const bool saved = SensorRegistry::parseMac(webArg(server_, "mac"), mac) && registry_->setMotionReference(mac, clear);
   sendJsonResult(saved, saved ? (clear ? "Motion reference cleared." : "All six axes are now relative to this resting position.") :
       "Could not set the reference. Keep the sensor still on the table and wait for a fresh motion reading.");
 }
 
 void WebPortal::sendJsonHistory() {
-  uint32_t afterMs = 0, since = 0;
-  if (!readUnsignedArgument(server_, "afterMs", afterMs, 0, UINT32_MAX, true) ||
-      !readUnsignedArgument(server_, "since", since, 0, UINT32_MAX, true)) {
+  uint32_t afterMs = 0;
+  if (!readUnsignedArgument(server_, "afterMs", afterMs, 0, UINT32_MAX, true)) {
     sendJsonResult(false, "Invalid history cursor"); return;
   }
   uint8_t mac[6]{};
-  if (!SensorRegistry::parseMac(server_.arg("mac"), mac)) {
+  if (!SensorRegistry::parseMac(webArg(server_, "mac"), mac)) {
     sendJsonResult(false, "Invalid sensor MAC address");
     return;
   }
-  SensorConfig config{};
-  if (!registry_->findConfig(mac, config)) {
+  HistorySource source;
+  if (!registry_->historySource(mac, source)) {
     sendJsonResult(false, "Sensor not found");
     return;
   }
-
-  SensorView liveView{};
-  const bool hasLiveView = registry_->findView(mac, liveView);
-  const bool isMax30102 =
-      config.environmentalSensorType == lil::protocol::EnvironmentalSensorType::kMax30102 ||
-      (hasLiveView &&
-       liveView.runtime.telemetry.sensorType == lil::protocol::EnvironmentalSensorType::kMax30102);
-  if (registry_->normalHistory() && server_.arg("source") != "live" && !isMax30102) {
-    sendPagedHistory(mac); return;
-  }
-  if (server_.arg("source") == "live" || isMax30102 ||
-      (hasLiveView && lil::protocol::isLiveSensor(liveView.runtime.telemetry.sensorType) &&
-       !(liveView.runtime.telemetry.flags & lil::protocol::kBatteryProtectionActive))) {
-    const auto liveType =
-        (hasLiveView && lil::protocol::isLiveSensor(liveView.runtime.telemetry.sensorType))
-            ? liveView.runtime.telemetry.sensorType
-            : (lil::protocol::isLiveSensor(config.environmentalSensorType)
-                   ? config.environmentalSensorType
-                   : lil::protocol::EnvironmentalSensorType::kMax30102);
-    const size_t liveCapacity = 60000 / lil::protocol::liveHistoryIntervalMs(liveType) + 1;
-    auto* samples = static_cast<LiveSample*>(heap_caps_malloc(liveCapacity * sizeof(LiveSample), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!samples && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > liveCapacity * sizeof(LiveSample) + 96U * 1024U)
-      samples = static_cast<LiveSample*>(heap_caps_malloc(liveCapacity * sizeof(LiveSample), MALLOC_CAP_8BIT));
-    if (!samples) { sendJsonResult(false, "Live history is temporarily unavailable"); return; }
-    const uint32_t* cursor = server_.hasArg("afterMs") ? &afterMs : nullptr;
-    const size_t count = registry_->liveHistory(mac, samples, liveCapacity, cursor);
-    const uint32_t now = millis();
-    if (server_.arg("format") == "bin-v1") {
-      BinaryLiveHeader hdr{
-          0x31424357UL, 1U, static_cast<uint16_t>(sizeof(BinaryLiveRecord)),
-          static_cast<uint32_t>(count),
-          static_cast<uint32_t>(lil::protocol::liveReportIntervalMs(liveType))};
-      sendNoCache(server_);
-      server_.client().setNoDelay(true);
-      server_.setContentLength(sizeof(hdr) + count * sizeof(BinaryLiveRecord));
-      server_.send(200, "application/octet-stream", "");
-      auto client = server_.client();
-      auto writeAll = [&](const uint8_t* ptr, size_t len) -> bool {
-        size_t sent = 0;
-        while (sent < len && client.connected()) {
-          const size_t n = client.write(ptr + sent, len - sent);
-          if (n == 0) {
-            client.stop();
-            return false;
-          }
-          sent += n;
-        }
-        return sent == len;
-      };
-      if (client.connected() &&
-          writeAll(reinterpret_cast<const uint8_t*>(&hdr), sizeof(hdr))) {
-        constexpr size_t kBatch = 42;  // 42 * 68 = 2856 B (~2 * 1460-byte TCP MSS).
-        std::unique_ptr<BinaryLiveRecord[]> batch(new (std::nothrow) BinaryLiveRecord[kBatch]);
-        if (batch) {
-          for (size_t offset = 0; offset < count && client.connected(); offset += kBatch) {
-#ifdef ESP_PLATFORM
-            (void)esp_task_wdt_reset();
-#endif
-            const size_t n = min(kBatch, count - offset);
-            for (size_t i = 0; i < n; ++i) {
-              packBinaryLiveRecord(batch[i], samples[offset + i].telemetry,
-                                   samples[offset + i].receivedMs, now);
-            }
-            if (!writeAll(reinterpret_cast<const uint8_t*>(batch.get()),
-                          n * sizeof(BinaryLiveRecord))) {
-              break;
-            }
-          }
-        } else {
-          for (size_t i = 0; i < count && client.connected(); ++i) {
-#ifdef ESP_PLATFORM
-            (void)esp_task_wdt_reset();
-#endif
-            BinaryLiveRecord single{};
-            packBinaryLiveRecord(single, samples[i].telemetry, samples[i].receivedMs, now);
-            if (!writeAll(reinterpret_cast<const uint8_t*>(&single), sizeof(single))) {
-              break;
-            }
-          }
-        }
-      }
-      heap_caps_free(samples);
-      server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-      return;
-    }
-    sendNoCache(server_); server_.client().setNoDelay(true); server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
-    server_.send(200, "application/json", "");
-    server_.sendContent(String("{\"live\":true,\"bucketSeconds\":") +
-        String(lil::protocol::liveReportIntervalMs(liveType) * 0.001F, 1) + ",\"points\":[");
-    constexpr size_t kChunkCap = 4096;
-    constexpr size_t kChunkFlush = 2920;  // 2 * 1460-byte TCP MSS.
-    std::unique_ptr<char[]> chunkBuf(new (std::nothrow) char[kChunkCap]);
-    if (!chunkBuf) {
-      heap_caps_free(samples);
-      server_.client().stop();
-      server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-      return;
-    }
-    char* cb = chunkBuf.get();
-    size_t clen = 0;
-    cb[0] = '\0';
-    for (size_t i = 0; i < count; ++i) {
-      const auto& sample = samples[i];
-      const auto& t = sample.telemetry;
-      const uint32_t ageMs = static_cast<uint32_t>(now - sample.receivedMs);
-      const bool timed = (t.live.flags & lil::protocol::kLiveTimingKnown) != 0;
-      const uint32_t measAge = ageMs + (timed && t.live.acquisitionAgeMs != UINT16_MAX ? t.live.acquisitionAgeMs : 0U);
-      const uint32_t estAge = ageMs + (timed && t.live.estimateAgeMs != UINT16_MAX ? t.live.estimateAgeMs : 0U);
-      const bool gap = t.motion.fifoOverrun || (t.live.flags & lil::protocol::kLiveGap);
-      bool ok = (!i || appendRawChar(cb, kChunkCap, clen, ',')) &&
-                appendRawStr(cb, kChunkCap, clen, "{\"id\":") &&
-                appendUnsigned(cb, kChunkCap, clen, sample.receivedMs) &&
-                appendRawStr(cb, kChunkCap, clen, ",\"sensorType\":") &&
-                appendUnsigned(cb, kChunkCap, clen, static_cast<uint8_t>(t.sensorType)) &&
-                appendRawStr(cb, kChunkCap, clen, ",\"ageMs\":") &&
-                appendUnsigned(cb, kChunkCap, clen, ageMs) &&
-                appendRawStr(cb, kChunkCap, clen, ",\"measurementAgeMs\":") &&
-                appendUnsigned(cb, kChunkCap, clen, measAge) &&
-                appendRawStr(cb, kChunkCap, clen, ",\"windowMs\":") &&
-                appendUnsigned(cb, kChunkCap, clen, uint16_t(t.live.windowMs)) &&
-                appendRawStr(cb, kChunkCap, clen, ",\"estimateAgeMs\":") &&
-                appendUnsigned(cb, kChunkCap, clen, estAge) &&
-                appendRawStr(cb, kChunkCap, clen, gap ? ",\"gap\":true" : ",\"gap\":false");
-      if (ok && timed && t.live.count <= lil::protocol::kOpticalBatchSize) {
-        ok = appendRawStr(cb, kChunkCap, clen, ",\"wave\":[");
-        for (uint8_t j = 0; ok && j < t.live.count; ++j) {
-          ok = (!j || appendRawChar(cb, kChunkCap, clen, ',')) &&
-               appendRawStr(cb, kChunkCap, clen, "{\"ageMs\":") &&
-               appendUnsigned(cb, kChunkCap, clen, ageMs + t.live.optical[j].ageMs) &&
-               appendRawStr(cb, kChunkCap, clen, ",\"red\":") &&
-               appendUnsigned(cb, kChunkCap, clen, uint32_t(t.live.optical[j].red)) &&
-               appendRawStr(cb, kChunkCap, clen, ",\"infrared\":") &&
-               appendUnsigned(cb, kChunkCap, clen, uint32_t(t.live.optical[j].infrared)) &&
-               appendRawChar(cb, kChunkCap, clen, '}');
-        }
-        ok = ok && appendRawChar(cb, kChunkCap, clen, ']');
-      }
-      if (ok && !(t.flags & lil::protocol::kSensorReadFailed)) {
-        if ((t.capabilities & lil::protocol::kTemperature) && (!timed || (t.live.flags & lil::protocol::kLiveSampleFresh))) {
-          ok = appendRawStr(cb, kChunkCap, clen, ",\"temperature\":") &&
-               appendScaledFloat(cb, kChunkCap, clen, float(t.temperatureC), 4);
-        }
-        if (ok && (t.capabilities & lil::protocol::kMotion) && !t.motion.fifoOverrun) {
-          static constexpr const char* kAxisKeys[] = {
-              ",\"ax\":", ",\"ay\":", ",\"az\":", ",\"gx\":", ",\"gy\":", ",\"gz\":"};
-          for (int axis = 0; ok && axis < 6; ++axis) {
-            ok = appendRawStr(cb, kChunkCap, clen, kAxisKeys[axis]) &&
-                 appendScaledFloat(cb, kChunkCap, clen,
-                                   float(axis < 3 ? t.motion.accelerationG[axis] : t.motion.angularRateDps[axis - 3]),
-                                   axis < 3 ? 4 : 3);
-          }
-          ok = ok && appendRawStr(cb, kChunkCap, clen, ",\"peakAcceleration\":") &&
-               appendScaledFloat(cb, kChunkCap, clen, float(t.motion.peakAccelerationG), 4) &&
-               appendRawStr(cb, kChunkCap, clen, ",\"peakAngularRate\":") &&
-               appendScaledFloat(cb, kChunkCap, clen, float(t.motion.peakAngularRateDps), 3);
-        }
-        if (ok && (t.capabilities & lil::protocol::kOptical)) {
-          ok = appendRawStr(cb, kChunkCap, clen, ",\"red\":") &&
-               appendUnsigned(cb, kChunkCap, clen, uint32_t(t.pulse.red)) &&
-               appendRawStr(cb, kChunkCap, clen, ",\"infrared\":") &&
-               appendUnsigned(cb, kChunkCap, clen, uint32_t(t.pulse.infrared));
-        }
-        if (ok && (t.capabilities & lil::protocol::kHeartRate) && (!timed || (t.live.flags & lil::protocol::kLiveEstimateFresh))) {
-          ok = appendRawStr(cb, kChunkCap, clen, ",\"heartRate\":") &&
-               appendScaledFloat(cb, kChunkCap, clen, float(t.pulse.beatsPerMinute), 2);
-        }
-      }
-      ok = ok && appendRawStr(cb, kChunkCap, clen, t.motion.fifoOverrun ? ",\"motionOverrun\":true" : ",\"motionOverrun\":false") &&
-           appendRawStr(cb, kChunkCap, clen, ",\"pulseStatus\":") &&
-           appendUnsigned(cb, kChunkCap, clen, t.pulse.status) &&
-           appendRawStr(cb, kChunkCap, clen, ",\"quality\":") &&
-           appendUnsigned(cb, kChunkCap, clen, t.pulse.quality);
-      if (ok && (t.live.flags & lil::protocol::kMotionFeedbackPresent)) {
-        ok = appendRawStr(cb, kChunkCap, clen, ",\"steps\":") &&
-             appendUnsigned(cb, kChunkCap, clen, uint16_t(t.motionFeedback.steps)) &&
-             appendRawStr(cb, kChunkCap, clen, ",\"activeSeconds\":") &&
-             appendUnsigned(cb, kChunkCap, clen, uint16_t(t.motionFeedback.activeSeconds));
-      }
-      if (ok && (t.capabilities & lil::protocol::kBattery)) {
-        ok = appendRawStr(cb, kChunkCap, clen, ",\"battery\":") &&
-             appendScaledFloat(cb, kChunkCap, clen, t.batteryMillivolts * 0.001F, 3);
-      }
-      ok = ok && appendRawChar(cb, kChunkCap, clen, '}');
-      if (!ok) {
-        heap_caps_free(samples);
-        server_.client().stop();
-        server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-        return;
-      }
-      if (clen >= kChunkFlush) {
-#ifdef ESP_PLATFORM
-        (void)esp_task_wdt_reset();
-#endif
-        if (!server_.client().connected()) {
-          heap_caps_free(samples);
-          server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-          return;
-        }
-        server_.sendContent(cb, clen);
-        clen = 0;
-        cb[0] = '\0';
-      }
-    }
-    heap_caps_free(samples);
-    if (!appendRawStr(cb, kChunkCap, clen, "]}")) {
-      server_.client().stop();
-      server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-      return;
-    }
-    if (server_.client().connected()) {
-      server_.sendContent(cb, clen);
-      server_.sendContent("");
-    }
-    server_.setContentLength(CONTENT_LENGTH_NOT_SET);
+  using Type = lil::protocol::EnvironmentalSensorType;
+  const bool optical = source.configured == Type::kMax30102 || source.reported == Type::kMax30102;
+  const bool live = webArg(server_, "source") == "live";
+  if (registry_->normalHistory() && !live && !optical) {
+    sendPagedHistory(mac);
     return;
   }
-  sendLegacyJsonHistory(mac, since);
-}
-
-#if defined(__GNUC__) && !defined(__clang__)
-[[gnu::noinline]]
-#endif
-void WebPortal::sendLegacyJsonHistory(const uint8_t mac[6], uint32_t since) {
-  const size_t capacity = registry_->historyCapacity(mac);
-  HistorySample* samples = nullptr;
-  if (capacity > 0) {
-    samples = static_cast<HistorySample*>(heap_caps_malloc(
-        capacity * sizeof(HistorySample),
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (samples == nullptr &&
-        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >
-            capacity * sizeof(HistorySample) + 96U * 1024U) {
-      samples = static_cast<HistorySample*>(heap_caps_malloc(
-          capacity * sizeof(HistorySample), MALLOC_CAP_8BIT));
-    }
-    if (samples == nullptr) {
-      sendJsonResult(false, "History is temporarily unavailable");
-      return;
-    }
-  }
-  const size_t count = registry_->history(mac, samples, capacity);
-  const uint32_t bucketSeconds = registry_->historyBucketSeconds(mac);
-  sendNoCache(server_);
-  server_.client().setNoDelay(true);
-  server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server_.send(200, "application/json", "");
-  char openingBuf[128];
-  snprintf(openingBuf, sizeof(openingBuf),
-           "{\"mac\":\"%s\",\"bucketSeconds\":%lu,\"bucketMinutes\":%.2f,\"points\":[",
-           SensorRegistry::formatMac(mac).c_str(),
-           static_cast<unsigned long>(bucketSeconds),
-           static_cast<double>(bucketSeconds * (1.0F / 60.0F)));
-  server_.sendContent(openingBuf);
-  String chunk;
-  chunk.reserve(2048);
-  size_t emitted = 0;
-  char point[384];
-  for (size_t i = 0; i < count; ++i) {
-    const HistorySample& sample = samples[i];
-    if (sample.timestamp < since) continue;
-    size_t pos = 0;
-    const auto appendFmt = [&](const char* fmt, auto... args) {
-      if (pos >= sizeof(point)) return;
-      const int n = snprintf(point + pos, sizeof(point) - pos, fmt, args...);
-      if (n > 0) pos += min<size_t>(static_cast<size_t>(n), sizeof(point) - pos);
-    };
-    appendFmt("%s\"t\":%llu,\"sensorType\":%u,\"pcbVersion\":%u,\"iaqAccuracy\":%u",
-              emitted++ == 0 ? "{" : ",{",
-              static_cast<unsigned long long>(sample.timestamp) * 1000ULL,
-              unsigned(sample.sensorType), unsigned(sample.pcbVersion),
-              unsigned(sample.iaqAccuracy));
-    if ((sample.capabilities & lil::protocol::kMotion) != 0) {
-      appendFmt(",\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"gx\":%.3f,\"gy\":%.3f,\"gz\":%.3f"
-                ",\"peakAcceleration\":%.3f,\"peakAngularRate\":%.1f,\"motionOverrun\":%s",
-                static_cast<double>(sample.accelerationMilliG[0] * 0.001F),
-                static_cast<double>(sample.accelerationMilliG[1] * 0.001F),
-                static_cast<double>(sample.accelerationMilliG[2] * 0.001F),
-                static_cast<double>(sample.angularRateDeciDps[0] * 0.1F),
-                static_cast<double>(sample.angularRateDeciDps[1] * 0.1F),
-                static_cast<double>(sample.angularRateDeciDps[2] * 0.1F),
-                static_cast<double>(sample.peakAccelerationMilliG * 0.001F),
-                static_cast<double>(sample.peakAngularRateDeciDps * 0.1F),
-                sample.motionOverrun ? "true" : "false");
-    }
-    if ((sample.capabilities & lil::protocol::kTemperature) != 0) {
-      appendFmt(",\"temperature\":%.2f",
-                static_cast<double>(sample.temperatureCentiC * 0.01F));
-    }
-    if ((sample.capabilities & lil::protocol::kHumidity) != 0) {
-      appendFmt(",\"humidity\":%.2f",
-                static_cast<double>(sample.humidityCentiPercent * 0.01F));
-    }
-    if ((sample.capabilities & lil::protocol::kPressure) != 0) {
-      appendFmt(",\"pressure\":%.1f",
-                static_cast<double>(sample.pressureDeciHpa * 0.1F));
-    }
-    if ((sample.capabilities & lil::protocol::kIaq) != 0 &&
-        sample.iaqAccuracy > 0) {
-      appendFmt(",\"iaq\":%.1f", static_cast<double>(sample.iaqDeci * 0.1F));
-    }
-    if ((sample.capabilities & lil::protocol::kGasResistance) != 0) {
-      appendFmt(",\"gas\":%.3f",
-                static_cast<double>(sample.gasResistanceOhms * 0.001F));
-    }
-    if ((sample.capabilities & lil::protocol::kBattery) != 0) {
-      appendFmt(",\"battery\":%.3f",
-                static_cast<double>(sample.batteryMillivolts * 0.001F));
-    }
-    if (pos + 1 < sizeof(point)) {
-      point[pos++] = '}';
-      point[pos] = '\0';
-    }
-    if (chunk.length() + pos > 2048) {
-#ifdef ESP_PLATFORM
-      (void)esp_task_wdt_reset();
-#endif
-      if (!server_.client().connected()) {
-        if (samples != nullptr) heap_caps_free(samples);
-        server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-        return;
-      }
-      server_.sendContent(chunk);
-      chunk = "";
-    }
-    chunk.concat(point, pos);
-  }
-  if (server_.client().connected()) {
-    if (!chunk.isEmpty()) {
-      server_.sendContent(chunk);
-    }
-    server_.sendContent("]}");
-    server_.sendContent("");
-  }
-  server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-  if (samples != nullptr) {
+  const bool reportedLive = lil::protocol::isLiveSensor(source.reported);
+  if (live || optical || (reportedLive && !source.batteryProtection)) {
+    const auto liveType = reportedLive ? source.reported :
+        lil::protocol::isLiveSensor(source.configured) ? source.configured : Type::kMax30102;
+    const size_t liveCapacity = liveHistoryCapacity(liveType);
+    auto* samples = static_cast<LiveSample*>(
+        allocatePsramOrGuardedInternal(liveCapacity * sizeof(LiveSample)));
+    if (!samples) { sendJsonResult(false, "Live history is temporarily unavailable"); return; }
+    const uint32_t* cursor = webHasArg(server_, "afterMs") ? &afterMs : nullptr;
+    const size_t count = registry_->liveHistory(mac, samples, liveCapacity, cursor);
+    const uint32_t now = millis();
+    JsonDocument header;
+    header["live"] = true;
+    header["bucketSeconds"] = lil::protocol::liveReportIntervalMs(liveType) / 1000.0F;
+    sendPointPage(server_, header, count, [samples, now](char* cb, size_t capacity,
+                                                       size_t& clen, size_t i) {
+      const auto& sample = samples[i];
+      return appendLivePointJson(cb, capacity, clen, sample.telemetry, sample.receivedMs, now);
+    });
     heap_caps_free(samples);
+    return;
   }
+  sendNoCache(server_);
+  server_.send(503, "application/json",
+               "{\"success\":false,\"message\":\"History storage is unavailable\"}");
 }
 
 void WebPortal::sendPagedHistory(const uint8_t mac[6]) {
@@ -1753,151 +1547,89 @@ void WebPortal::sendPagedHistory(const uint8_t mac[6]) {
   if(!until)until=info.newest;
   if(!oldest)oldest=info.oldest;
   size_t capacity=requestedCapacity;
-  auto* points=static_cast<NormalHistoryPoint*>(heap_caps_calloc(capacity,sizeof(NormalHistoryPoint),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
-  if(!points){capacity=min(capacity,size_t(128));
-    if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)>capacity*sizeof(NormalHistoryPoint)+96U*1024U)
-      points=static_cast<NormalHistoryPoint*>(heap_caps_calloc(capacity,sizeof(NormalHistoryPoint),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));}
+  const size_t fallbackCapacity = min(capacity, size_t(128));
+  bool usedFallback = false;
+  auto* points = static_cast<NormalHistoryPoint*>(
+      allocatePsramOrGuardedInternal(capacity * sizeof(NormalHistoryPoint),
+                                     fallbackCapacity * sizeof(NormalHistoryPoint),
+                                     &usedFallback));
+  if (usedFallback) capacity = fallbackCapacity;
   if(!points){sendJsonResult(false,"History memory is temporarily unavailable");return;}
   bool stale=false,error=false;const size_t count=history->read(mac,after,until,oldest,points,capacity,stale,error);
   if(stale||error){heap_caps_free(points);sendJsonResult(false,stale?"History changed while loading. Retry the selected window.":"History page failed CRC validation.");return;}
-  sendNoCache(server_);server_.client().setNoDelay(true);server_.setContentLength(CONTENT_LENGTH_UNKNOWN);server_.send(200,"application/json","");
-  JsonDocument header;header["mac"]=SensorRegistry::formatMac(mac);header["paged"]=true;
+  char macText[18];
+  formatMacText(mac, macText);
+  JsonDocument header;
+  header["mac"] = macText;
+  header["paged"] = true;
   header["bucketSeconds"]=info.intervalSeconds;header["capacityPoints"]=info.capacityPoints;
   header["pointsTotal"]=info.points;header["durablePoints"]=info.durablePoints;header["pendingPoints"]=info.pendingPoints;
   header["until"]=until;header["oldest"]=oldest;header["nextAfter"]=count==capacity&&points[count-1].timestamp<until?points[count-1].timestamp:0;
-  const bool compact=server_.arg("format")=="array-v1";
+  const bool compact = webArg(server_, "format") == "array-v1";
   const uint32_t columns=compact?historyColumnMask(points,count):0;
   if(compact){header["format"]="array-v1";JsonArray fields=header["fields"].to<JsonArray>();
     for(size_t i=0;i<kHistoryColumnCount;++i)if(columns&(1UL<<i))fields.add(kHistoryColumns[i]);}
-  if(header.overflowed()){heap_caps_free(points);server_.client().stop();server_.setContentLength(CONTENT_LENGTH_NOT_SET);return;}
-  String opening;serializeJson(header,opening);
-  if(opening.length()<=1){heap_caps_free(points);server_.client().stop();server_.setContentLength(CONTENT_LENGTH_NOT_SET);return;}
-  opening.remove(opening.length()-1);opening+=",\"points\":[";server_.sendContent(opening);
-  if (compact) {
-    size_t chunkCap = 16384;
-    size_t chunkFlush = 11680;  // 8 * 1460-byte TCP MSS.
-    char* cb = static_cast<char*>(
-        heap_caps_malloc(chunkCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!cb) {
-      chunkCap = 4096;
-      chunkFlush = 2920;
-      cb = static_cast<char*>(
-          heap_caps_malloc(chunkCap, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    }
-    if (!cb) {
-      heap_caps_free(points);
-      server_.client().stop();
-      server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-      return;
-    }
-    size_t clen = 0;
-    cb[0] = '\0';
-    for (size_t i = 0; i < count; ++i) {
-      size_t savedLen = clen;
-      bool appended = (!i || appendRawChar(cb, chunkCap, clen, ',')) &&
-                      appendCompactHistoryPoint(cb, chunkCap, clen, points[i], columns);
-      if (!appended && savedLen > 0) {
-#ifdef ESP_PLATFORM
-        (void)esp_task_wdt_reset();
-#endif
-        if (!server_.client().connected()) {
-          heap_caps_free(cb);
-          heap_caps_free(points);
-          server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-          return;
-        }
-        server_.sendContent(cb, savedLen);
-        clen = 0;
-        cb[0] = '\0';
-        appended = (!i || appendRawChar(cb, chunkCap, clen, ',')) &&
-                   appendCompactHistoryPoint(cb, chunkCap, clen, points[i], columns);
-      }
-      if (!appended) {
-        heap_caps_free(cb);
-        heap_caps_free(points);
-        server_.client().stop();
-        server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-        return;
-      }
-      if (clen >= chunkFlush) {
-#ifdef ESP_PLATFORM
-        (void)esp_task_wdt_reset();
-#endif
-        if (!server_.client().connected()) {
-          heap_caps_free(cb);
-          heap_caps_free(points);
-          server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-          return;
-        }
-        server_.sendContent(cb, clen);
-        clen = 0;
-        cb[0] = '\0';
-      }
-    }
-    heap_caps_free(points);
-    if (!appendRawStr(cb, chunkCap, clen, "]}")) {
-      heap_caps_free(cb);
-      server_.client().stop();
-      server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-      return;
-    }
-    if (server_.client().connected()) {
-      server_.sendContent(cb, clen);
-      server_.sendContent("");
-    }
-    heap_caps_free(cb);
-    server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-    return;
-  }
-  String chunk;chunk.reserve(4096);
-  JsonDocument row;
-  for(size_t i=0;i<count;++i){
-    row.clear();
-    historyPointJson(row,points[i]);
-    if (row.overflowed() || (i && !chunk.concat(',')) || !appendJson(row,chunk)) {
-      heap_caps_free(points);
-      server_.client().stop();
-      server_.setContentLength(CONTENT_LENGTH_NOT_SET);
-      return;
-    }
-    if(chunk.length()>=2920){
-#ifdef ESP_PLATFORM
-      (void)esp_task_wdt_reset();
-#endif
-      if(!server_.client().connected()){heap_caps_free(points);server_.setContentLength(CONTENT_LENGTH_NOT_SET);return;}
-      server_.sendContent(chunk);chunk="";
-    }
-  }
+  std::optional<JsonDocument> row;
+  if (!compact) row.emplace();
+  sendPointPage(server_, header, count, [&](char* dst, size_t cap, size_t& used, size_t i) {
+    if (compact) return appendCompactHistoryPoint(dst, cap, used, points[i], columns);
+    row->clear();
+    historyPointJson(*row, points[i]);
+    if (row->overflowed()) return false;
+    const size_t bytes = serializeJson(*row, dst + used, cap - used);
+    if (!bytes || bytes >= cap - used) return false;
+    used += bytes;
+    return true;
+  });
   heap_caps_free(points);
-  if (!chunk.concat("]}")) { server_.client().stop(); server_.setContentLength(CONTENT_LENGTH_NOT_SET); return; }
-  if (server_.client().connected()) {
-    server_.sendContent(chunk);server_.sendContent("");
-  }
-  server_.setContentLength(CONTENT_LENGTH_NOT_SET);
 }
 
 void WebPortal::saveDashboardLayout() {
-  DashboardLayout layout{};uint32_t columns=0,comfortable=0;
-  if(!readUnsignedArgument(server_,"columns",columns,0,3)||!readUnsignedArgument(server_,"comfortable",comfortable,0,1)){
-    sendJsonResult(false,"Invalid dashboard layout");return;
+  uint32_t columns = 0, comfortable = 0;
+  if (!readUnsignedArgument(server_, "columns", columns, 0, 3) ||
+      !readUnsignedArgument(server_, "comfortable", comfortable, 0, 1)) {
+    sendJsonResult(false, "Invalid dashboard layout");
+    return;
   }
-  layout.columns=columns;layout.comfortable=comfortable;
-  const String order=server_.arg("order"),hidden=server_.arg("hidden");
-  if(order.length()>kMaxSensors*18||hidden.length()>kMaxSensors*18){sendJsonResult(false,"Too many dashboard sensors");return;}
-  auto parse=[&](const String& text,bool hide){
-    if(!text.length())return true;
-    char bytes[kMaxSensors*18+1];text.toCharArray(bytes,sizeof(bytes));char* state=nullptr;
-    for(char* token=strtok_r(bytes,",",&state);token;token=strtok_r(nullptr,",",&state)){
-      uint8_t mac[6]{};SensorConfig sensor{};if(!SensorRegistry::parseMac(token,mac)||!registry_->findConfig(mac,sensor)||!sensor.provisioned)return false;
-      size_t index=0;while(index<layout.count&&memcmp(layout.entries[index].mac,mac,6))++index;
-      if(hide){if(index==layout.count)return false;layout.entries[index].hidden=1;}
-      else{if(index<layout.count||layout.count==kMaxSensors)return false;memcpy(layout.entries[layout.count++].mac,mac,6);}
-    }return true;
+  const String order = webArg(server_, "order"), hidden = webArg(server_, "hidden");
+  if (order.length() > kMaxSensors * 18 || hidden.length() > kMaxSensors * 18) {
+    sendJsonResult(false, "Too many dashboard sensors");
+    return;
+  }
+  DashboardLayout layout{};
+  layout.columns = columns;
+  layout.comfortable = comfortable;
+  const auto parse = [&](const String& text, bool hide) {
+    std::string_view remaining(text.c_str(), text.length());
+    while (!remaining.empty()) {
+      const auto end = remaining.find(',');
+      const auto token = remaining.substr(0, end);
+      remaining.remove_prefix(end == remaining.npos ? remaining.size() : end + 1);
+      if (token.empty()) continue;
+      uint8_t mac[6];
+      if (!webinput::parseMac(token, mac) || !registry_->provisioned(mac)) return false;
+      size_t index = 0;
+      while (index < layout.count && memcmp(layout.entries[index].mac, mac, sizeof(mac))) ++index;
+      if (hide) {
+        if (index == layout.count) return false;
+        layout.entries[index].hidden = 1;
+      } else {
+        if (index < layout.count || layout.count == kMaxSensors) return false;
+        memcpy(layout.entries[layout.count++].mac, mac, sizeof(mac));
+      }
+    }
+    return true;
   };
-  if(!parse(order,false)||!parse(hidden,true)){sendJsonResult(false,"Dashboard sensor list is invalid or changed. Reload and try again.");return;}
-  const bool saved=store_->saveDashboardLayout(layout);
-  if(saved){dashboardLayout_=layout;dashboardLayoutLoaded_=true;}
-  sendJsonResult(saved,saved?"Dashboard layout saved.":"Could not save dashboard layout.");
+  if (!parse(order, false) || !parse(hidden, true)) {
+    sendJsonResult(false, "Dashboard sensor list is invalid or changed. Reload and try again.");
+    return;
+  }
+  const bool saved = store_->saveDashboardLayout(layout);
+  if (saved) {
+    dashboardLayout_ = layout;
+    dashboardLayoutLoaded_ = true;
+  }
+  sendJsonResult(saved, saved ? "Dashboard layout saved." : "Could not save dashboard layout.");
 }
 
 void WebPortal::sendJsonConfig() {
@@ -1916,14 +1648,19 @@ void WebPortal::sendJsonConfig() {
   document["accessPointPassword"] = config_->accessPointPassword;
   document["csrfToken"] = csrfToken_;
   if (!dashboardLayoutLoaded_) {
-    dashboardLayout_ = store_->loadDashboardLayout();
+    store_->loadDashboardLayout(dashboardLayout_);
     dashboardLayoutLoaded_ = true;
   }
   const auto& layout = dashboardLayout_;
   JsonObject dashboard=document["dashboard"].to<JsonObject>();
   dashboard["columns"]=layout.columns;dashboard["comfortable"]=bool(layout.comfortable);
   JsonArray order=dashboard["order"].to<JsonArray>();JsonArray hidden=dashboard["hidden"].to<JsonArray>();
-  for(size_t i=0;i<layout.count;++i){const String mac=SensorRegistry::formatMac(layout.entries[i].mac);order.add(mac);if(layout.entries[i].hidden)hidden.add(mac);}
+  for (size_t i = 0; i < layout.count; ++i) {
+    char macText[18];
+    formatMacText(layout.entries[i].mac, macText);
+    order.add(macText);
+    if (layout.entries[i].hidden) hidden.add(macText);
+  }
   JsonArray channels = document["thingSpeakChannels"].to<JsonArray>();
   for (size_t i = 0; i < kMaxThingSpeakChannels; ++i) {
     const auto& profile = config_->thingSpeakChannels[i];
@@ -1932,10 +1669,10 @@ void WebPortal::sendJsonConfig() {
     }
     JsonObject item = channels.add<JsonObject>();
     item["slot"] = i;
-    item["name"] = profile.name;
+    item["name"] = static_cast<const char*>(profile.name);
     item["channelId"] = profile.channelId;
-    item["readApiKey"] = profile.readApiKey;
-    item["writeApiKey"] = profile.writeApiKey;
+    item["readApiKey"] = static_cast<const char*>(profile.readApiKey);
+    item["writeApiKey"] = static_cast<const char*>(profile.writeApiKey);
   }
   if (document.overflowed()) {
     sendNoCache(server_);
@@ -1948,13 +1685,12 @@ void WebPortal::sendJsonConfig() {
 }
 
 void WebPortal::sendWifiScan() {
-  if (server_.arg("refresh") == "1") {
+  if (webArg(server_, "refresh") == "1") {
     wifi_->requestNetworkScan();
   }
-  WifiNetwork networks[kMaxScannedNetworks];
-  const size_t count =
-      wifi_->cachedNetworks(networks, kMaxScannedNetworks);
-  JsonDocument document;
+  size_t count;
+  const WifiNetwork* networks = wifi_->cachedNetworks(count);
+  JsonDocument document(psramJsonAllocator());
   document["scanning"] = wifi_->networkScanInProgress();
   JsonArray items = document["networks"].to<JsonArray>();
   for (size_t i = 0; i < count; ++i) {
@@ -1974,54 +1710,56 @@ void WebPortal::sendWifiScan() {
   sendStreamedJsonDocument(server_, document);
 }
 
+static bool validField(const String& value, size_t minimum, size_t maximum) {
+  return value.c_str() && webinput::validText({value.c_str(), value.length()}, minimum, maximum);
+}
+
+static bool validNetworkFields(const String& ssid, const String& password, const String& key) {
+  return validField(ssid, 1, 32) && validField(password, 0, 64) && validField(key, 0, 40);
+}
+
 void WebPortal::saveSetup() {
   if (config_->wifiSsid[0] != '\0') {
     sendJsonResult(false,
                    "The station is already configured. Use Settings.");
     return;
   }
-  auto previousConfig = cloneStationConfig(*config_);
-  if (!previousConfig) {
-    sendJsonResult(false, "Configuration memory temporarily unavailable.");
-    return;
-  }
-  const String oldSsid = config_->wifiSsid;
-  const String ssid = server_.arg("ssid");
-  const String password = server_.arg("wifiPassword");
-  const String userApiKey = server_.arg("userApiKey");
-  const String adminPassword = server_.arg("adminPassword");
-  const String confirmAdminPassword = server_.arg("confirmAdminPassword");
   uint32_t defaultSleep = 0;
   if (!readUnsignedArgument(server_, "defaultSleep", defaultSleep,
                             kMinSleepSeconds, kMaxSleepSeconds)) {
     sendJsonResult(false, "Invalid measurement interval"); return;
   }
+  const String adminPassword = webArg(server_, "adminPassword");
+  const String confirmAdminPassword = webArg(server_, "confirmAdminPassword");
   if ((!adminPassword.isEmpty() &&
-       (adminPassword.length() < 8 || adminPassword.length() > 64)) ||
+       !validField(adminPassword, 8, 64)) ||
       adminPassword != confirmAdminPassword) {
     sendJsonResult(false,
                    "The website passwords must match and contain 8 to 64 characters.");
     return;
   }
-  if (ssid.isEmpty() || ssid.length() > 32 || password.length() > 64 ||
-      userApiKey.length() > 40 || defaultSleep < kMinSleepSeconds ||
-      defaultSleep > kMaxSleepSeconds) {
+  const String ssid = webArg(server_, "ssid");
+  const String password = webArg(server_, "wifiPassword");
+  const String userApiKey = webArg(server_, "userApiKey");
+  if (!validNetworkFields(ssid, password, userApiKey)) {
     sendJsonResult(false, "Check Wi-Fi and the measurement interval.");
     return;
   }
 
+  auto previousConfig = cloneStationConfig(*config_);
+  if (!previousConfig) {
+    sendJsonResult(false, "Configuration memory temporarily unavailable.");
+    return;
+  }
   copyText(config_->hostname, "w-charger");
   copyText(config_->wifiSsid, ssid);
-  if (!password.isEmpty() || ssid != oldSsid) {
-    copyText(config_->wifiPassword, password);
-  }
+  copyText(config_->wifiPassword, password);
   copyText(config_->thingSpeakUserApiKey, userApiKey);
-  setAdminPassword(adminPassword);
   config_->defaultSleepSeconds = defaultSleep;
   // Keep the setup portal alive through this reboot.  WifiService clears it
   // and persists completion only after the home WLAN really connects.
   config_->setupPortalRequired = true;
-  const bool saved = store_->saveStationConfig(*config_);
+  const bool saved = setAdminPassword(adminPassword) && store_->saveStationConfig(*config_);
   if (!saved) {
     *config_ = *previousConfig;
   }
@@ -2033,8 +1771,7 @@ void WebPortal::saveSetup() {
 
 void WebPortal::saveSetupSensor() {
   uint8_t mac[6];
-  SensorView view{};
-  const String name = server_.arg("name");
+  SetupSensor setup;
   uint32_t sleepSeconds = 0, sensorTypeValue = 0;
   if (!readUnsignedArgument(server_, "sleepSeconds", sleepSeconds,
                             kMinSleepSeconds, kMaxSleepSeconds) ||
@@ -2045,29 +1782,24 @@ void WebPortal::saveSetupSensor() {
       static_cast<lil::protocol::EnvironmentalSensorType>(sensorTypeValue);
   const bool validSensorType = lil::protocol::isValidSensorType(sensorType);
   if (!wifi_->setupPortalActive() ||
-      !SensorRegistry::parseMac(server_.arg("mac"), mac) ||
-      !registry_->findView(mac, view) || view.config.provisioned) {
+      !SensorRegistry::parseMac(webArg(server_, "mac"), mac) ||
+      !registry_->unprovisionedSensor(mac, setup)) {
     sendJsonResult(false,
                    "The sensor could not be configured. Check the selection and connection.");
     return;
   }
-  const bool bme680 =
-      lil::protocol::isBoschGasSensor(sensorType) ||
-      (sensorType == lil::protocol::EnvironmentalSensorType::kAutoDetect &&
-       lil::protocol::isBoschGasSensor(view.runtime.telemetry.sensorType));
+  const auto effectiveType = sensorType == lil::protocol::EnvironmentalSensorType::kAutoDetect
+                                 ? setup.reported : sensorType;
+  const bool bme680 = lil::protocol::isBoschGasSensor(effectiveType);
+  const String name = webArg(server_, "name");
   if (name.isEmpty() || name.length() > 24 || !validSensorType ||
-      sleepSeconds < kMinSleepSeconds || sleepSeconds > kMaxSleepSeconds ||
-      (bme680 && (sleepSeconds < 300 || sleepSeconds % 300 != 0))) {
+      (bme680 && sleepSeconds % 300 != 0)) {
     sendJsonResult(false,
                    "Sensor name, sensor type or interval is invalid.");
     return;
   }
 
   ThingSpeakFieldMapping fields{};
-  const auto effectiveType =
-      sensorType == lil::protocol::EnvironmentalSensorType::kAutoDetect
-          ? view.runtime.telemetry.sensorType
-          : sensorType;
   if (bme680) {
     fields.iaq = 4;
     fields.gasResistance = 5;
@@ -2080,87 +1812,71 @@ void WebPortal::saveSetupSensor() {
   }
   const bool saved = registry_->updateConfig(
       mac, name, sleepSeconds, 0, String(), false, fields, 0xFF, sensorType,
-      view.config.temperatureOffsetC, view.config.batteryCalibrationFactor);
+      setup.temperatureOffsetC, setup.batteryCalibrationFactor);
   sendJsonResult(saved,
                  saved ? "Sensor added. Cloud settings and calibration can be completed later in the dashboard."
                        : "Sensor could not be saved.");
 }
 
 void WebPortal::saveStation() {
-  auto previousConfig = cloneStationConfig(*config_);
-  if (!previousConfig) {
-    sendJsonResult(false, "Configuration memory temporarily unavailable.");
-    return;
-  }
-  const String oldSsid = config_->wifiSsid;
-  const String oldApPassword = config_->accessPointPassword;
-  const String oldAdminPasswordHash = config_->adminPassword;
-  const uint32_t oldDefaultSleep = config_->defaultSleepSeconds;
-  const uint8_t oldFallbackChannel = config_->fallbackWifiChannel;
-  const String ssid = server_.arg("ssid");
-  const String wifiPassword = server_.arg("wifiPassword");
-  const String apPassword = server_.arg("apPassword");
-  const String userApiKey = server_.arg("userApiKey");
-  const String newAdminPassword = server_.arg("newAdminPassword");
-  const String confirmAdminPassword = server_.arg("confirmAdminPassword");
-  const bool removeAdminPassword = server_.hasArg("removeAdminPassword");
+  const String ssid = webArg(server_, "ssid");
+  const String wifiPassword = webArg(server_, "wifiPassword");
+  const String apPassword = webArg(server_, "apPassword");
+  const String userApiKey = webArg(server_, "userApiKey");
+  const String newAdminPassword = webArg(server_, "newAdminPassword");
+  const String confirmAdminPassword = webArg(server_, "confirmAdminPassword");
+  const bool removeAdminPassword = webHasArg(server_, "removeAdminPassword");
   uint32_t defaultSleep = 0, fallbackChannelValue = 0;
   if (!readUnsignedArgument(server_, "defaultSleep", defaultSleep,
                             kMinSleepSeconds, kMaxSleepSeconds) ||
       !readUnsignedArgument(server_, "fallbackChannel", fallbackChannelValue, 1, 13)) {
     sendJsonResult(false, "Invalid station interval or radio channel"); return;
   }
-  if (ssid.isEmpty() || ssid.length() > 32 || wifiPassword.length() > 64 ||
-      userApiKey.length() > 40 || defaultSleep < kMinSleepSeconds ||
-      defaultSleep > kMaxSleepSeconds || fallbackChannelValue < 1 ||
-      fallbackChannelValue > 13 ||
-      (!apPassword.isEmpty() &&
-       (apPassword.length() < 8 || apPassword.length() > 63)) ||
-      (!newAdminPassword.isEmpty() &&
-       (newAdminPassword.length() < 8 || newAdminPassword.length() > 64)) ||
+  if (!validNetworkFields(ssid, wifiPassword, userApiKey) ||
+      (!apPassword.isEmpty() && !validField(apPassword, 8, 63)) ||
+      (!newAdminPassword.isEmpty() && !validField(newAdminPassword, 8, 64)) ||
       newAdminPassword != confirmAdminPassword ||
       (removeAdminPassword && !newAdminPassword.isEmpty())) {
     sendJsonResult(false, "Invalid station configuration");
     return;
   }
-  const uint8_t fallbackChannel =
-      static_cast<uint8_t>(fallbackChannelValue);
+  auto previousConfig = cloneStationConfig(*config_);
+  if (!previousConfig) {
+    sendJsonResult(false, "Configuration memory temporarily unavailable.");
+    return;
+  }
+  const bool ssidChanged = ssid != previousConfig->wifiSsid;
+  const uint8_t fallbackChannel = static_cast<uint8_t>(fallbackChannelValue);
 
   copyText(config_->hostname, "w-charger");
   copyText(config_->wifiSsid, ssid);
-  if (!wifiPassword.isEmpty() || ssid != oldSsid) {
+  if (!wifiPassword.isEmpty() || ssidChanged) {
     copyText(config_->wifiPassword, wifiPassword);
   }
   if (!apPassword.isEmpty()) {
     copyText(config_->accessPointPassword, apPassword);
   }
   copyText(config_->thingSpeakUserApiKey, userApiKey);
-  if (removeAdminPassword) {
-    setAdminPassword(String());
-  } else if (!newAdminPassword.isEmpty()) {
-    setAdminPassword(newAdminPassword);
-  }
+  if (removeAdminPassword) config_->adminPassword[0] = '\0';
   config_->defaultSleepSeconds = defaultSleep;
   config_->fallbackWifiChannel = fallbackChannel;
-  const bool saved = store_->saveStationConfig(*config_);
+  const bool saved = (removeAdminPassword || newAdminPassword.isEmpty() ||
+                      setAdminPassword(newAdminPassword)) && store_->saveStationConfig(*config_);
   const bool authenticationChanged =
-      saved && oldAdminPasswordHash != config_->adminPassword;
+      saved && strcmp(previousConfig->adminPassword, config_->adminPassword) != 0;
   if (!saved) {
     *config_ = *previousConfig;
   }
-  const bool restartRequested = server_.arg("restartNow") == "1";
+  const bool restartRequested = webArg(server_, "restartNow") == "1";
   const bool restartRequired =
-      saved && (ssid != oldSsid || !wifiPassword.isEmpty() ||
-                (!apPassword.isEmpty() && apPassword != oldApPassword) ||
-                defaultSleep != oldDefaultSleep ||
-                fallbackChannel != oldFallbackChannel || restartRequested);
+      saved && (ssidChanged || !wifiPassword.isEmpty() ||
+                (!apPassword.isEmpty() && apPassword != previousConfig->accessPointPassword) ||
+                defaultSleep != previousConfig->defaultSleepSeconds ||
+                fallbackChannel != previousConfig->fallbackWifiChannel || restartRequested);
   if (authenticationChanged) {
     clearAuthSessions();
     refreshCsrfToken();
-    server_.sendHeader(
-        "Set-Cookie",
-        String(kSessionCookieName) +
-            "=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
+    expireSessionCookie(server_);
   }
   sendJsonResult(saved,
                  saved ? (restartRequired
@@ -2179,27 +1895,22 @@ void WebPortal::saveSensor() {
       !readUnsignedArgument(server_, "sensorType", sensorTypeValue, 0, 255)) {
     sendJsonResult(false, "Invalid sensor configuration"); return;
   }
-  String writeKey = server_.arg("writeKey");
-  int profileIndex = -1;
-  if (server_.hasArg("profileSlot") && server_.arg("profileSlot") != "-1") {
+  String writeKey = webArg(server_, "writeKey");
+  uint8_t profileSlot = 0xFF;
+  const String slot = webArg(server_, "profileSlot");
+  if (slot != "-1" && (!slot.isEmpty() || webHasArg(server_, "profileSlot"))) {
     uint32_t parsedSlot = 0;
-    if (!readUnsignedArgument(server_, "profileSlot", parsedSlot, 0,
-                              kMaxThingSpeakChannels - 1) ||
+    if (!webinput::unsignedDecimal({slot.c_str(), slot.length()}, parsedSlot, 0,
+                                    kMaxThingSpeakChannels - 1) ||
         !config_->thingSpeakChannels[parsedSlot].occupied) {
       sendJsonResult(false, "Invalid channel profile"); return;
     }
-    profileIndex = static_cast<int>(parsedSlot);
-  }
-  uint8_t profileSlot = 0xFF;
-  if (profileIndex >= 0 &&
-      profileIndex < static_cast<int>(kMaxThingSpeakChannels) &&
-      config_->thingSpeakChannels[profileIndex].occupied) {
-    const auto& profile = config_->thingSpeakChannels[profileIndex];
-    profileSlot = static_cast<uint8_t>(profileIndex);
+    const auto& profile = config_->thingSpeakChannels[parsedSlot];
+    profileSlot = static_cast<uint8_t>(parsedSlot);
     channelId = profile.channelId;
     writeKey = profile.writeApiKey;
   }
-  const bool uploadEnabled = server_.hasArg("uploadEnabled");
+  const bool uploadEnabled = webHasArg(server_, "uploadEnabled");
   ThingSpeakFieldMapping fields{};
   if (!readFieldArgument(server_, "temperatureField", fields.temperature) ||
       !readFieldArgument(server_, "humidityField", fields.humidity) ||
@@ -2212,55 +1923,50 @@ void WebPortal::saveSensor() {
   const auto sensorType =
       static_cast<lil::protocol::EnvironmentalSensorType>(sensorTypeValue);
   const bool validSensorType = lil::protocol::isValidSensorType(sensorType);
-  SensorView existingView{};
-  if (!SensorRegistry::parseMac(server_.arg("mac"), mac) ||
-      !registry_->findView(mac, existingView) ||
-      server_.arg("name").isEmpty() || server_.arg("name").length() > 24 ||
-      sleepSeconds < kMinSleepSeconds || sleepSeconds > kMaxSleepSeconds ||
-      writeKey.length() > 32 || !validSensorType ||
-      (lil::protocol::isBoschGasSensor(sensorType) &&
-       (sleepSeconds < 300 || sleepSeconds % 300 != 0))) {
+  SensorSettingsSnapshot existing;
+  const String name = webArg(server_, "name");
+  if (!validSensorType || !validField(name, 1, 24) || !validField(writeKey, 0, 32) ||
+      !SensorRegistry::parseMac(webArg(server_, "mac"), mac) ||
+      !registry_->settingsSnapshot(mac, existing)) {
     sendJsonResult(false, "Invalid sensor configuration");
     return;
   }
-  const SensorConfig& existing = existingView.config;
   float temperatureOffsetC = existing.temperatureOffsetC;
-  if (server_.hasArg("temperatureOffsetC") &&
-      !webinput::finiteDecimal(server_.arg("temperatureOffsetC").c_str(),
-                               temperatureOffsetC, -10.0F, 10.0F)) {
-    sendJsonResult(false, "Invalid temperature offset"); return;
+  if (webHasArg(server_, "temperatureOffsetC")) {
+    const String offset = webArg(server_, "temperatureOffsetC");
+    if (!webinput::finiteDecimal(offset.c_str(), offset.length(), temperatureOffsetC, -10.0F, 10.0F)) {
+      sendJsonResult(false, "Invalid temperature offset");
+      return;
+    }
   }
   const bool bme680Effective =
       lil::protocol::isBoschGasSensor(sensorType) ||
       (sensorType == lil::protocol::EnvironmentalSensorType::kAutoDetect &&
-       lil::protocol::isBoschGasSensor(existingView.runtime.telemetry.sensorType));
-  if (bme680Effective && (sleepSeconds < 300 || sleepSeconds % 300 != 0)) {
+       lil::protocol::isBoschGasSensor(existing.reported));
+  if (bme680Effective && sleepSeconds % 300 != 0) {
     sendJsonResult(
         false,
         "A detected BME680/BME688 requires a five-minute interval or a multiple of five minutes.");
     return;
   }
   float batteryCalibrationFactor = existing.batteryCalibrationFactor;
-  if (server_.hasArg("resetBatteryCalibration")) {
+  if (webHasArg(server_, "resetBatteryCalibration")) {
     batteryCalibrationFactor = 1.0F;
   } else {
-    const String batteryReference = server_.arg("batteryReferenceVoltage");
+    const String batteryReference = webArg(server_, "batteryReferenceVoltage");
     if (!batteryReference.isEmpty()) {
       float referenceVoltage = 0.0F;
       const uint16_t measuredMillivolts =
-          existingView.runtime.telemetry.batteryMillivolts;
-      if (!webinput::finiteDecimal(batteryReference.c_str(), referenceVoltage,
-                                   2.0F, 5.0F) ||
-          !existingView.runtime.hasTelemetry || measuredMillivolts < 2000 ||
-          (existingView.runtime.telemetry.flags &
-           lil::protocol::kBatteryReadFailed) != 0) {
+          existing.batteryMillivolts;
+      if (!webinput::finiteDecimal(batteryReference.c_str(), batteryReference.length(),
+                                   referenceVoltage, 2.0F, 5.0F) ||
+          !existing.batteryValid || measuredMillivolts < 2000) {
         sendJsonResult(
             false,
             "Battery calibration failed. Check the reference voltage and latest measurement.");
         return;
       }
-      if (existingView.runtime.telemetry.appliedConfigRevision !=
-          existing.revision) {
+      if (existing.appliedRevision != existing.revision) {
         sendJsonResult(
             false,
             "Wait for the sensor to apply its previous settings before calibrating the battery.");
@@ -2268,9 +1974,7 @@ void WebPortal::saveSensor() {
       }
       batteryCalibrationFactor *=
           referenceVoltage * 1000.0F / measuredMillivolts;
-      if (!isfinite(batteryCalibrationFactor) ||
-          batteryCalibrationFactor < 0.7F ||
-          batteryCalibrationFactor > 1.3F) {
+      if (!(batteryCalibrationFactor >= 0.7F && batteryCalibrationFactor <= 1.3F)) {
         sendJsonResult(
             false,
             "The calculated correction factor is implausible. Check the PCB version, voltage divider and multimeter value.");
@@ -2298,7 +2002,7 @@ void WebPortal::saveSensor() {
     return;
   }
   const bool saved = registry_->updateConfig(
-      mac, server_.arg("name"), sleepSeconds, channelId, writeKey,
+      mac, name, sleepSeconds, channelId, writeKey,
       uploadEnabled, fields, profileSlot, sensorType, temperatureOffsetC,
       batteryCalibrationFactor);
   sendJsonResult(saved,
@@ -2307,34 +2011,21 @@ void WebPortal::saveSensor() {
 }
 
 void WebPortal::saveChannelProfile() {
-  auto previousConfig = cloneStationConfig(*config_);
-  if (!previousConfig) {
-    sendJsonResult(false, "Configuration memory temporarily unavailable.");
-    return;
-  }
+  const bool explicitSlot = webHasArg(server_, "slot");
   uint32_t requestedSlot = 0;
-  if (server_.hasArg("slot") &&
+  if (explicitSlot &&
       !readUnsignedArgument(server_, "slot", requestedSlot, 0, kMaxThingSpeakChannels - 1)) {
     sendJsonResult(false, "Invalid channel profile"); return;
   }
-  int slot = server_.hasArg("slot") ? static_cast<int>(requestedSlot) : -1;
-  if (slot < 0) {
-    slot = -1;
-    for (size_t i = 0; i < kMaxThingSpeakChannels; ++i) {
-      if (!config_->thingSpeakChannels[i].occupied) {
-        slot = static_cast<int>(i);
-        break;
-      }
-    }
-  }
-  const String name = server_.arg("name");
+  const int slot = explicitSlot ? static_cast<int>(requestedSlot) : freeChannelSlot(*config_);
+  const String name = webArg(server_, "name");
   uint32_t channelId = 0;
   if (!readUnsignedArgument(server_, "channelId", channelId, 1)) {
     sendJsonResult(false, "Invalid Channel ID"); return;
   }
-  const String readApiKey = server_.arg("readApiKey");
-  const String writeApiKey = server_.arg("writeApiKey");
-  if (slot < 0 || channelId == 0 || name.length() > 24 ||
+  const String readApiKey = webArg(server_, "readApiKey");
+  const String writeApiKey = webArg(server_, "writeApiKey");
+  if (slot < 0 || name.length() > 24 ||
       readApiKey.length() > 32 || writeApiKey.length() > 32) {
     sendJsonResult(false,
                    slot < 0 ? "A maximum of six channels is supported."
@@ -2348,52 +2039,50 @@ void WebPortal::saveChannelProfile() {
       return;
     }
   }
+  std::unique_ptr<ChannelBackup> backup(new (std::nothrow) ChannelBackup(*config_, slot));
+  if (!backup) {
+    sendJsonResult(false, "Configuration memory temporarily unavailable.");
+    return;
+  }
   auto& profile = config_->thingSpeakChannels[slot];
   profile = ThingSpeakChannelProfile{};
   profile.occupied = true;
-  copyText(profile.name,
-           name.isEmpty() ? "Channel " + String(channelId) : name);
+  if (name.isEmpty())
+    snprintf(profile.name, sizeof(profile.name), "Channel %lu", static_cast<unsigned long>(channelId));
+  else
+    copyText(profile.name, name);
   profile.channelId = channelId;
   copyText(profile.readApiKey, readApiKey);
   copyText(profile.writeApiKey, writeApiKey);
-  if (slot == 0) {
-    config_->thingSpeakDefaultChannelId = channelId;
-    copyText(config_->thingSpeakReadApiKey, readApiKey);
-    copyText(config_->thingSpeakWriteApiKey, writeApiKey);
-  }
+  if (!slot) syncDefaultChannel(*config_);
   const bool stationSaved = store_->saveStationConfig(*config_);
   const bool saved = stationSaved && registry_->syncThingSpeakProfile(slot, profile);
   if (!saved) {
-    *config_ = *previousConfig;
-    if (stationSaved) store_->saveStationConfig(*previousConfig);
+    backup->restore(*config_, slot);
+    if (stationSaved) store_->saveStationConfig(*config_);
   }
   sendJsonResult(saved, saved ? "ThingSpeak channel saved."
                                : "Channel could not be saved.");
 }
 
 void WebPortal::deleteChannelProfile() {
-  auto previousConfig = cloneStationConfig(*config_);
-  if (!previousConfig) {
-    sendJsonResult(false, "Configuration memory temporarily unavailable.");
-    return;
-  }
   uint32_t slot = 0;
   if (!readUnsignedArgument(server_, "slot", slot, 0, kMaxThingSpeakChannels - 1) ||
       !config_->thingSpeakChannels[slot].occupied) {
     sendJsonResult(false, "Channel not found.");
     return;
   }
-  config_->thingSpeakChannels[slot] = ThingSpeakChannelProfile{};
-  if (slot == 0) {
-    config_->thingSpeakDefaultChannelId = 0;
-    config_->thingSpeakReadApiKey[0] = '\0';
-    config_->thingSpeakWriteApiKey[0] = '\0';
+  std::unique_ptr<ChannelBackup> backup(new (std::nothrow) ChannelBackup(*config_, slot));
+  if (!backup) {
+    sendJsonResult(false, "Configuration memory temporarily unavailable.");
+    return;
   }
+  clearChannelProfile(*config_, slot);
   const bool stationSaved = store_->saveStationConfig(*config_);
   const bool saved = stationSaved && registry_->removeThingSpeakProfile(slot);
   if (!saved) {
-    *config_ = *previousConfig;
-    if (stationSaved) store_->saveStationConfig(*previousConfig);
+    backup->restore(*config_, slot);
+    if (stationSaved) store_->saveStationConfig(*config_);
   }
   sendJsonResult(saved, saved ? "ThingSpeak channel removed."
                                : "Channel could not be removed.");
@@ -2402,107 +2091,99 @@ void WebPortal::deleteChannelProfile() {
 void WebPortal::createThingSpeakChannel() {
   uint8_t mac[6];
   SensorConfig sensor{};
-  if (!SensorRegistry::parseMac(server_.arg("mac"), mac) ||
+  if (!SensorRegistry::parseMac(webArg(server_, "mac"), mac) ||
       !registry_->findConfig(mac, sensor)) {
     sendJsonResult(false, "Sensor not found");
     return;
   }
-  const String requestedName = server_.arg("name");
+  const String requestedName = webArg(server_, "name");
   if (requestedName.length() > 24) {
     sendJsonResult(false, "The sensor name is too long.");
     return;
   }
-  const String channelName = requestedName.isEmpty()
-                                 ? String(sensor.name)
-                                 : requestedName;
-  int profileSlot = -1;
-  for (size_t i = 0; i < kMaxThingSpeakChannels; ++i) {
-    if (!config_->thingSpeakChannels[i].occupied) {
-      profileSlot = static_cast<int>(i);
-      break;
-    }
-  }
-  if (profileSlot < 0) {
+  if (freeChannelSlot(*config_) < 0) {
     sendJsonResult(false, "A maximum of six channels is supported.");
     return;
   }
   ThingSpeakAccountJob::Request request;
   request.operation = ThingSpeakAccountJob::Operation::QuickCreate;
-  copyText(request.name, channelName);
+  copyText(request.name, requestedName.isEmpty() ? sensor.name : requestedName.c_str());
   runThingSpeakMutation(std::move(request));
 }
 
+uint32_t WebPortal::queueChannelList(const char* owner) {
+  ThingSpeakAccountJob::Request request;
+  memcpy(request.account, config_->thingSpeakUserApiKey, sizeof(request.account));
+  return thingSpeak_->startAccountJob(std::move(request), owner);
+}
+
 void WebPortal::listThingSpeakChannels() {
-  if (!server_.hasArg("ticket")) {
-    // Route legacy synchronous calls through the 10 KiB ThingSpeak worker task
-    // so TLS handshakes never run on loopTask's 8 KiB stack.
-    ThingSpeakAccountJob::Request request;
-    memcpy(request.account, config_->thingSpeakUserApiKey, sizeof(request.account));
-    String owner;
-    if (!thingSpeakJobOwner(owner)) return;
-    const char* ownerPtr = owner.length() ? owner.c_str() : "";
-    const uint32_t ticket = thingSpeak_->startAccountJob(std::move(request), ownerPtr);
+  const bool asynchronous = webHasArg(server_, "ticket");
+  uint32_t ticket = 0;
+  if (asynchronous && !readUnsignedArgument(server_, "ticket", ticket, 1)) {
+    sendJsonResult(false, "Invalid channel list ticket.");
+    return;
+  }
+  char owner[33];
+  if (!thingSpeakJobOwner(owner)) return;
+  if (!asynchronous) {
+    // Legacy callers wait here, but TLS stays on the worker.
+    ticket = queueChannelList(owner);
     if (!ticket) {
       sendJsonResult(false, config_->thingSpeakUserApiKey[0] == '\0'
                          ? "Save the ThingSpeak User API Key first."
                          : "ThingSpeak account worker is busy or unavailable. Try again shortly.");
       return;
     }
-    const uint32_t startedMs = millis();
-    ThingSpeakApiResult result;
-    for (;;) {
-      const auto poll = thingSpeak_->collectAccountJob(
-          ticket, config_->thingSpeakUserApiKey, ownerPtr, result);
-      if (poll == ThingSpeakAccountJob::Poll::Ready) {
-        sendThingSpeakChannels(result);
-        return;
-      }
-      if (poll == ThingSpeakAccountJob::Poll::Missing ||
-          uint32_t(millis() - startedMs) >= 16000UL) {
-        sendJsonResult(false, "ThingSpeak channel list timed out. Try again shortly.");
-        return;
-      }
-#ifdef ESP_PLATFORM
-      (void)esp_task_wdt_reset();
-#endif
-      delay(20);
-    }
   }
-  uint32_t ticket = 0;
-  if (!readUnsignedArgument(server_, "ticket", ticket, 1)) {
-    sendJsonResult(false, "Invalid channel list ticket.");
-    return;
-  }
+  const uint32_t startedMs = asynchronous ? 0 : millis();
   ThingSpeakApiResult result;
-  String owner;
-  if (!thingSpeakJobOwner(owner)) return;
-  switch (thingSpeak_->collectAccountJob(ticket, config_->thingSpeakUserApiKey,
-                                         owner.length() ? owner.c_str() : "", result)) {
-    case ThingSpeakAccountJob::Poll::Pending:
-      sendNoCache(server_);
-      server_.send(202, "application/json", "{\"success\":true,\"pending\":true}");
-      return;
-    case ThingSpeakAccountJob::Poll::Missing:
-      sendJsonResult(false, "Channel list request is no longer available. Load channels again.");
-      return;
-    case ThingSpeakAccountJob::Poll::Ready:
+  for (;;) {
+    const auto poll = thingSpeak_->collectAccountJob(ticket, config_->thingSpeakUserApiKey,
+                                                    owner, result);
+    if (poll == ThingSpeakAccountJob::Poll::Ready) {
       sendThingSpeakChannels(result);
       return;
+    }
+    if (asynchronous) {
+      if (poll == ThingSpeakAccountJob::Poll::Pending) {
+        sendNoCache(server_);
+        server_.send(202, "application/json", "{\"success\":true,\"pending\":true}");
+      } else {
+        sendJsonResult(false, "Channel list request is no longer available. Load channels again.");
+      }
+      return;
+    }
+    if (poll == ThingSpeakAccountJob::Poll::Missing || uint32_t(millis() - startedMs) >= 16000UL) {
+      sendJsonResult(false, "ThingSpeak channel list timed out. Try again shortly.");
+      return;
+    }
+#ifdef ESP_PLATFORM
+    (void)esp_task_wdt_reset();
+#endif
+    delay(20);
   }
 }
 
 void WebPortal::startThingSpeakChannelList() {
-  ThingSpeakAccountJob::Request request;
-  memcpy(request.account, config_->thingSpeakUserApiKey, sizeof(request.account));
-  String owner;
-  if (!thingSpeakJobOwner(owner)) return;
-  sendThingSpeakTicket(thingSpeak_->startAccountJob(std::move(request), owner.length() ? owner.c_str() : ""));
+  char owner[33];
+  if (thingSpeakJobOwner(owner)) sendThingSpeakTicket(queueChannelList(owner));
 }
 
-bool WebPortal::thingSpeakJobOwner(String& owner) {
-  if (!authenticationEnabled()) return true;
-  owner = currentSessionToken();
-  if (owner.length() == 32) return true;
+bool WebPortal::thingSpeakJobOwner(char (&owner)[33]) {
+  if (!authenticationEnabled()) {
+    owner[0] = '\0';
+    return true;
+  }
+  const int index = findActiveSessionIndex(false);
+  if (index >= 0) {
+    const auto& token = authSessions_[index].token;
+    static_assert(sizeof(token) == sizeof(owner));
+    if (strnlen(token, sizeof(token)) == 32) {
+      memcpy(owner, token, sizeof(owner));
+      return true;
+    }
+  }
   sendJsonResult(false, "ThingSpeak session is unavailable.");
   return false;
 }
@@ -2514,37 +2195,46 @@ void WebPortal::sendThingSpeakTicket(uint32_t ticket) {
     return;
   }
   sendNoCache(server_);
-  server_.send(202, "application/json", "{\"success\":true,\"ticket\":" + String(ticket) + "}");
+  char body[40];
+  size_t len = 0;
+  if (!appendLit(body, sizeof(body), len, "{\"success\":true,\"ticket\":") ||
+      !appendU32(body, sizeof(body), len, ticket) || !appendRawChar(body, sizeof(body), len, '}')) {
+    server_.send(500, "application/json", "{\"success\":false}");
+    return;
+  }
+  body[len] = '\0';
+  server_.send(202, "application/json", body);
 }
 
-void WebPortal::runThingSpeakMutation(ThingSpeakAccountJob::Request request) {
+void WebPortal::runThingSpeakMutation(ThingSpeakAccountJob::Request&& request) {
   if (restartPending_) {
     sendJsonResult(false, "The station is restarting. Try again when it is available.");
     return;
   }
-  request.configResetGeneration = configResetGeneration_;
-  memcpy(request.account, config_->thingSpeakUserApiKey, sizeof(request.account));
-  if (server_.hasArg("requestId")) {
+  const bool asynchronous = webHasArg(server_, "requestId");
+  if (asynchronous) {
     if (!readUnsignedArgument(server_, "requestId", request.nonce, 1)) {
       sendJsonResult(false, "Invalid ThingSpeak request identifier.");
       return;
     }
-    String owner;
-    if (!thingSpeakJobOwner(owner)) return;
-    sendThingSpeakTicket(thingSpeak_->startAccountJob(std::move(request), owner.length() ? owner.c_str() : ""));
-    return;
-  }
-  if (thingSpeak_->mutationPending()) {
+  } else if (thingSpeak_->mutationPending()) {
     sendJsonResult(false, "Another ThingSpeak change is in progress. Try again shortly.");
     return;
   }
-  // Route legacy synchronous mutations through the 10 KiB ThingSpeak worker
-  // so TLS handshakes never overflow loopTask's 8 KiB stack.
-  String owner;
+  // Keep TLS on the worker for both asynchronous and legacy requests.
+  char owner[33];
   if (!thingSpeakJobOwner(owner)) return;
-  const char* ownerPtr = owner.length() ? owner.c_str() : "";
-  request.nonce = millis() ? millis() : 1U;
-  const uint32_t ticket = thingSpeak_->startAccountJob(std::move(request), ownerPtr);
+  if (!asynchronous) {
+    request.nonce = millis();
+    if (!request.nonce) request.nonce = 1;
+  }
+  request.configResetGeneration = configResetGeneration_;
+  memcpy(request.account, config_->thingSpeakUserApiKey, sizeof(request.account));
+  const uint32_t ticket = thingSpeak_->startAccountJob(std::move(request), owner);
+  if (asynchronous) {
+    sendThingSpeakTicket(ticket);
+    return;
+  }
   if (!ticket) {
     sendJsonResult(false, config_->thingSpeakUserApiKey[0] == '\0'
                        ? "Save the ThingSpeak User API Key first."
@@ -2556,7 +2246,7 @@ void WebPortal::runThingSpeakMutation(ThingSpeakAccountJob::Request request) {
   for (;;) {
     finishThingSpeakMutation();
     const auto poll = thingSpeak_->collectAccountJob(
-        ticket, config_->thingSpeakUserApiKey, ownerPtr, result);
+        ticket, config_->thingSpeakUserApiKey, owner, result);
     if (poll == ThingSpeakAccountJob::Poll::Ready) {
       sendThingSpeakMutation(result);
       return;
@@ -2587,17 +2277,18 @@ void WebPortal::pollThingSpeakMutation() {
     sendJsonResult(false, "Invalid ThingSpeak operation ticket.");
     return;
   }
-  String owner;
+  char owner[33];
   if (!thingSpeakJobOwner(owner)) return;
   ThingSpeakMutationResult result;
   switch (thingSpeak_->collectAccountJob(ticket, config_->thingSpeakUserApiKey,
-                                         owner.length() ? owner.c_str() : "", result)) {
+                                         owner, result)) {
     case ThingSpeakAccountJob::Poll::Pending:
       sendNoCache(server_);
       server_.send(202, "application/json", "{\"success\":true,\"pending\":true}");
       return;
     case ThingSpeakAccountJob::Poll::Missing:
-      sendThingSpeakMutation({false, "ThingSpeak operation is no longer available. Reload account channels before retrying."}, true);
+      result.message = "ThingSpeak operation is no longer available. Reload account channels before retrying.";
+      sendThingSpeakMutation(result, true);
       return;
     case ThingSpeakAccountJob::Poll::Ready:
       sendThingSpeakMutation(result, true);
@@ -2615,17 +2306,7 @@ void WebPortal::sendThingSpeakMutation(const ThingSpeakMutationResult& result, b
     document["channelId"] = result.channelId;
     document["slot"] = result.slot;
   }
-  if (document.overflowed()) {
-    sendNoCache(server_);
-    server_.send(503, "application/json",
-                 "{\"success\":false,\"message\":\"Configuration memory temporarily unavailable\"}");
-    return;
-  }
-  String output;
-  output.reserve(1536);
-  serializeJson(document, output);
-  sendNoCache(server_);
-  server_.send(result.success || polled ? 200 : 400, "application/json", output);
+  sendResultDocument(server_, document, result.success || polled ? 200 : 400);
 }
 
 ThingSpeakMutationResult WebPortal::applyThingSpeakMutation(const ThingSpeakAccountJob::Request& request,
@@ -2654,7 +2335,7 @@ ThingSpeakMutationResult WebPortal::applyThingSpeakMutation(const ThingSpeakAcco
 
 void WebPortal::sendThingSpeakChannels(const ThingSpeakApiResult& result) {
   if (!result.success) {
-    sendJsonResult(false, result.error);
+    sendJsonResult(false, result.error.c_str());
     return;
   }
 
@@ -2694,13 +2375,9 @@ void WebPortal::sendThingSpeakChannels(const ThingSpeakApiResult& result) {
     JsonObject item = channels.add<JsonObject>();
     item["id"] = channelId;
     item["name"] = source["name"] | "Unnamed channel";
-    item["description"] = source["description"] | "";
-    item["metadata"] = source["metadata"] | "";
+    for (const char* key : {"description", "metadata", "url", "latitude", "longitude", "elevation"})
+      item[key] = source[key] | "";
     item["tags"] = tagsAsText(source["tags"]);
-    item["url"] = source["url"] | "";
-    item["latitude"] = source["latitude"] | "";
-    item["longitude"] = source["longitude"] | "";
-    item["elevation"] = source["elevation"] | "";
     item["publicFlag"] = source["public_flag"] | false;
     item["lastEntryId"] = source["last_entry_id"] | 0U;
     item["createdAt"] = source["created_at"] | "";
@@ -2708,16 +2385,31 @@ void WebPortal::sendThingSpeakChannels(const ThingSpeakApiResult& result) {
     item["readApiKey"] = readKey;
     item["writeApiKey"] = writeKey;
     item["localSlot"] = localSlot;
-    item["channelUrl"] =
-        "https://thingspeak.com/channels/" + String(channelId);
-    item["privateUrl"] = "https://thingspeak.com/channels/" +
-                         String(channelId) + "/private_show";
-    item["feedUrl"] = "https://api.thingspeak.com/channels/" +
-                      String(channelId) + "/feeds.json";
-    JsonArray fields = item["fields"].to<JsonArray>();
-    for (uint8_t field = 1; field <= 8; ++field) {
-      fields.add(source["field" + String(field)] | "");
+    char digits[11], url[64];
+    size_t digitCount = 0;
+    if (!appendU32(digits, sizeof(digits), digitCount, channelId)) {
+      sendJsonResult(false, "Invalid ThingSpeak channel ID.");
+      return;
     }
+    struct Link { const char* key; const char* prefix; const char* suffix; };
+    static constexpr Link links[] = {
+        {"channelUrl", "https://thingspeak.com/channels/", ""},
+        {"privateUrl", "https://thingspeak.com/channels/", "/private_show"},
+        {"feedUrl", "https://api.thingspeak.com/channels/", "/feeds.json"}};
+    for (const auto& link : links) {
+      size_t length = 0;
+      if (!appendRawStr(url, sizeof(url), length, link.prefix) ||
+          !appendRawBytes(url, sizeof(url), length, digits, digitCount) ||
+          !appendRawStr(url, sizeof(url), length, link.suffix)) {
+        sendJsonResult(false, "Invalid ThingSpeak channel URL.");
+        return;
+      }
+      item[link.key] = JsonString(url, length);
+    }
+    JsonArray fields = item["fields"].to<JsonArray>();
+    char key[] = "field1";
+    for (; key[5] <= '8'; ++key[5]) fields.add(source[key] | "");
+    if (document.overflowed()) break;
   }
   // Free the parsed upstream response before serializing the station response.
   remote.clear();
@@ -2729,16 +2421,28 @@ void WebPortal::sendThingSpeakChannels(const ThingSpeakApiResult& result) {
   sendStreamedJsonDocument(server_, document);
 }
 
-void WebPortal::createManagedThingSpeakChannel() {
-  if (!validManagedChannelRequest(server_)) {
-    sendJsonResult(false, "Check the name and channel fields.");
+void WebPortal::submitChannelSettings(uint32_t channelId) {
+  const String name = webArg(server_, "name");
+  ThingSpeakAccountJob::Request request;
+  const auto form = managedChannelSettings(server_, name, request.settings);
+  if (form == ChannelForm::Invalid) {
+    sendJsonResult(false, channelId ? "Check the Channel ID, name and fields."
+                                    : "Check the name and channel fields.");
     return;
   }
-  ThingSpeakAccountJob::Request request;
-  request.operation = ThingSpeakAccountJob::Operation::Create;
-  copyText(request.name, server_.arg("name"));
-  request.settings = managedChannelSettings(server_);
+  request.operation = channelId ? ThingSpeakAccountJob::Operation::Update
+                                : ThingSpeakAccountJob::Operation::Create;
+  request.channelId = channelId;
+  copyText(request.name, name);
+  if (form == ChannelForm::NoMemory) {
+    sendJsonResult(false, "Insufficient memory for channel settings.");
+    return;
+  }
   runThingSpeakMutation(std::move(request));
+}
+
+void WebPortal::createManagedThingSpeakChannel() {
+  submitChannelSettings(0);
 }
 
 ThingSpeakMutationResult WebPortal::importThingSpeakChannel(const ThingSpeakAccountJob::Request& request,
@@ -2755,15 +2459,9 @@ ThingSpeakMutationResult WebPortal::importThingSpeakChannel(const ThingSpeakAcco
   const bool quick = request.operation == ThingSpeakAccountJob::Operation::QuickCreate;
   if (quick && writeKey.isEmpty())
     return {false, "Channel created without a Write API Key in the response. Reload account channels before retrying.", channelId};
-  int localSlot = -1;
-  for (size_t slot = 0; slot < kMaxThingSpeakChannels; ++slot) {
-    if (!config_->thingSpeakChannels[slot].occupied) {
-      localSlot = static_cast<int>(slot);
-      break;
-    }
-  }
+  const int localSlot = freeChannelSlot(*config_);
   if (localSlot >= 0) {
-    auto previousConfig = cloneStationConfig(*config_);
+    std::unique_ptr<ChannelBackup> previousConfig(new (std::nothrow) ChannelBackup(*config_, localSlot));
     if (!previousConfig) {
       return {false, "Configuration memory temporarily unavailable.", channelId};
     }
@@ -2773,13 +2471,9 @@ ThingSpeakMutationResult WebPortal::importThingSpeakChannel(const ThingSpeakAcco
     profile.channelId = channelId;
     copyText(profile.readApiKey, readKey);
     copyText(profile.writeApiKey, writeKey);
-    if (localSlot == 0) {
-      config_->thingSpeakDefaultChannelId = channelId;
-      copyText(config_->thingSpeakReadApiKey, readKey);
-      copyText(config_->thingSpeakWriteApiKey, writeKey);
-    }
+    if (!localSlot) syncDefaultChannel(*config_);
     if (!store_->saveStationConfig(*config_)) {
-      *config_ = *previousConfig;
+      previousConfig->restore(*config_, localSlot);
       return {false, "ThingSpeak channel " + String(channelId) +
                      " was created, but its local profile could not be saved. Reload account channels before retrying.",
               channelId};
@@ -2795,52 +2489,46 @@ void WebPortal::updateManagedThingSpeakChannel() {
   if (!readUnsignedArgument(server_, "channelId", channelId, 1)) {
     sendJsonResult(false, "Invalid Channel ID"); return;
   }
-  if (channelId == 0 || !validManagedChannelRequest(server_)) {
-    sendJsonResult(false, "Check the Channel ID, name and fields.");
-    return;
-  }
-  ThingSpeakAccountJob::Request request;
-  request.operation = ThingSpeakAccountJob::Operation::Update;
-  request.channelId = channelId;
-  copyText(request.name, server_.arg("name"));
-  request.settings = managedChannelSettings(server_);
-  runThingSpeakMutation(std::move(request));
+  submitChannelSettings(channelId);
 }
 
 ThingSpeakMutationResult WebPortal::applyThingSpeakUpdate(const ThingSpeakAccountJob::Request& request,
                                                            const ThingSpeakApiResult& result) {
-  JsonDocument remote(psramJsonAllocator());
+  bool changed[kMaxThingSpeakChannels]{};
+  bool localChanged = false;
+  for (size_t slot = 0; slot < kMaxThingSpeakChannels; ++slot) {
+    const auto& profile = config_->thingSpeakChannels[slot];
+    changed[slot] = profile.occupied && profile.channelId == request.channelId;
+    localChanged |= changed[slot];
+  }
+  if (!localChanged) return {true, "ThingSpeak channel updated."};
+
   String readKey;
   String writeKey;
-  if (!deserializeJson(remote, result.response)) {
-    extractApiKeys(remote.as<JsonObjectConst>(), readKey, writeKey);
+  {
+    JsonDocument remote(psramJsonAllocator());
+    if (!deserializeJson(remote, result.response)) {
+      extractApiKeys(remote.as<JsonObjectConst>(), readKey, writeKey);
+    }
   }
   auto previousConfig = cloneStationConfig(*config_);
   if (!previousConfig) {
     return {false, "Configuration memory temporarily unavailable."};
   }
-  bool changed[kMaxThingSpeakChannels]{};
-  bool localChanged = false;
   for (size_t slot = 0; slot < kMaxThingSpeakChannels; ++slot) {
+    if (!changed[slot]) continue;
     auto& profile = config_->thingSpeakChannels[slot];
-    if (!profile.occupied || profile.channelId != request.channelId) continue;
     memcpy(profile.name, request.name, sizeof(profile.name));
     if (!readKey.isEmpty()) copyText(profile.readApiKey, readKey);
     if (!writeKey.isEmpty()) copyText(profile.writeApiKey, writeKey);
-    if (slot == 0) {
-      config_->thingSpeakDefaultChannelId = profile.channelId;
-      copyText(config_->thingSpeakReadApiKey, profile.readApiKey);
-      copyText(config_->thingSpeakWriteApiKey, profile.writeApiKey);
-    }
-    changed[slot] = true;
-    localChanged = true;
+    if (!slot) syncDefaultChannel(*config_);
   }
   // Save the station profile before applying it to live sensor assignments.
   // A successful cloud mutation remains successful even if this local save
   // fails; only local state can be restored here.
-  const bool stationSaved = !localChanged || store_->saveStationConfig(*config_);
+  const bool stationSaved = store_->saveStationConfig(*config_);
   bool localSaved = stationSaved;
-  if (stationSaved && localChanged) {
+  if (stationSaved) {
     for (size_t slot = 0; slot < kMaxThingSpeakChannels; ++slot) if (changed[slot]) {
       localSaved = registry_->syncThingSpeakProfile(slot, config_->thingSpeakChannels[slot]) && localSaved;
     }
@@ -2859,62 +2547,47 @@ ThingSpeakMutationResult WebPortal::applyThingSpeakUpdate(const ThingSpeakAccoun
                                 : "Cloud updated, but the local assignment could not be saved."};
 }
 
-void WebPortal::clearManagedThingSpeakChannel() {
-  uint32_t channelId = 0;
+void WebPortal::runChannelAction(ThingSpeakAccountJob::Operation operation) {
+  uint32_t channelId;
   if (!readUnsignedArgument(server_, "channelId", channelId, 1)) {
-    sendJsonResult(false, "Invalid Channel ID"); return;
-  }
-  if (channelId == 0) {
-    sendJsonResult(false, "Invalid Channel ID.");
+    sendJsonResult(false, "Invalid Channel ID");
     return;
   }
   ThingSpeakAccountJob::Request request;
-  request.operation = ThingSpeakAccountJob::Operation::Clear;
+  request.operation = operation;
   request.channelId = channelId;
   runThingSpeakMutation(std::move(request));
+}
+
+void WebPortal::clearManagedThingSpeakChannel() {
+  runChannelAction(ThingSpeakAccountJob::Operation::Clear);
 }
 
 void WebPortal::deleteManagedThingSpeakChannel() {
-  uint32_t channelId = 0;
-  if (!readUnsignedArgument(server_, "channelId", channelId, 1)) {
-    sendJsonResult(false, "Invalid Channel ID"); return;
-  }
-  if (channelId == 0) {
-    sendJsonResult(false, "Invalid Channel ID.");
-    return;
-  }
-  ThingSpeakAccountJob::Request request;
-  request.operation = ThingSpeakAccountJob::Operation::Delete;
-  request.channelId = channelId;
-  runThingSpeakMutation(std::move(request));
+  runChannelAction(ThingSpeakAccountJob::Operation::Delete);
 }
 
 ThingSpeakMutationResult WebPortal::applyThingSpeakDelete(uint32_t channelId) {
-  auto previousConfig = cloneStationConfig(*config_);
-  if (!previousConfig) {
-    return {false, "Configuration memory temporarily unavailable."};
-  }
-  bool removedSlot[kMaxThingSpeakChannels]{};
-  bool changed = false;
+  std::unique_ptr<StationConfig> previousConfig;
+  static_assert(kMaxThingSpeakChannels <= 32);
+  uint32_t removed = 0;
   for (size_t slot = 0; slot < kMaxThingSpeakChannels; ++slot) {
     auto& profile = config_->thingSpeakChannels[slot];
     if (!profile.occupied || profile.channelId != channelId) {
       continue;
     }
-    profile = ThingSpeakChannelProfile{};
-    if (slot == 0) {
-      config_->thingSpeakDefaultChannelId = 0;
-      config_->thingSpeakReadApiKey[0] = '\0';
-      config_->thingSpeakWriteApiKey[0] = '\0';
+    if (!previousConfig) {
+      previousConfig = cloneStationConfig(*config_);
+      if (!previousConfig) return {false, "Configuration memory temporarily unavailable."};
     }
-    removedSlot[slot] = true;
-    changed = true;
+    clearChannelProfile(*config_, slot);
+    removed |= 1U << slot;
   }
-  const bool stationSaved = !changed || store_->saveStationConfig(*config_);
+  const bool stationSaved = !removed || store_->saveStationConfig(*config_);
   bool localSaved = stationSaved;
-  if (stationSaved && changed) {
+  if (stationSaved && removed) {
     for (size_t slot = 0; slot < kMaxThingSpeakChannels; ++slot) {
-      if (removedSlot[slot]) {
+      if (removed & (1U << slot)) {
         localSaved = registry_->removeThingSpeakProfile(slot) && localSaved;
       }
     }
@@ -2924,7 +2597,7 @@ ThingSpeakMutationResult WebPortal::applyThingSpeakDelete(uint32_t channelId) {
     if (stationSaved) {
       store_->saveStationConfig(*previousConfig);
       for (size_t slot = 0; slot < kMaxThingSpeakChannels; ++slot) {
-        if (removedSlot[slot]) {
+        if (removed & (1U << slot)) {
           registry_->syncThingSpeakProfile(slot, previousConfig->thingSpeakChannels[slot]);
         }
       }
@@ -2935,28 +2608,31 @@ ThingSpeakMutationResult WebPortal::applyThingSpeakDelete(uint32_t channelId) {
 }
 
 void WebPortal::resetSensor() {
-  uint8_t mac[6];
-  const bool ok = SensorRegistry::parseMac(server_.arg("mac"), mac) &&
-                  registry_->requestFactoryReset(mac);
-  sendJsonResult(ok, ok ? "The sensor will be reset at its next check-in."
-                        : "Sensor not found");
+  requestSensorReset(false);
 }
 
 void WebPortal::resetSensorIaqCalibration() {
+  requestSensorReset(true);
+}
+
+void WebPortal::requestSensorReset(bool iaqOnly) {
   uint8_t mac[6];
-  const bool ok = SensorRegistry::parseMac(server_.arg("mac"), mac) &&
-                  registry_->requestIaqCalibrationReset(mac);
-  sendJsonResult(
-      ok,
-      ok ? "The IAQ learning state will be cleared at the next check-in, then calibration will restart."
-         : "Sensor not found");
+  const bool ok = SensorRegistry::parseMac(webArg(server_, "mac"), mac) &&
+      (iaqOnly ? registry_->requestIaqCalibrationReset(mac) : registry_->requestFactoryReset(mac));
+  const char* message = iaqOnly
+      ? "The IAQ learning state will be cleared at the next check-in, then calibration will restart."
+      : "The sensor will be reset at its next check-in.";
+  sendJsonResult(ok, ok ? message : "Sensor not found");
 }
 
 void WebPortal::deleteSensor() {
   uint8_t mac[6];
-  const bool ok = SensorRegistry::parseMac(server_.arg("mac"), mac) &&
-                  registry_->deleteSensor(mac, server_.arg("pendingOnly") == "1");
-  if (ok) otaService.forget(mac);
+  const bool ok = SensorRegistry::parseMac(webArg(server_, "mac"), mac) &&
+                  registry_->deleteSensor(mac, webArg(server_, "pendingOnly") == "1");
+  if (ok && !otaService.forget(mac)) {
+    sendJsonResult(false, "Sensor removed, but OTA cleanup failed. Check pending updates.");
+    return;
+  }
   sendJsonResult(
       ok,
       ok ? "Sensor removed from the station. A powered sensor will be detected again at its next check-in."
@@ -2964,7 +2640,7 @@ void WebPortal::deleteSensor() {
 }
 
 void WebPortal::factoryReset() {
-  if (server_.arg("confirm") != "RESET") {
+  if (webArg(server_, "confirm") != "RESET") {
     sendJsonResult(false, "Confirmation does not match");
     return;
   }
@@ -2975,8 +2651,7 @@ void WebPortal::factoryReset() {
   if (registry_ != nullptr) registry_->resetForFactory();
   dashboardLayout_ = DashboardLayout{};
   dashboardLayoutLoaded_ = false;
-  const bool cleared = store_->factoryReset();
-  if (cleared) otaService.forget();
+  const bool cleared = store_->factoryReset() && otaService.forget();
   sendJsonResult(cleared,
                  cleared
                      ? "Factory settings cleared. W-Charger is restarting."
@@ -2984,26 +2659,15 @@ void WebPortal::factoryReset() {
                  true);
 }
 
-void WebPortal::sendJsonResult(bool success, const String& message,
+void WebPortal::sendJsonResult(bool success, const char* message,
                                bool restartRequired,
                                bool authenticationChanged) {
   JsonDocument document;
   document["success"] = success;
-  document["message"] = message;
+  document["message"] = message ? message : "";
   document["restart"] = restartRequired;
   document["authenticationChanged"] = authenticationChanged;
-  if (document.overflowed()) {
-    sendNoCache(server_);
-    server_.send(503, "application/json",
-                 "{\"success\":false,\"message\":\"Configuration memory temporarily unavailable\"}");
-    return;
-  }
-  String output;
-  output.reserve(1536);
-  serializeJson(document, output);
-  sendNoCache(server_);
-  server_.send(success ? 200 : 400, "application/json", output);
-  if (restartRequired) {
+  if (sendResultDocument(server_, document, success ? 200 : 400) && restartRequired) {
     scheduleRestart();
   }
 }

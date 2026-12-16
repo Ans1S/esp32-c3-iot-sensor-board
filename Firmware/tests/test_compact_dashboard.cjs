@@ -48,6 +48,41 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     });
     await page.goto('http://station.test/dashboard');
     await page.locator('.sensorSummary').first().waitFor();
+    const checkBatteryLayout=async count=>{
+      for(const width of [320,375,430,768,1024,1440,2560]){
+        await page.setViewportSize({width,height:900});
+        const fits=await page.locator('.batteryVoltage').evaluateAll(elements=>elements.map(v=>{
+          const b=v.parentElement,tile=b.closest('button'),unit=b.firstElementChild;
+          const box=tile.getBoundingClientRect(),line=v.getBoundingClientRect();
+          return line.top>=unit.getBoundingClientRect().bottom-1&&line.bottom<=box.bottom&&
+            box.left>=0&&box.right<=innerWidth&&b.scrollWidth<=b.clientWidth&&
+            b.scrollHeight<=b.clientHeight&&v.scrollWidth<=v.clientWidth;
+        }));
+        assert.deepEqual(fits,Array(count).fill(true),'Battery tile at '+width+'px');
+      }
+      await page.setViewportSize({width:1280,height:1000});
+    };
+    assert.deepEqual(await page.locator('.batteryVoltage').allTextContents(),['3.805 V','3.900 V']);
+    assert.deepEqual(await page.locator('b:has(.batteryVoltage)').evaluateAll(bs=>bs.map(b=>b.firstChild.textContent.trim())),['41','64']);
+    assert.deepEqual(await page.evaluate(()=>{
+      const reading=(batteryMv,pcbVersion=4,telemetryFlags=0)=>{
+        const el=document.createElement('div');
+        el.innerHTML=batteryTile({batteryMv,pcbVersion,telemetryFlags,mac:'test'});
+        return el.querySelector('b').textContent;
+      };
+      for(const pcb of [3,4]){
+        let last=0;
+        for(let mv=2000;mv<=5000;mv++){
+          const pct=batteryPercent(mv,pcb);
+          if(pct<last||pct>100||!Number.isInteger(pct))throw Error('Invalid battery curve');
+          last=pct;
+        }
+      }
+      return [reading(3300,3),reading(3300),reading(2750,4,256),reading(3840),reading(4200),
+        reading(0),reading(4010,4,2),reading(65535),reading(4000,0)];
+    }),['0 %3.300 V','3 %3.300 V','0 %2.750 V','50 %3.840 V','100 %4.200 V',
+      '– %– V','– %– V','– %– V','– %4.000 V']);
+    await checkBatteryLayout(2);
     assert.equal(await page.locator('.sensorSummary').count(),2);
     assert.equal(await page.locator('.historySvg,.recordingPanel').count(),0);
     await page.waitForTimeout(1100);
@@ -60,6 +95,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     await page.locator('.sensorSummary').first().locator('.meta').click();
     await page.locator('.historySvg').waitFor();
     await checkBackSpacing();
+    await checkBatteryLayout(1);
     assert.equal(await page.locator('.sensorTop .sensorIdentity').count(),1);
     assert.equal(await page.locator('.sensorTop .sensorActions a').filter({hasText:'Firmware'}).count(),1);
     assert.equal(await page.locator('.sensorTop .sensorActions button').filter({hasText:'Edit'}).count(),1);

@@ -10,7 +10,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import warnings
 
 
 def output(tool, *arguments):
@@ -53,6 +55,14 @@ def main():
     suffix = ".exe" if Path(args.tool_prefix + "nm.exe").exists() else ""
     nm = args.tool_prefix + "nm" + suffix
     objdump = args.tool_prefix + "objdump" + suffix
+    # Generic Xtensa binutils can decode ESP32-S3 SALTU as EXCW.
+    if args.target == "station_s3" and args.tool_prefix.endswith("xtensa-esp-elf-"):
+        prefix = args.tool_prefix[:-len("xtensa-esp-elf-")] + "xtensa-esp32s3-elf-"
+        specific = shutil.which(prefix + "objdump" + suffix)
+        if specific:
+            objdump = specific
+        else:
+            warnings.warn("Generic Xtensa decoding may misidentify ESP32-S3 instructions")
     symbols = output(nm, "-S", "-C", "-l", "--size-sort", args.elf)
     disassembly = output(objdump, "-d", "-C", args.elf)
     headers = output(objdump, "-h", args.elf)
@@ -98,7 +108,7 @@ def main():
         writer.writerows(rows)
     summary = {"phase": args.phase, "target": args.target,
                "elf_sha256": hashlib.sha256(args.elf.read_bytes()).hexdigest(),
-               "project_symbols": len(rows), "sections": sections}
+               "project_symbols": len(rows), "objdump": Path(objdump).name, "sections": sections}
     (args.output / (stem + "-elf.json")).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: value for key, value in summary.items() if key != "sections"}))
 

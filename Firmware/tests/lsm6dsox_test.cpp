@@ -12,7 +12,10 @@ int main() {
   auto started = millis();
   assert(!driver.begin(0x6A) && millis() - started <= 101);
   Wire.stuckReset = false;
-  assert(driver.begin(0x6A));
+  Wire.ignoreGyro = true;
+  assert(!driver.begin(0x6A) && Wire.pairedWrites == 1);
+  Wire.ignoreGyro = false;
+  assert(driver.begin(0x6A) && Wire.pairedWrites == 2);
   assert(Wire.registers[0x10] == 0x48 && Wire.registers[0x11] == 0x44);
   assert(Wire.registers[0x12] == 0x44 && Wire.registers[0x09] == 0x44 && Wire.registers[0x0A] == 6);
   assert(!driver.read().valid); // No fabricated zero measurement.
@@ -83,7 +86,7 @@ int main() {
   r = driver.read();
   printf("IMU snapshot of 18 FIFO words: %u read requests, %zu FIFO transactions\n",
          Wire.readRequests, Wire.fifoRequests.size());
-  assert(Wire.readRequests == 4 && (Wire.fifoRequests == std::vector<uint8_t>{56, 56, 14}));
+  assert(Wire.readRequests == 2 && (Wire.fifoRequests == std::vector<uint8_t>{126}));
   assert(r.valid && r.motion.sampleCount == 9 && Wire.fifo.empty());
   assert(fabs(r.motion.accelerationG[0] - 10400 * .000122F) < .00001F);
   assert(fabs(r.motion.accelerationG[1] - -4000 * .000122F) < .00001F);
@@ -91,11 +94,12 @@ int main() {
   assert(fabs(r.motion.angularRateDps[1] - 10400 * .0175F) < .0001F);
   Wire.fifoRequests.clear();
   Wire.shortFifoRequest = 2;
-  for (int i = 0; i < 9; ++i) {
+  for (int i = 0; i < 10; ++i) {
     Wire.sample(2, 8197, 0, 0);
     Wire.sample(1, 100, 0, 0);
   }
   assert(!driver.poll());
+  assert((Wire.fifoRequests == std::vector<uint8_t>{126, 14}));
   r = driver.read(false);
   assert(!r.valid && r.motion.sampleCount == 0 && (r.live.flags & lil::protocol::kLiveGap));
   assert(!driver.poll());

@@ -16,20 +16,22 @@ constexpr uint32_t kStateMagic = 0x42534545UL;  // "BSEE"
 constexpr size_t kMaxStateSize = 256;
 
 struct StoredState {
-  uint32_t magic = kStateMagic;
-  uint16_t length = 0;
-  uint16_t reserved = 0;
-  uint32_t crc = 0;
-  uint8_t data[kMaxStateSize]{};
+  uint32_t magic;
+  uint16_t length;
+  uint16_t reserved;
+  uint32_t crc;
+  uint8_t data[kMaxStateSize];
 };
 
+constexpr uint32_t kCalibrationMagic = 0x49415132UL;  // "IAQ2"
 struct StoredCalibration {
-  uint32_t magic = 0x49415132UL;  // "IAQ2"
-  uint32_t elapsedSeconds = 0;
-  uint8_t calibrationReady = 0;
-  uint8_t reserved[3]{};
-  uint32_t crc = 0;
+  uint32_t magic;
+  uint32_t elapsedSeconds;
+  uint8_t calibrationReady;
+  uint8_t reserved[3];
+  uint32_t crc;
 };
+static_assert(sizeof(StoredState) == 268 && sizeof(StoredCalibration) == 16);
 
 uint32_t calibrationCrc(const StoredCalibration& stored) {
   return lil::protocol::crc32(
@@ -44,11 +46,9 @@ bool BsecStateStore::begin() {
 }
 
 bool BsecStateStore::load(uint8_t* state, size_t length) {
-  if (state == nullptr || length == 0 || length > kMaxStateSize ||
-      preferences_.getBytesLength(kStateKey) != sizeof(StoredState)) {
-    return false;
-  }
-  StoredState stored{};
+  if (!state || !length || length > kMaxStateSize) return false;
+  // Preferences checks blob length internally. Inspect only complete reads.
+  StoredState stored;
   if (preferences_.getBytes(kStateKey, &stored, sizeof(stored)) !=
           sizeof(stored) ||
       stored.magic != kStateMagic || stored.length != length ||
@@ -63,9 +63,12 @@ bool BsecStateStore::save(const uint8_t* state, size_t length) {
   if (state == nullptr || length == 0 || length > kMaxStateSize) {
     return false;
   }
-  StoredState stored{};
+  StoredState stored;
+  stored.magic = kStateMagic;
   stored.length = static_cast<uint16_t>(length);
+  stored.reserved = 0;
   memcpy(stored.data, state, length);
+  memset(stored.data + length, 0, kMaxStateSize - length);
   stored.crc = lil::protocol::crc32(stored.data, length);
   return preferences_.putBytes(kStateKey, &stored, sizeof(stored)) ==
          sizeof(stored);
@@ -73,14 +76,10 @@ bool BsecStateStore::save(const uint8_t* state, size_t length) {
 
 bool BsecStateStore::loadCalibration(uint32_t& elapsedSeconds,
                                      bool& calibrationReady) {
-  if (preferences_.getBytesLength(kCalibrationKey) !=
-      sizeof(StoredCalibration)) {
-    return false;
-  }
-  StoredCalibration stored{};
+  StoredCalibration stored;
   if (preferences_.getBytes(kCalibrationKey, &stored, sizeof(stored)) !=
       sizeof(stored) ||
-      stored.magic != StoredCalibration{}.magic ||
+      stored.magic != kCalibrationMagic ||
       stored.calibrationReady > 1 ||
       stored.crc != calibrationCrc(stored)) {
     return false;
@@ -93,6 +92,7 @@ bool BsecStateStore::loadCalibration(uint32_t& elapsedSeconds,
 bool BsecStateStore::saveCalibration(uint32_t elapsedSeconds,
                                      bool calibrationReady) {
   StoredCalibration stored{};
+  stored.magic = kCalibrationMagic;
   stored.elapsedSeconds = elapsedSeconds;
   stored.calibrationReady = calibrationReady ? 1 : 0;
   stored.crc = calibrationCrc(stored);

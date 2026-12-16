@@ -106,8 +106,8 @@ class HttpResponseBody {
     return false;
   }
 
-  bool readLine(char (&line)[128]) {
-    size_t length = 0;
+  bool readLine(char (&line)[128], size_t& length) {
+    length = 0;
     while (requireData()) {
       const uint8_t byte = buffer_[offset_++];
       if (byte == '\r') {
@@ -147,9 +147,10 @@ class HttpResponseBody {
 
   void readChunks() {
     char line[128];
+    size_t length;
     for (;;) {
       size_t size = 0;
-      if (!readLine(line) || !readChunkSize(line, size)) return;
+      if (!readLine(line, length) || !readChunkSize(line, size)) return;
       if (size == 0) break;
       if (!readExact(size) || !requireData()) return;
       if (buffer_[offset_++] != '\r') {
@@ -159,8 +160,8 @@ class HttpResponseBody {
       if (!expectLf()) return;
     }
     size_t trailers = 0;
-    while (readLine(line) && line[0] != '\0') {
-      trailers += strlen(line) + 2;
+    while (readLine(line, length) && length) {
+      trailers += length + 2;
       if (trailers > 1024) {
         status_ = HttpBodyStatus::Invalid;
         return;

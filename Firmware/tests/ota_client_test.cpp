@@ -17,6 +17,7 @@ void operator delete[](void* pointer) noexcept { std::free(pointer); }
 bool lil::ota::verifyManifest(const Manifest& m) { return validManifest(m) && sensor::signatureValid; }
 using namespace sensor;
 void reset() {
+  hashStarts = failHashStartAt = 0;
   failOtaBufferAllocation = false; otaBufferAllocations = 0;
   failPrefixReadAt = 0; prefixReadSizes.clear();
   testTime=0; readDelayMs=0;
@@ -38,6 +39,19 @@ void reset() {
 BatteryReading run(uint16_t millivolts=4000) { EspNowTransport radio; SensorRuntimeConfig config; AdcReader adc; BatteryReading battery{true,millivolts}; checkOta(radio,config,adc,battery); return battery; }
 void complete() { bool restarted=false; try {run();} catch(Restart&) {restarted=true;} assert(restarted&&selected); assert(std::equal(image.begin(),image.end(),flash.begin())); }
 int main() {
+  reset(); linkReady = false; run();
+  assert(!helloRequests && !readRequests && !began && !selected);
+  linkReady = true;
+  reset(); failHashStartAt = 1; run();
+  assert(!began && !selected && failures.back() == lil::ota::Failure::FlashBegin);
+  reset(); breakAt = 20000; run();
+  assert(hashStarts == 1);
+  flash[0] ^= 1;
+  breakAt = UINT32_MAX;
+  failHashStartAt = 3;
+  run();
+  assert(hashStarts == 3 && began == 1 && resumed == UINT32_MAX && !selected);
+  assert(failures.back() == lil::ota::Failure::FlashBegin);
   reset(); offerCompactRead=true; breakAt=20000; run();
   prefixReadSizes.clear(); breakAt=UINT32_MAX; complete();
   const size_t chunk = FLOW_OPTIMIZED ? 4096 : 1024;
@@ -49,6 +63,11 @@ int main() {
   reset(); breakAt=20000; run(); prefixReadSizes.clear();
   failPrefixReadAt=1; breakAt=UINT32_MAX; complete();
   assert(began == 2 && resumed == UINT32_MAX); // Failed prefix verification never resumes.
+  reset(); breakAt = 20000; run();
+  Preferences::failReadAfterCopy = true;
+  breakAt = UINT32_MAX; complete();
+  Preferences::failReadAfterCopy = false;
+  assert(began == 2 && resumed == UINT32_MAX);
   reset(); failOtaBufferAllocation=true; run();
   assert(!began && !selected && states.back()==lil::ota::State::Paused && failures.back()==lil::ota::Failure::FlashBegin);
   lil::ota::Identity identity{};

@@ -9,10 +9,13 @@
 #endif
 #include <sys/stat.h>
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <new>
+#include <type_traits>
 #include <unistd.h>
 
 #ifndef NORMAL_HISTORY_MOUNT_PATH
@@ -24,17 +27,16 @@ namespace {
 constexpr uint32_t kMagic = 0x32545348;
 constexpr uint8_t kEnvironment = 1, kTemperature = 2, kMotion = 3, kExtended = 4;
 constexpr uint16_t kMaxRowWidth = 64;
-constexpr size_t kReadBatchRows = 8;
+constexpr size_t kReadBatchBytes = 512;
 constexpr size_t kHistoryFilenameLength = sizeof("hist2-000000000000-00000000.bin") - 1;
 constexpr size_t kHistoryPathCapacity = sizeof(NORMAL_HISTORY_MOUNT_PATH) + 1 + kHistoryFilenameLength;
-#pragma pack(push, 1)
 struct Header {
-  uint32_t magic = kMagic;
-  uint16_t version = 1, width = 0;
-  uint8_t mac[6]{};
-  uint8_t kind = 0, reservedByte = 0;
-  uint32_t generation = 0, interval = 0, crc = 0;
-  uint8_t reserved[36]{};
+  uint32_t magic;
+  uint16_t version, width;
+  uint8_t mac[6];
+  uint8_t kind, reservedByte;
+  uint32_t generation, interval, crc;
+  uint8_t reserved[36];
 };
 struct EnvironmentRow { HistorySample sample{}; uint32_t crc = 0; };
 struct ExtendedRow {
@@ -44,37 +46,62 @@ struct ExtendedRow {
   lil::protocol::ExtendedReading extended{};
   uint32_t crc = 0;
 };
-#pragma pack(pop)
+static_assert(offsetof(Header, crc) == 24 && offsetof(EnvironmentRow, crc) == 40 &&
+              offsetof(ExtendedRow, crc) == 36);
 static_assert(sizeof(Header) == 64 && sizeof(EnvironmentRow) == 44 && sizeof(ExtendedRow) == 40);
 struct Guard {
   SemaphoreHandle_t mutex;
   explicit Guard(SemaphoreHandle_t value) : mutex(value) { xSemaphoreTake(mutex, portMAX_DELAY); }
   ~Guard() { xSemaphoreGive(mutex); }
 };
+constexpr size_t readBatchRowsForWidth(uint16_t width) {
+  switch (width) {
+    case 32: return kReadBatchBytes / 32;
+    case 40: return kReadBatchBytes / 40;
+    case 44: return kReadBatchBytes / 44;
+    case 64: return kReadBatchBytes / 64;
+    default: return 0;
+  }
+}
+constexpr size_t rowsPerPageForWidth(size_t dataBytes, uint16_t width) {
+  switch (width) {
+    case 32: return dataBytes / 32;
+    case 40: return dataBytes / 40;
+    case 44: return dataBytes / 44;
+    case 64: return dataBytes / 64;
+    default: return 0;
+  }
+}
 class PageRows {
  public:
   PageRows(FILE* file, uint16_t width, size_t rows)
-      : file_(file), remaining_(rows), width_(width) {}
+      : file_(file), remaining_(rows), width_(width),
+        batchRows_(file ? readBatchRowsForWidth(width) : 0) {}
 
   const uint8_t* next() {
     if (offset_ == available_) {
       if (remaining_ == 0) return nullptr;
-      const size_t requested = std::min(remaining_, kReadBatchRows);
+      const size_t requested = std::min(remaining_, batchRows_);
       available_ = fread(bytes_, width_, requested, file_);
       offset_ = 0;
       // Consume the complete prefix of a short batch without retrying a torn
       // row. The caller decides whether an early end is a read error.
+      if (available_ != requested && !feof(file_)) failed_ = true;
       remaining_ = available_ == requested ? remaining_ - requested : 0;
       if (available_ == 0) return nullptr;
     }
     return bytes_ + offset_++ * width_;
   }
 
+  bool failed() const { return failed_; }
+
  private:
+  bool failed_ = false;
   FILE* file_;
   size_t remaining_, offset_ = 0, available_ = 0;
   uint16_t width_;
-  uint8_t bytes_[kReadBatchRows * kMaxRowWidth];
+  const size_t batchRows_;
+  uint8_t bytes_[kReadBatchBytes];
 };
 uint8_t kindFor(lil::protocol::EnvironmentalSensorType type) {
   return type == lil::protocol::EnvironmentalSensorType::kTmp117 ? kTemperature :
@@ -92,8 +119,9 @@ void pathFor(const uint8_t mac[6], uint32_t generation, char (&path)[kHistoryPat
   memcpy(p, kPrefix, sizeof(kPrefix) - 1);
   p += sizeof(kPrefix) - 1;
   for (size_t i = 0; i < 6; ++i) {
-    *p++ = kHex[mac[i] >> 4];
-    *p++ = kHex[mac[i] & 0x0FU];
+    const uint8_t byte = mac[i];
+    *p++ = kHex[byte >> 4];
+    *p++ = kHex[byte & 0x0FU];
   }
   *p++ = '-';
   for (int shift = 28; shift >= 0; shift -= 4) {
@@ -136,7 +164,6 @@ void encodeEnvironment(EnvironmentRow& row, uint32_t timestamp, const lil::proto
   row.crc = lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&s),sizeof(s));
 }
 void encodeExtended(ExtendedRow& row, uint32_t timestamp, const lil::protocol::TelemetryPayload& t) {
-  row = {};
   row.timestamp = timestamp;
   row.capabilities = t.capabilities;
   row.flags = t.flags;
@@ -151,22 +178,28 @@ void encodeExtended(ExtendedRow& row, uint32_t timestamp, const lil::protocol::T
 #if defined(__GNUC__) && !defined(__clang__)
 [[gnu::optimize("O2")]]
 #endif
+void decodeEnvironment(const HistorySample& s, lil::protocol::TelemetryPayload& t) {
+  t.capabilities = s.capabilities;
+  t.temperatureC = s.temperatureCentiC * 0.01F; t.humidityPercent = s.humidityCentiPercent * 0.01F;
+  t.pressureHpa = s.pressureDeciHpa * 0.1F; t.iaq = s.iaqDeci * 0.1F;
+  t.gasResistanceOhms = s.gasResistanceOhms; t.batteryMillivolts = s.batteryMillivolts;
+  t.sensorType = static_cast<lil::protocol::EnvironmentalSensorType>(s.sensorType);
+  t.pcbVersion = s.pcbVersion; t.iaqAccuracy = s.iaqAccuracy;
+}
 bool decode(const uint8_t* bytes, uint8_t kind, NormalHistoryPoint& point) {
-  point = {};
+  // Construct the decoded payload directly in its final slot, including V5 defaults.
+  using Payload = lil::protocol::TelemetryPayload;
+  static_assert(std::is_trivially_destructible_v<Payload>);
   if (kind == kEnvironment) {
     EnvironmentRow row; memcpy(&row,bytes,sizeof(row));
     if (row.crc != lil::protocol::crc32(bytes,sizeof(HistorySample))) return false;
-    const auto& s = row.sample; auto& t = point.telemetry;
-    point.timestamp = s.timestamp; t.capabilities = s.capabilities;
-    t.temperatureC = s.temperatureCentiC * 0.01F; t.humidityPercent = s.humidityCentiPercent * 0.01F;
-    t.pressureHpa = s.pressureDeciHpa * 0.1F; t.iaq = s.iaqDeci * 0.1F;
-    t.gasResistanceOhms = s.gasResistanceOhms; t.batteryMillivolts = s.batteryMillivolts;
-    t.sensorType = static_cast<lil::protocol::EnvironmentalSensorType>(s.sensorType);
-    t.pcbVersion = s.pcbVersion; t.iaqAccuracy = s.iaqAccuracy;
+    new (&point.telemetry) Payload{};
+    point.timestamp = row.sample.timestamp;
+    decodeEnvironment(row.sample, point.telemetry);
   } else if (kind == kExtended) {
     ExtendedRow row; memcpy(&row, bytes, sizeof(row));
     if (row.crc != lil::protocol::crc32(bytes, offsetof(ExtendedRow, crc))) return false;
-    auto& t = point.telemetry;
+    auto& t = *new (&point.telemetry) Payload{};
     point.timestamp = row.timestamp;
     t.capabilities = row.capabilities;
     t.flags = row.flags;
@@ -177,7 +210,8 @@ bool decode(const uint8_t* bytes, uint8_t kind, NormalHistoryPoint& point) {
   } else {
     lil::recording::Record record{}; memcpy(&record,bytes,widthFor(kind));
     if (!lil::recording::valid(record) || kindFor(record.type) != kind) return false;
-    point.timestamp = record.sampleMs; point.telemetry = lil::recording::decode(record);
+    point.timestamp = record.sampleMs;
+    new (&point.telemetry) Payload(lil::recording::decode(record));
   }
   return point.timestamp >= 1577836800UL && lil::protocol::validTelemetryValues(point.telemetry);
 }
@@ -223,13 +257,30 @@ bool PagedHistory::begin(bool mounted) {
   auto* bootPageBuf = static_cast<uint8_t*>(
       heap_caps_malloc(kPageDataBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 #endif
-  while (auto* entry=readdir(directory)) {
+  char path[kHistoryPathCapacity] = NORMAL_HISTORY_MOUNT_PATH "/";
+  NormalHistoryPoint point{};
+  for (;;) {
+    errno = 0;
+    const auto* entry = readdir(directory);
+    if (!entry) {
+      if (errno) mounted_ = false;
+      break;
+    }
     if (strncmp(entry->d_name,"hist2-",6) || strlen(entry->d_name)!=kHistoryFilenameLength ||
         strcmp(entry->d_name+kHistoryFilenameLength-4,".bin")) continue;
-    char path[kHistoryPathCapacity];
-    snprintf(path, sizeof(path), NORMAL_HISTORY_MOUNT_PATH "/%.*s", int(kHistoryFilenameLength), entry->d_name);
-    FILE* file=fopen(path,"rb"); if (!file) continue;
-    Header h{}; const bool headerOk=fread(&h,1,sizeof(h),file)==sizeof(h)&&validHeader(h);
+    memcpy(path + sizeof(NORMAL_HISTORY_MOUNT_PATH), entry->d_name, kHistoryFilenameLength + 1);
+    FILE* file = fopen(path, "rb");
+    if (!file) { mounted_ = false; break; }
+    Header h;
+    // Separate a torn header at EOF from a transient I/O failure. On error
+    // preserve the file and prevent writes from reusing its generation.
+    const size_t headerBytes = fread(&h, 1, sizeof(h), file);
+    if (ferror(file) || (headerBytes != sizeof(h) && !feof(file))) {
+      fclose(file);
+      mounted_ = false;
+      break;
+    }
+    const bool headerOk = headerBytes == sizeof(h) && validHeader(h);
     char expected[kHistoryPathCapacity]; if (headerOk) pathFor(h.mac,h.generation,expected);
     if (!headerOk || strcmp(expected,path)) {
       fclose(file);
@@ -239,40 +290,50 @@ bool PagedHistory::begin(bool mounted) {
     }
     generation_ = std::max(generation_, h.generation);
     if (pageCount_ == kMaxPages) { fclose(file); continue; }
-    Page page{}; memcpy(page.mac,h.mac,6);page.generation=h.generation;page.interval=h.interval;page.width=h.width;page.kind=h.kind;
-    NormalHistoryPoint point{};
+    Page page{};
+    memcpy(page.mac, h.mac, 6);
+    page.generation = h.generation;
+    page.interval = h.interval;
+    page.width = h.width;
+    page.kind = h.kind;
+    const uint8_t* data = nullptr;
+    size_t count = rowsPerPageForWidth(kPageBytes - kHeaderBytes, h.width);
 #ifdef ESP_PLATFORM
     if (bootPageBuf) {
-      const size_t maxBytes = ((kPageDataBytes) / h.width) * size_t(h.width);
-      const size_t readBytes = fread(bootPageBuf, 1, maxBytes, file);
-      const size_t readRows = readBytes / h.width;
-      for (size_t row = 0; row < readRows; ++row) {
-        if (!decode(bootPageBuf + row * h.width, h.kind, point) ||
-            (page.last && point.timestamp <= page.last)) break;
-        if (!page.first) page.first = point.timestamp;
-        page.last = point.timestamp;
-        ++page.count;
-      }
-      if (page.count > 0) {
-        storePageCache(page, bootPageBuf, size_t(page.count) * page.width);
-      }
-    } else
-#endif
-    {
-      PageRows rows(file, h.width, (kPageBytes - kHeaderBytes) / h.width);
-      while (const auto* row = rows.next()) {
-        if (!decode(row,h.kind,point) || (page.last&&point.timestamp<=page.last)) break;
-        if (!page.first) page.first=point.timestamp;
-        page.last=point.timestamp;++page.count;
-      }
+      const size_t got = fread(bootPageBuf, h.width, count, file);
+      if (got < count && !feof(file)) mounted_ = false;
+      count = got;
+      data = bootPageBuf;
     }
-    fclose(file);pages_[pageCount_++]=page;delay(1);
+#endif
+    PageRows rows(data ? nullptr : file, h.width, count);
+    while (page.count < count) {
+      const auto* row = data ? data + page.count * h.width : rows.next();
+      if (!row || !decode(row, h.kind, point) || point.timestamp <= page.last) break;
+      if (!page.count) page.first = point.timestamp;
+      page.last = point.timestamp;
+      ++page.count;
+    }
+    if (rows.failed() || ferror(file)) mounted_ = false;
+    fclose(file);
+    if (!mounted_) break;
+#ifdef ESP_PLATFORM
+    if (data && page.count) storePageCache(page, data, size_t(page.count) * page.width);
+#endif
+    pages_[pageCount_++] = page;
+    delay(1);
   }
 #ifdef ESP_PLATFORM
   if (bootPageBuf) heap_caps_free(bootPageBuf);
 #endif
   closedir(directory);
-  std::sort(pages_.begin(),pages_.begin()+pageCount_,[](const Page& a,const Page& b){return a.generation<b.generation;});
+  if (!mounted_) {
+    pageCount_ = 0;
+    return true;  // Keep the station running without a partial history.
+  }
+  if (pageCount_ > 1)
+    std::sort(pages_.begin(), pages_.begin() + pageCount_,
+              [](const Page& a, const Page& b) { return a.generation < b.generation; });
   (void)quotaPages();
   return true;
 }
@@ -305,29 +366,34 @@ void PagedHistory::configure(const SensorConfig* configs,size_t count) {
   if (!mutex_ || !configs) return;
   Guard lock(mutex_);
   // Configuration changes do not allocate or resize the persistent history.
-  for(size_t i=0;i<std::min(count,nodes_.size());++i){
-    auto& n=nodes_[i];const auto& c=configs[i];
-    const bool enabled=c.occupied&&c.provisioned&&c.environmentalSensorType!=lil::protocol::EnvironmentalSensorType::kMax30102;
-    if(n.enabled&&(!enabled||memcmp(n.mac,c.mac,6))){
+  size_t active = 0;
+  const size_t limit = std::min(count, nodes_.size());
+  for (size_t i = 0; i < limit; ++i) {
+    auto& n = nodes_[i];
+    const auto& c = configs[i];
+    const bool enabled = c.occupied && c.provisioned &&
+        c.environmentalSensorType != lil::protocol::EnvironmentalSensorType::kMax30102;
+    if (n.enabled && (!enabled || memcmp(n.mac, c.mac, sizeof(n.mac)))) {
       if (mounted_ && n.pending) (void)flushNode(n);
-      if(n.buffer)heap_caps_free(n.buffer);
-      n={};
+      if (n.buffer) heap_caps_free(n.buffer);
+      n = {};
     }
-    if(enabled){
-      const bool restored = !n.enabled;
-      n.enabled=true;memcpy(n.mac,c.mac,6);
-      // Keep the interval associated with buffered rows until they are flushed.
-      if (!n.pending && n.interval != c.sleepSeconds) {
-        n.interval = c.sleepSeconds;
-        if (!restored && ++n.revision == 0) ++n.revision;
-      }
-      if (restored) {
-        rebuildDurable(n);
-        n.lastTimestamp = n.durableNewest;
-      }
+    if (!enabled) continue;
+    ++active;
+    if (!n.enabled) {
+      n.enabled = true;
+      memcpy(n.mac, c.mac, sizeof(n.mac));
+      n.interval = c.sleepSeconds;
+      rebuildDurable(n);
+      n.lastTimestamp = n.durableNewest;
+    } else if (!n.pending && n.interval != c.sleepSeconds) {
+      // Buffered rows keep their original interval until flushed.
+      n.interval = c.sleepSeconds;
+      if (++n.revision == 0) ++n.revision;
     }
   }
-  size_t active=0;for(const auto& n:nodes_)if(n.enabled)++active;
+  // Partial updates leave the remaining slots unchanged.
+  for (size_t i = limit; i < nodes_.size(); ++i) active += nodes_[i].enabled;
   cachedQuota_=active && budgetPages_ ? std::max<size_t>(1, budgetPages_/active) : 0;
 }
 size_t PagedHistory::quotaPages() {
@@ -347,9 +413,11 @@ size_t PagedHistory::quotaPages() {
   return cachedQuota_;
 }
 void PagedHistory::setLegacyBytes(size_t bytes){if(mutex_){Guard lock(mutex_);legacyBytes_=bytes;}}
-bool PagedHistory::appendLegacy(const uint8_t mac[6],const HistorySample& sample,uint32_t interval){
-  EnvironmentRow row{};row.sample=sample;row.crc=lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&sample),sizeof(sample));
-  NormalHistoryPoint point{};return decode(reinterpret_cast<const uint8_t*>(&row),kEnvironment,point)&&append(mac,point.timestamp,point.telemetry,interval,true);
+bool PagedHistory::appendLegacy(const uint8_t mac[6], const HistorySample& sample, uint32_t interval) {
+  lil::protocol::TelemetryPayload telemetry{};
+  decodeEnvironment(sample, telemetry);
+  // append validates timestamp and values, then calculates the on-disk CRC.
+  return append(mac, sample.timestamp, telemetry, interval, true);
 }
 size_t PagedHistory::pagesFor(const uint8_t mac[6]) const {size_t count=0;for(size_t i=0;i<pageCount_;++i)if(!memcmp(pages_[i].mac,mac,6))++count;return count;}
 size_t PagedHistory::largestHistoryVictim(size_t excludeIndex) const {
@@ -362,9 +430,20 @@ size_t PagedHistory::largestHistoryVictim(size_t excludeIndex) const {
     if (i != excludeIndex) byOwner[candidateCount++] = static_cast<uint8_t>(i);
   }
   if (candidateCount == 0) return pageCount_;
-  std::sort(byOwner.begin(), byOwner.begin() + candidateCount, [this](uint8_t a, uint8_t b) {
-    return memcmp(pages_[a].mac, pages_[b].mac, 6) < 0;
-  });
+  // When one node owns every candidate, generation order already selects the victim.
+  const auto* firstOwner = pages_[byOwner[0]].mac;
+  size_t same = 1;
+  while (same < candidateCount && !memcmp(firstOwner, pages_[byOwner[same]].mac, 6)) ++same;
+  if (same == candidateCount) return byOwner[0];
+  for (size_t i = 1; i < candidateCount; ++i) {
+    const uint8_t key = byOwner[i];
+    size_t j = i;
+    while (j > 0 && memcmp(pages_[key].mac, pages_[byOwner[j - 1]].mac, 6) < 0) {
+      byOwner[j] = byOwner[j - 1];
+      --j;
+    }
+    byOwner[j] = key;
+  }
 
   size_t chosen = pageCount_;
   size_t largest = 0;
@@ -384,25 +463,29 @@ size_t PagedHistory::largestHistoryVictim(size_t excludeIndex) const {
   return chosen;
 }
 
-bool PagedHistory::erasePage(size_t index){
-  if(index>=pageCount_)return false;
-  char path[kHistoryPathCapacity];pathFor(pages_[index].mac,pages_[index].generation,path);
-  if(::remove(path))return false;
+bool PagedHistory::removePageFile(const Page& page) {
+  char path[kHistoryPathCapacity];
+  pathFor(page.mac, page.generation, path);
+  if (::remove(path)) return false;
 #ifdef ESP_PLATFORM
-  invalidatePageCache(pages_[index].mac, pages_[index].generation);
+  invalidatePageCache(page.mac, page.generation);
 #endif
-  const int owner = nodeIndex(pages_[index].mac);
+  const int owner = nodeIndex(page.mac);
   if (owner >= 0) {
     auto& node = nodes_[static_cast<size_t>(owner)];
     node.durableStale = true;
     if (++node.revision == 0) ++node.revision;
   }
-  for(size_t i=index+1;i<pageCount_;++i)pages_[i-1]=pages_[i];
-  --pageCount_;
   noteFilesystemMutation();
 #ifdef ESP_PLATFORM
   cachedFreeBytesValid_ = false;
 #endif
+  return true;
+}
+bool PagedHistory::erasePage(size_t index) {
+  if (index >= pageCount_ || !removePageFile(pages_[index])) return false;
+  std::copy(pages_.begin() + index + 1, pages_.begin() + pageCount_, pages_.begin() + index);
+  --pageCount_;
   return true;
 }
 size_t PagedHistory::cachedFreeBytes() {
@@ -418,9 +501,9 @@ size_t PagedHistory::cachedFreeBytes() {
   return rawFreeBytes();
 #endif
 }
-bool PagedHistory::makeSpace(const uint8_t mac[6],bool newPage){
+bool PagedHistory::makeSpace(const uint8_t mac[6]){
   const size_t quota=quotaPages();if(!quota)return false;
-  while(newPage&&pagesFor(mac)>=quota){size_t i=0;while(i<pageCount_&&memcmp(pages_[i].mac,mac,6))++i;if(!erasePage(i))return false;}
+  while(pagesFor(mac)>=quota){size_t i=0;while(i<pageCount_&&memcmp(pages_[i].mac,mac,6))++i;if(!erasePage(i))return false;}
   while(pageCount_>=kMaxPages || rawFreeBytes()<historyWorkspaceReserve()+2*kPageBytes){
     if (!erasePage(largestHistoryVictim())) return false;
   }
@@ -438,136 +521,146 @@ bool PagedHistory::append(const uint8_t mac[6],uint32_t timestamp,const lil::pro
   if(!n.buffer){
     const size_t bytes=kPageBytes-kHeaderBytes;
     if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)>bytes+1024U*1024U)
-      n.buffer=static_cast<uint8_t*>(heap_caps_calloc(bytes,1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+      n.buffer=static_cast<uint8_t*>(heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
     if(n.buffer)n.bufferBytes=bytes;
     else if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)>128U*1024U+8*64){
-      n.buffer=static_cast<uint8_t*>(heap_caps_calloc(8*64,1,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+      n.buffer=static_cast<uint8_t*>(heap_caps_malloc(8*64,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
       if(n.buffer)n.bufferBytes=8*64;
     }
     if(!n.buffer){n.writeFailed=true;++n.dropped;return false;}
   }
   // Recalculate from the allocation so narrower rows recover the full PSRAM
   // capacity after a type change. Keep internal-RAM writes at eight rows.
-  const size_t bufferRows = n.bufferBytes == kPageBytes-kHeaderBytes ? n.bufferBytes/width : 8;
+  const size_t bufferRows = n.bufferBytes == kPageBytes - kHeaderBytes
+      ? rowsPerPageForWidth(kPageBytes - kHeaderBytes, width) : 8;
   if(n.pending>=bufferRows&&!flushNode(n)){++n.dropped;return false;}
   uint8_t* output=n.buffer+size_t(n.pending)*width;
-  if(kind==kEnvironment){EnvironmentRow row{};encodeEnvironment(row,timestamp,telemetry);memcpy(output,&row,sizeof(row));}
-  else if(kind==kExtended){ExtendedRow row{};encodeExtended(row,timestamp,telemetry);memcpy(output,&row,sizeof(row));}
-  else {
-    auto validTelemetry=telemetry;
-    if(telemetry.flags&lil::protocol::kBatteryReadFailed)validTelemetry.capabilities&=~lil::protocol::kBattery;
-    const auto record=lil::recording::encode(1,timestamp,validTelemetry);
-    memcpy(output,&record,width);
+  if (kind == kEnvironment) {
+    encodeEnvironment(*new (output) EnvironmentRow{}, timestamp, telemetry);
+  } else if (kind == kExtended) {
+    encodeExtended(*new (output) ExtendedRow{}, timestamp, telemetry);
+  } else {
+    const uint16_t mask = telemetry.flags & lil::protocol::kBatteryReadFailed
+                              ? uint16_t(~lil::protocol::kBattery) : UINT16_MAX;
+    const auto record = lil::recording::encode(1, timestamp, telemetry, mask);
+    memcpy(output, &record, width);
   }
   if(!n.pending)n.startedMs=millis();
   ++n.pending;n.lastTimestamp=timestamp;if(++n.revision==0)++n.revision;
   if(n.pending==bufferRows||(!batchImport&&interval>=60))return flushNode(n);
   return true;
 }
-bool PagedHistory::flushNode(Node& n){
-  if(!n.pending)return true;
-  FilesystemGuard fs;if(!fs)return false;
-  while(n.pending){
-    size_t index=pageCount_;
-    for(size_t i=pageCount_;i>0;--i)if(!memcmp(pages_[i-1].mac,n.mac,6)){const auto& p=pages_[i-1];
-      if(p.kind==n.kind&&p.interval==n.interval&&p.count<(kPageBytes-kHeaderBytes)/n.width)index=i-1;
+bool PagedHistory::flushNode(Node& n) {
+  if (!n.pending) return true;
+  FilesystemGuard fs;
+  if (!fs) return false;
+  const size_t capacity = rowsPerPageForWidth(kPageBytes - kHeaderBytes, n.width);
+  n.writeFailed = true;
+  NormalHistoryPoint point{};
+  while (n.pending) {
+    size_t index = pageCount_;
+    for (size_t i = pageCount_; i > 0; --i) {
+      const auto& page = pages_[i - 1];
+      if (memcmp(page.mac, n.mac, 6)) continue;
+      if (page.kind == n.kind && page.interval == n.interval && page.count < capacity)
+        index = i - 1;
       break;
     }
-    if(index==pageCount_){
-      if(!makeSpace(n.mac,true)||generation_==UINT32_MAX){n.writeFailed=true;return false;}
-      Page p{};memcpy(p.mac,n.mac,6);p.width=n.width;p.kind=n.kind;p.interval=n.interval;p.generation=++generation_;
-      char path[kHistoryPathCapacity];pathFor(p.mac,p.generation,path);
-      Header h{};memcpy(h.mac,p.mac,6);h.width=p.width;h.kind=p.kind;h.interval=p.interval;h.generation=p.generation;
-      h.crc=lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&h),offsetof(Header,crc));
-#ifdef ESP_PLATFORM
-      // Write header + initial batch in a single file open and fsync on flash.
-      const size_t count = std::min<size_t>(n.pending, (kPageBytes - kHeaderBytes) / n.width);
-      FILE* file = fopen(path, "w+b");
-      if (!file) { n.writeFailed = true; return false; }
-      bool ok = fwrite(&h, 1, sizeof(h), file) == sizeof(h) &&
-                fwrite(n.buffer, n.width, count, file) == count &&
-                !fflush(file) && !fsync(fileno(file)) &&
-                !fseek(file, kHeaderBytes, SEEK_SET);
-      NormalHistoryPoint point{};
-      uint32_t firstTimestamp = 0;
-      PageRows rows(file, n.width, count);
-      for (size_t i = 0; ok && i < count; ++i) {
-        const auto* row = rows.next();
-        ok = row && !memcmp(row, n.buffer + i * n.width, n.width) && decode(row, n.kind, point);
-        if (ok && i == 0) firstTimestamp = point.timestamp;
-      }
-      const bool closed = fclose(file) == 0;
-      if (!ok || !closed) { ::remove(path); n.writeFailed = true; return false; }
-      p.first = firstTimestamp; p.last = point.timestamp; p.count = static_cast<uint16_t>(count);
-      pages_[pageCount_++] = p;
-      storePageCache(p, n.buffer, count * n.width);
-      noteFilesystemMutation();
-      cachedFreeBytesValid_ = false;
-      n.pending -= count;
-      if (!n.durableStale) includeDurable(n, pages_[pageCount_ - 1], count);
-      memmove(n.buffer, n.buffer + count * n.width, size_t(n.pending) * n.width);
-      continue;
-#else
-      FILE* file=fopen(path,"wb");if(!file){n.writeFailed=true;return false;}
-      const bool ok=fwrite(&h,1,sizeof(h),file)==sizeof(h)&&!fflush(file)&&!fsync(fileno(file));
-      const bool closed=fclose(file)==0;if(!ok||!closed){::remove(path);n.writeFailed=true;return false;}
-      noteFilesystemMutation();
-      index=pageCount_;pages_[pageCount_++]=p;
-#endif
-    }else if(cachedFreeBytes()<historyWorkspaceReserve()+2*kPageBytes){
-      const size_t victim = largestHistoryVictim(index);
-      if(victim>=pageCount_||!erasePage(victim)){n.writeFailed=true;return false;}
-      // The page array changed; select the append page again.
-      continue;
+    const bool create = index == pageCount_;
+    if (create) {
+      if (generation_ == UINT32_MAX || !makeSpace(n.mac)) return false;
+      index = pageCount_;  // Eviction can change the insertion position.
+      auto& page = pages_[index];
+      page = {};
+      memcpy(page.mac, n.mac, 6);
+      page.width = n.width;
+      page.kind = n.kind;
+      page.interval = n.interval;
+      page.generation = ++generation_;
+    } else if (cachedFreeBytes() < historyWorkspaceReserve() + 2 * kPageBytes) {
+      if (!erasePage(largestHistoryVictim(index))) return false;
+      continue;  // The append position may have moved.
     }
-    auto& page=pages_[index];const size_t count=std::min<size_t>(n.pending,(kPageBytes-kHeaderBytes)/n.width-page.count);
-    const size_t position=kHeaderBytes+size_t(page.count)*n.width;char path[kHistoryPathCapacity];pathFor(page.mac,page.generation,path);
-    FILE* file=fopen(path,"r+b");if(!file){n.writeFailed=true;return false;}
-    bool truncatedOk = true;
-    struct stat st{};
-    if (fstat(fileno(file), &st) != 0 || static_cast<size_t>(st.st_size) != position) {
-      truncatedOk = !ftruncate(fileno(file), position);
+
+    auto& page = pages_[index];
+    const size_t count = std::min<size_t>(n.pending, capacity - page.count);
+    const size_t position = kHeaderBytes + size_t(page.count) * n.width;
+    char path[kHistoryPathCapacity];
+    pathFor(page.mac, page.generation, path);
+    FILE* file = fopen(path, create ? "w+b" : "r+b");
+    if (!file) return false;
+    bool ok;
+    if (create) {
+      Header h{};
+      h.magic = kMagic;
+      h.version = 1;
+      memcpy(h.mac, n.mac, 6);
+      h.width = n.width;
+      h.kind = n.kind;
+      h.interval = n.interval;
+      h.generation = page.generation;
+      h.crc = lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&h), offsetof(Header, crc));
+      ok = fwrite(&h, 1, sizeof(h), file) == sizeof(h);
+    } else {
+      // Only a known excess tail can be truncated. Never extend a short file.
+      struct stat st;
+      ok = fstat(fileno(file), &st) == 0 && st.st_size >= 0 &&
+           size_t(st.st_size) >= position &&
+           (size_t(st.st_size) == position || !ftruncate(fileno(file), position)) &&
+           !fseek(file, position, SEEK_SET);
     }
-    bool ok=truncatedOk&&!fseek(file,position,SEEK_SET)&&
-      fwrite(n.buffer,n.width,count,file)==count&&!fflush(file)&&!fsync(fileno(file));
-    NormalHistoryPoint point{};
+    ok = ok && fwrite(n.buffer, n.width, count, file) == count &&
+         !fflush(file) && !fsync(fileno(file)) && !fseek(file, position, SEEK_SET);
     uint32_t firstTimestamp = 0;
-    // Read back the contiguous batch sequentially after the durable flush.
-    // Every row still requires exact bytes and successful CRC/value checks.
-    if(ok)ok=!fseek(file,position,SEEK_SET);
     PageRows rows(file, n.width, count);
     for (size_t i = 0; ok && i < count; ++i) {
       const auto* row = rows.next();
-      ok = row && !memcmp(row, n.buffer + i*n.width, n.width) && decode(row, n.kind, point);
+      ok = row && !memcmp(row, n.buffer + i * n.width, n.width) && decode(row, n.kind, point);
       if (ok && i == 0) firstTimestamp = point.timestamp;
     }
-    const bool closed=fclose(file)==0;
-    if(!ok||!closed){
+    ok = ok && !ferror(file);
+    const bool closed = fclose(file) == 0;
 #ifdef ESP_PLATFORM
-      cachedFreeBytesValid_ = false;
-      invalidatePageCache(page.mac, page.generation);
+    if (!create) invalidatePageCache(page.mac, page.generation);
 #endif
-      n.writeFailed=true;return false;
+    if (!ok || !closed) {
+      if (create) ::remove(path);
+      noteFilesystemMutation();
+      return false;
     }
-    const bool firstRows = page.count == 0;
-    if(firstRows)page.first=firstTimestamp;
-    page.last=point.timestamp;page.count+=count;n.pending-=count;
-    if(firstRows)noteFilesystemMutation();
+    if (create) ++pageCount_;
+    if (!page.count) {
+      page.first = firstTimestamp;
+      noteFilesystemMutation();
+    }
+    page.last = point.timestamp;
+    page.count += count;
 #ifdef ESP_PLATFORM
-    if(firstRows)cachedFreeBytesValid_ = false;
-    invalidatePageCache(page.mac, page.generation);
+    if (create) storePageCache(page, n.buffer, count * n.width);
 #endif
     if (!n.durableStale) includeDurable(n, page, count);
-    memmove(n.buffer,n.buffer+count*n.width,size_t(n.pending)*n.width);
+    n.pending -= count;
+    if (n.pending) memmove(n.buffer, n.buffer + count * n.width, size_t(n.pending) * n.width);
   }
-  n.writeFailed=false;return true;
+  n.writeFailed = false;
+  return true;
 }
 bool PagedHistory::flush(const uint8_t mac[6]){if(!mutex_)return false;Guard lock(mutex_);const int i=nodeIndex(mac);return i>=0&&flushNode(nodes_[i]);}
-void PagedHistory::flushDue(){
-  if(!mutex_)return;
+void PagedHistory::flushDue() {
+  if (!mutex_) return;
   Guard lock(mutex_);
-  for(size_t step=0;step<nodes_.size();++step){const size_t index=(flushCursor_+step)%nodes_.size();auto& n=nodes_[index];
-    if(n.enabled&&n.pending&&uint32_t(millis()-n.startedMs)>=kFlushMs){flushNode(n);n.startedMs=millis();flushCursor_=(index+1)%nodes_.size();break;}}
+  const uint32_t now = millis();
+  size_t index = flushCursor_;
+  for (size_t step = 0; step < nodes_.size(); ++step) {
+    auto& n = nodes_[index];
+    if (++index == nodes_.size()) index = 0;
+    if (n.enabled && n.pending && now - n.startedMs >= kFlushMs) {
+      flushNode(n);
+      n.startedMs = millis();
+      flushCursor_ = index;
+      break;
+    }
+  }
 }
 void PagedHistory::flushAll(){
   if(!mutex_||!mounted_)return;
@@ -580,11 +673,31 @@ bool PagedHistory::reserveForArchive(){
   while(rawFreeBytes()<historyWorkspaceReserve()+2*kPageBytes){if(!pageCount_||!erasePage(largestHistoryVictim()))return false;}
   return true;
 }
-bool PagedHistory::clear(const uint8_t mac[6]){
-  if(!mutex_||!mounted_)return false;
-  Guard lock(mutex_);FilesystemGuard fs;
-  for(size_t i=0;i<pageCount_;)if(!memcmp(pages_[i].mac,mac,6)){if(!erasePage(i))return false;}else ++i;
-  const int index=nodeIndex(mac);if(index>=0){auto& n=nodes_[index];n.pending=0;n.lastTimestamp=0;n.writeFailed=false;if(++n.revision==0)++n.revision;}
+bool PagedHistory::clear(const uint8_t mac[6]) {
+  if (!mutex_ || !mounted_) return false;
+  Guard lock(mutex_);
+  FilesystemGuard fs;
+  // Compact once. After a failed unlink retain that page and all later pages.
+  size_t kept = 0;
+  bool ok = true;
+  for (size_t i = 0; i < pageCount_; ++i) {
+    if (ok && !memcmp(pages_[i].mac, mac, 6)) {
+      if (removePageFile(pages_[i])) continue;
+      ok = false;
+    }
+    if (kept != i) pages_[kept] = pages_[i];
+    ++kept;
+  }
+  pageCount_ = kept;
+  if (!ok) return false;
+  const int index = nodeIndex(mac);
+  if (index >= 0) {
+    auto& node = nodes_[index];
+    node.pending = 0;
+    node.lastTimestamp = 0;
+    node.writeFailed = false;
+    if (++node.revision == 0) ++node.revision;
+  }
   return true;
 }
 void PagedHistory::includeDurable(Node& node, const Page& page, size_t points) {
@@ -603,16 +716,26 @@ void PagedHistory::rebuildDurable(Node& node) const {
   node.durableStale = false;
 }
 
-NormalHistoryInfo PagedHistory::infoLocked(Node& n)const{
+NormalHistoryInfo PagedHistory::infoLocked(Node& n) const {
   if (n.durableStale) rebuildDurable(n);
-  NormalHistoryInfo info{};info.available=mounted_;info.revision=n.revision;info.pendingPoints=n.pending;info.intervalSeconds=n.interval;
-  info.dropped=n.dropped;info.writeFailed=n.writeFailed;
+  NormalHistoryInfo info{};
+  info.available = mounted_;
+  info.revision = n.revision;
+  info.pendingPoints = n.pending;
+  info.intervalSeconds = n.interval;
+  info.dropped = n.dropped;
+  info.writeFailed = n.writeFailed;
   info.durablePoints = n.durablePoints;
   info.oldest = n.durableOldest;
-  info.newest = n.durableNewest;
-  if(n.pending){NormalHistoryPoint p{};if(decode(n.buffer,n.kind,p)){if(!info.oldest||p.timestamp<info.oldest)info.oldest=p.timestamp;}info.newest=n.lastTimestamp;}
-  info.points=info.durablePoints+n.pending;
-  info.capacityPoints=cachedQuota_*((kPageBytes-kHeaderBytes)/(n.width?n.width:44));return info;
+  info.newest = n.pending ? n.lastTimestamp : n.durableNewest;
+  // Appends are strictly newer than the last durable timestamp.
+  if (!info.oldest && n.pending) {
+    NormalHistoryPoint first{};
+    if (decode(n.buffer, n.kind, first)) info.oldest = first.timestamp;
+  }
+  info.points = info.durablePoints + n.pending;
+  info.capacityPoints = cachedQuota_ * rowsPerPageForWidth(kPageBytes - kHeaderBytes, n.width ? n.width : 44);
+  return info;
 }
 NormalHistoryInfo PagedHistory::info(const uint8_t mac[6]){if(!mutex_)return {};Guard lock(mutex_);const int i=nodeIndex(mac);return i<0?NormalHistoryInfo{}:infoLocked(nodes_[i]);}
 #ifdef ESP_PLATFORM
@@ -624,20 +747,18 @@ bool PagedHistory::ensurePageCache() {
       kDataBytes + kMetaBytes + 2U * 1024U * 1024U) {
     return false;
   }
-  if (!pageCacheMeta_) {
-    pageCacheMeta_ = static_cast<PageCacheSlot*>(
-        heap_caps_calloc(kPageCacheSlots, sizeof(PageCacheSlot),
-                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  }
-  if (!pageCacheData_) {
-    pageCacheData_ = static_cast<uint8_t*>(
-        heap_caps_malloc(kDataBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  }
-  if (!pageCacheMeta_ || !pageCacheData_) {
-    if (pageCacheMeta_) { heap_caps_free(pageCacheMeta_); pageCacheMeta_ = nullptr; }
-    if (pageCacheData_) { heap_caps_free(pageCacheData_); pageCacheData_ = nullptr; }
+  // Publish only a complete cache. Allocate the larger block first.
+  constexpr uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  auto* data = static_cast<uint8_t*>(heap_caps_malloc(kDataBytes, caps));
+  if (!data) return false;
+  auto* meta = static_cast<PageCacheSlot*>(
+      heap_caps_calloc(kPageCacheSlots, sizeof(PageCacheSlot), caps));
+  if (!meta) {
+    heap_caps_free(data);
     return false;
   }
+  pageCacheData_ = data;
+  pageCacheMeta_ = meta;
   return true;
 }
 
@@ -682,82 +803,88 @@ void PagedHistory::storePageCache(const Page& page, const uint8_t* bytes, size_t
 }
 #endif
 
-size_t PagedHistory::read(const uint8_t mac[6],uint32_t after,uint32_t until,uint32_t oldest,NormalHistoryPoint* output,size_t capacity,bool& stale,bool& error){
-  stale=error=false;if(!mutex_||!output)return 0;Guard lock(mutex_);FilesystemGuard fs;
-  const int index=nodeIndex(mac);if(index<0)return 0;auto& n=nodes_[index];const auto info=infoLocked(n);
-  if(oldest&&(info.oldest==0||info.oldest>oldest)){stale=true;return 0;}if(!until)until=info.newest;
-  size_t copied=0;NormalHistoryPoint p{};
+size_t PagedHistory::read(const uint8_t mac[6], uint32_t after, uint32_t until,
+                          uint32_t oldest, NormalHistoryPoint* output,
+                          size_t capacity, bool& stale, bool& error) {
+  stale = error = false;
+  if (!mutex_ || !output) return 0;
+  Guard lock(mutex_);
+  if (!mounted_) { error = true; return 0; }
+  FilesystemGuard fs;
+  const int index = nodeIndex(mac);
+  if (index < 0) return 0;
+  auto& n = nodes_[index];
+  if (oldest || !until) {
+    const auto info = infoLocked(n);
+    if (oldest && (!info.oldest || info.oldest > oldest)) {
+      stale = true;
+      return 0;
+    }
+    if (!until) until = info.newest;
+  }
+  if (after >= until || !capacity) return 0;
+  size_t copied = 0;
+  const auto accept = [&](const uint8_t* bytes, uint8_t kind) {
+    // Both loops check capacity. Only advance past validated, in-window rows.
+    auto& point = output[copied];
+    if (!bytes || !decode(bytes, kind, point)) {
+      error = true;
+      return false;
+    }
+    if (point.timestamp > after && point.timestamp <= until) ++copied;
+    return point.timestamp < until;
+  };
 #ifdef ESP_PLATFORM
-  // Serve verified 4 KiB pages from bounded PSRAM cache when warm; on a miss,
-  // read the full page in one fread(), verify every row CRC, then cache it.
   uint8_t* pageBuf = nullptr;
-  for(size_t i=0;i<pageCount_&&copied<capacity;++i){const auto& page=pages_[i];if(memcmp(page.mac,mac,6)||page.last<=after||page.first>until)continue;
-    const size_t totalBytes = size_t(page.count) * page.width;
-    if (const uint8_t* cached = lookupPageCache(page)) {
-      if (totalBytes <= kPageDataBytes) {
-        for (size_t row = 0; row < page.count && copied < capacity; ++row) {
-          if (!decode(cached + row * page.width, page.kind, p)) {
-            invalidatePageCache(page.mac, page.generation);
-            error = true;
-            break;
-          }
-          if (p.timestamp > after && p.timestamp <= until) output[copied++] = p;
-          if (p.timestamp >= until) break;
-        }
-        if (error) break;
-        continue;
-      }
-    }
-    if (!pageBuf) {
-      pageBuf = static_cast<uint8_t*>(
-          heap_caps_malloc(kPageDataBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    }
-    char path[kHistoryPathCapacity];pathFor(page.mac,page.generation,path);FILE* file=fopen(path,"rb");if(!file){error=true;break;}
-    if(fseek(file,kHeaderBytes,SEEK_SET)){fclose(file);error=true;break;}
-    if (pageBuf && totalBytes <= kPageDataBytes) {
-      if (fread(pageBuf, 1, totalBytes, file) != totalBytes) { error = true; fclose(file); break; }
-      fclose(file);
-      bool allValid = true;
-      size_t verifiedRows = 0;
-      for (size_t row = 0; row < page.count && copied < capacity; ++row) {
-        if (!decode(pageBuf + row * page.width, page.kind, p)) { error = true; allValid = false; break; }
-        ++verifiedRows;
-        if (p.timestamp > after && p.timestamp <= until) output[copied++] = p;
-        if (p.timestamp >= until) break;
-      }
-      if (error) break;
-      if (allValid && verifiedRows == page.count) storePageCache(page, pageBuf, totalBytes);
-    } else {
-      PageRows rows(file, page.width, page.count);
-      for(size_t row=0;row<page.count&&copied<capacity;++row){
-        const auto* bytes = rows.next();
-        if (!bytes || !decode(bytes, page.kind, p)) { error=true; break; }
-        if(p.timestamp>after&&p.timestamp<=until)output[copied++]=p;
-        if(p.timestamp>=until)break;
-      }
-      fclose(file);if(error)break;
-    }
-  }
-  if (pageBuf) heap_caps_free(pageBuf);
-#else
-  for(size_t i=0;i<pageCount_&&copied<capacity;++i){const auto& page=pages_[i];if(memcmp(page.mac,mac,6)||page.last<=after||page.first>until)continue;
-    char path[kHistoryPathCapacity];pathFor(page.mac,page.generation,path);FILE* file=fopen(path,"rb");if(!file){error=true;break;}
-    if(fseek(file,kHeaderBytes,SEEK_SET)){fclose(file);error=true;break;}
-    PageRows rows(file, page.width, page.count);
-    for(size_t row=0;row<page.count&&copied<capacity;++row){
-      const auto* bytes = rows.next();
-      if (!bytes || !decode(bytes, page.kind, p)) { error=true; break; }
-      if(p.timestamp>after&&p.timestamp<=until)output[copied++]=p;
-      // Committed rows within a page are strictly chronological.
-      if(p.timestamp>=until)break;
-    }fclose(file);if(error)break;
-  }
 #endif
-  for(size_t i=0;!error&&i<n.pending&&copied<capacity;++i){
-    if(!decode(n.buffer+i*n.width,n.kind,p)){error=true;break;}
-    if(p.timestamp>after&&p.timestamp<=until)output[copied++]=p;
-    if(p.timestamp>=until)break;
+  for (size_t i = 0; i < pageCount_ && copied < capacity && !error; ++i) {
+    const auto& page = pages_[i];
+    if (page.last <= after || page.first > until || memcmp(page.mac, mac, 6)) continue;
+    const uint8_t* data = nullptr;
+    FILE* file = nullptr;
+#ifdef ESP_PLATFORM
+    const size_t totalBytes = size_t(page.count) * page.width;
+    data = lookupPageCache(page);
+#endif
+    if (!data) {
+      char path[kHistoryPathCapacity];
+      pathFor(page.mac, page.generation, path);
+      file = fopen(path, "rb");
+      if (!file) { error = true; break; }
+      if (fseek(file, kHeaderBytes, SEEK_SET)) { fclose(file); error = true; break; }
+#ifdef ESP_PLATFORM
+      if (!pageBuf) pageBuf = static_cast<uint8_t*>(
+          heap_caps_malloc(kPageDataBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+      if (pageBuf && totalBytes <= kPageDataBytes) {
+        error = fread(pageBuf, 1, totalBytes, file) != totalBytes;
+        fclose(file);
+        if (error) break;
+        file = nullptr;
+        data = pageBuf;
+      }
+#endif
+    }
+    // Cached, full-page and low-memory reads use the same validation and
+    // snapshot boundaries. Only a completely checked page enters the cache.
+    PageRows rows(file, page.width, page.count);
+    size_t row = 0;
+    while (row < page.count && copied < capacity) {
+      const auto* bytes = data ? data + row * page.width : rows.next();
+      ++row;
+      if (!accept(bytes, page.kind)) break;
+    }
+    if (file) fclose(file);
+#ifdef ESP_PLATFORM
+    if (error) invalidatePageCache(page.mac, page.generation);
+    else if (data && data == pageBuf && row == page.count) storePageCache(page, data, totalBytes);
+#endif
+  }
+#ifdef ESP_PLATFORM
+  if (pageBuf) heap_caps_free(pageBuf);
+#endif
+  for (size_t i = 0; !error && i < n.pending && copied < capacity; ++i) {
+    if (!accept(n.buffer + i * n.width, n.kind)) break;
   }
   return copied;
 }
-}
+}  // namespace station

@@ -49,22 +49,17 @@ void finalizePacket(void* packet, size_t packetSize, MessageType type,
 
 bool validatePacket(const void* packet, size_t packetSize,
                     MessageType expectedType, uint16_t expectedPayloadSize) {
-  if (packet == nullptr || packetSize < sizeof(PacketHeader)) {
-    return false;
-  }
+  if (!packet || packetSize != sizeof(PacketHeader) + expectedPayloadSize ||
+      packetSize > maxWirePacketSize(expectedType)) return false;
 
-  const auto* header = static_cast<const PacketHeader*>(packet);
-  if (header->magic != kMagic || header->version != kVersion ||
-      header->type != expectedType || header->payloadSize != expectedPayloadSize ||
-      packetSize != sizeof(PacketHeader) + expectedPayloadSize) {
-    return false;
-  }
-
-  if (packetSize > maxWirePacketSize(expectedType)) {
-    return false;
-  }
-  PacketHeader copiedHeader;
+  // Radio callbacks may supply an unaligned byte buffer. Decode once into
+  // aligned local storage, then reuse it for the zeroed-CRC calculation.
+  alignas(uint32_t) PacketHeader copiedHeader;
   memcpy(&copiedHeader, packet, sizeof(copiedHeader));
+  if (copiedHeader.magic != kMagic || copiedHeader.version != kVersion ||
+      copiedHeader.type != expectedType || copiedHeader.payloadSize != expectedPayloadSize) {
+    return false;
+  }
   const uint32_t receivedCrc = copiedHeader.crc32;
   copiedHeader.crc32 = 0;
   // Chaining the same CRC over header and original payload avoids copying a

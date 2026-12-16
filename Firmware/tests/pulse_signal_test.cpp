@@ -10,6 +10,61 @@
 #include <cstdio>
 #include <cstring>
 
+// Retain the intermediate floating-point algorithms only for comparisons.
+namespace sensor::pulse {
+// Samples are the MAX30102's unsigned 18-bit FIFO values. Every 25-value sum
+// is exact in uint32_t and double, so sliding the sum preserves the original
+// centered mean, float residuals and energy accumulation order bit for bit.
+// The sample accessor also permits read counting in the host regression.
+template <typename Samples>
+double detrend(const Samples& samples, size_t head, float* ac) {
+  constexpr size_t count = lil::timing::kPulseSamples;
+  size_t first = head;
+  size_t next = head;
+  uint32_t sum = 0;
+  for (size_t i = 0; i < kMeanSamples; ++i) {
+    sum += samples[next];
+    if (++next == count) next = 0;
+  }
+  size_t center = (head + kMeanRadius) % count;
+  double energy = 0;
+  for (size_t i = 0; i < kAnalyzedSamples; ++i) {
+    ac[i] = samples[center] - static_cast<double>(sum) / kMeanSamples;
+    energy += ac[i] * ac[i];
+    if (i + 1 < kAnalyzedSamples) {
+      sum -= samples[first];
+      sum += samples[next];
+      if (++first == count) first = 0;
+      if (++next == count) next = 0;
+      if (++center == count) center = 0;
+    }
+  }
+  return energy;
+}
+
+inline void correlate(const float* ac, float* correlations) {
+  constexpr int count = kAnalyzedSamples;
+  double xx = 0, yy = 0;
+  for (int i = 0; i < count - kMaximumLag; ++i) {
+    xx += ac[i] * ac[i];
+    yy += ac[i + kMaximumLag] * ac[i + kMaximumLag];
+  }
+  // A shorter lag adds one square to the end of the first range and one
+  // to the beginning of the second. All additions are nonnegative, avoiding
+  // cancellation on low-energy windows. The cross-product order is unchanged.
+  for (int lag = kMaximumLag; lag >= kMinimumLag; --lag) {
+    double xy = 0;
+    for (int i = 0; i < count - lag; ++i) xy += ac[i] * ac[i + lag];
+    correlations[lag] = xx > 0 && yy > 0 ? xy / sqrt(xx * yy) : 0;
+    if (lag != kMinimumLag) {
+      xx += ac[count - lag] * ac[count - lag];
+      yy += ac[lag - 1] * ac[lag - 1];
+    }
+  }
+}
+
+}  // namespace sensor::pulse
+
 namespace {
 constexpr size_t samples = lil::timing::kPulseSamples;
 constexpr size_t analyzed = sensor::pulse::kAnalyzedSamples;
@@ -78,12 +133,24 @@ void verify() {
       referenceCorrelation(expected, expectedLags);
       sensor::pulse::correlate(actual, actualLags);
       int32_t acInt25[analyzed]{};
-      float intLags[52]{};
-      const uint64_t energyInt25 = sensor::pulse::detrendInt25(input, head, acInt25);
-      sensor::pulse::correlateInt25(acInt25, intLags);
+      float intLags[52];
+      for (float& lag : intLags) lag = 2.0F;  // Also verify explicit zero output.
+      input.reads = 0;
+      const int64_t energyInt25 = sensor::pulse::detrendInt25Energy(input, head, acInt25);
+      assert(input.reads == 551);
+      sensor::pulse::correlateInt25(acInt25, energyInt25, intLags);
       assert((before == 0.0) == (energyInt25 == 0ULL));
       for (int lag = 6; lag <= 51; ++lag) {
         assert(fabs(actualLags[lag] - expectedLags[lag]) <= 0.00000012F);
+        int64_t xx = 0, yy = 0, xy = 0;
+        for (size_t i = 0; i < analyzed - lag; ++i) {
+          const int64_t a = acInt25[i], b = acInt25[i + lag];
+          xx += a * a;
+          yy += b * b;
+          xy += a * b;
+        }
+        const float exact = xx && yy ? double(xy) / sqrt(double(xx) * double(yy)) : 0;
+        assert(intLags[lag] == exact);
         assert(fabs(intLags[lag] - expectedLags[lag]) <= 0.00000012F);
         equalCorrelations += !memcmp(&actualLags[lag], &expectedLags[lag], sizeof(float));
         ++correlations;

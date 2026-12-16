@@ -11,7 +11,7 @@ int main() {
   assert(!missing.begin(Type::kTmp117) && !missing.start());
   recordingPartitionAvailable = true;
   sensor::RecordingStore store; assert(store.begin(Type::kTmp117));
-  assert(store.status(0).state == State::Ready);
+  assert(store.status(0).state == State::Ready && !store.pendingSync());
   lil::protocol::TelemetryPayload payload{}; payload.sensorType = Type::kTmp117;
   payload.temperatureC = 37.125f;
   assert(!store.append(testMillis,payload)); // No implicit recording at boot.
@@ -19,7 +19,7 @@ int main() {
   assert(store.start()); testMillis += 1000; assert(store.append(testMillis,payload));
   const auto first = store.status(0).session;
   lil::recording::Upload upload{}; assert(!store.next(upload)); // Replay only after stop.
-  store.stop(); assert(store.next(upload) && upload.totalRecords == 1 && upload.sessionEpochMs == 0);
+  store.stop(); assert(store.pendingSync() && store.next(upload) && upload.totalRecords == 1 && upload.sessionEpochMs == 0);
   const uint32_t frozenDuration = store.status(0).elapsedMs;
   testMillis += 60000;
   assert(store.status(0).elapsedMs == frozenDuration);

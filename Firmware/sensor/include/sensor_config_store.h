@@ -12,6 +12,7 @@ constexpr uint16_t kSensorConfigVersion = 6;
 struct SensorRuntimeConfig {
   uint32_t magic = kSensorConfigMagic;
   uint16_t version = kSensorConfigVersion;
+  uint16_t reserved = 0;  // Former alignment padding in the persisted record.
   uint32_t revision = 0;
   uint32_t sleepSeconds = 600;
   uint8_t stationMac[6]{};
@@ -33,7 +34,7 @@ struct SensorRuntimeConfig {
 class SensorConfigStore {
  public:
   bool begin();
-  bool firmwareChanged() const;
+  bool firmwareChanged() const { return firmwareChanged_; }
   SensorRuntimeConfig load();
   bool saveIfChanged(const SensorRuntimeConfig& config);
   bool factoryReset();

@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "sensor_timing.h"
+
 namespace lil::power {
 // An unreadable battery must not authorize powering an external sensor. Once
 // paused, require a fresh reading above the recovery threshold (hysteresis).
@@ -37,7 +39,11 @@ constexpr bool reportDue(bool attempted, uint64_t nowMs, uint64_t lastMs,
 constexpr uint32_t scheduledSleepSeconds(bool currentSchedule, uint64_t nowMs,
                                          uint64_t nextMs, uint32_t fallback) {
   if (!currentSchedule || nextMs <= nowMs) return fallback;
-  const uint64_t seconds = (nextMs - nowMs + 999) / 1000;
+  // Ceil without overflowing at UINT64_MAX. Normal sleep windows fit in
+  // one RV32 register. Reuse the exact divide-by-1000 for long windows.
+  const uint64_t delta = nextMs - nowMs - 1;
+  const uint64_t seconds = 1 + (delta <= UINT32_MAX
+      ? uint32_t(delta) / 1000U : timing::usToMs(delta));
   return seconds < fallback ? static_cast<uint32_t>(seconds) : fallback;
 }
 
@@ -52,11 +58,18 @@ inline uint32_t calibrationQ20(uint32_t bits) {
   return fixed >= 734003 && fixed <= 1363149 ? fixed : 0;
 }
 
-constexpr uint32_t batteryMillivolts(uint32_t sum, uint32_t gainQ20,
+inline uint32_t batteryMillivolts(uint32_t sum, uint32_t gainQ20,
                                     uint32_t dividerNumerator,
                                     uint32_t dividerDenominator) {
-  const uint64_t denominator = uint64_t(12) * dividerDenominator * (1U << 20);
-  return static_cast<uint32_t>((uint64_t(sum) * gainQ20 * dividerNumerator +
-                                denominator / 2) / denominator);
+  // Both dividers (167/100 and 5/3) fit a 32-bit scaled gain. Even
+  // 12 * UINT16_MAX samples at 1.3x yield < 171 million after the shift.
+  // Removing the Q20 bits before integer division preserves exact rounding.
+  const uint32_t divisor = 12 * dividerDenominator;
+  const uint32_t gain = gainQ20 * dividerNumerator;
+  // The maximum trimmed sum fits in 20 bits. Moving Q20 to the high
+  // word lets RV32IM emit MULHU and keeps the host on the same path.
+  static_assert(12U * UINT16_MAX <= (UINT32_MAX >> 12));
+  const uint32_t scaled = uint32_t((uint64_t(sum << 12) * gain) >> 32);
+  return (scaled + divisor / 2) / divisor;
 }
 }  // namespace lil::power

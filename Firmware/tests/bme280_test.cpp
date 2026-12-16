@@ -66,9 +66,9 @@ void compensationEquivalence() {
     const auto expected = original(t, p, h), actual = driver.read();
     assert(expected.valid == actual.valid);
     if (expected.valid) {
-      assert(fabs(expected.temperatureC - actual.temperatureC) <= 0.001F);
-      assert(fabs(expected.pressureHpa - actual.pressureHpa) <= 0.001F);
-      assert(fabs(expected.humidityPercent - actual.humidityPercent) <= 0.001F);
+      assert(expected.temperatureC == actual.temperatureC);
+      assert(expected.pressureHpa == actual.pressureHpa);
+      assert(expected.humidityPercent == actual.humidityPercent);
       assert(expected.capabilities == actual.capabilities);
     }
     ++cases;
@@ -90,6 +90,13 @@ void compensationEquivalence() {
 }
 }
 int main() {
+  for (unsigned i = 1; i <= 2; ++i) {
+    Wire.failWriteAt = i;
+    sensor::Bme280Driver rejected;
+    assert(!rejected.begin(0x76));
+    assert(Wire.stops == 1 && Wire.readRequests == i - 1 && !Wire.trimReads);
+    Wire = BmeWire{};
+  }
   sensor::Bme280Driver driver;
   assert(!driver.read().valid);
   assert(driver.begin(0x76));
@@ -125,6 +132,7 @@ int main() {
     Wire.raw(472384, pressure, 0);
     assert(original(472384, pressure, 0).valid == (pressure == 900000u));
     const auto rejected = driver.read();
+    assert(Wire.forcedWrites == 0 && Wire.dataBursts == 0);
     assert(!rejected.valid && rejected.capabilities == 0 && rejected.pressureHpa == 0);
   }
   Wire = BmeWire{};

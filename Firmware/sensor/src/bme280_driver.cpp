@@ -1,4 +1,5 @@
 #include "bme280_driver.h"
+#include "i2c_bytes.h"
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -10,15 +11,17 @@
 namespace sensor {
 namespace {
 uint16_t little16(const uint8_t* b) { return uint16_t(b[0]) | (uint16_t(b[1]) << 8); }
-int16_t signed12(uint16_t value) {
-  return static_cast<int16_t>(value & 0x800 ? int32_t(value) - 4096 : value);
-}
 // Exact IEEE-754 power-of-two scaling via exponent adjustment avoids software
 // double multiplications (__muldf3) on FPU-less RV32IMC while preserving every
-// output bit of Bosch's appendix 8.1 compensation equations.
-inline double scalePow2(double value, int expDelta) {
+// output bit of Bosch's appendix 8.1 compensation equations. Keep out-of-line
+// so the 14 call sites in read() do not duplicate fallback branches or spill stack.
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+double scalePow2(double value, int expDelta) {
   uint64_t bits;
   memcpy(&bits, &value, sizeof(bits));
+  if ((bits & 0x7FFFFFFFFFFFFFFFULL) == 0) return value;
   const int exponent = static_cast<int>((bits >> 52) & 0x7FFU);
   if (exponent != 0 && exponent != 0x7FF) {
     const int nextExponent = exponent + expDelta;
@@ -35,33 +38,17 @@ inline double scalePow2(double value, int expDelta) {
 
 bool Bme280Driver::readBytes(uint8_t reg, uint8_t* bytes, uint8_t count) {
   if (measurementBudgetExpired()) return false;
-  Wire.beginTransmission(address_); Wire.write(reg);
-  const uint8_t error = Wire.endTransmission(false);
-  if (error != 0) {
-    SENSOR_LOG_PRINTF("[BME280] Register select failed: address=0x%02X reg=0x%02X error=%u\n",
-                      address_, reg, error);
-    return false;
-  }
-  const uint8_t received = Wire.requestFrom(address_, count);
-  if (received != count) {
-    SENSOR_LOG_PRINTF("[BME280] Short read: address=0x%02X reg=0x%02X expected=%u received=%u\n",
-                      address_, reg, count, received);
-    return false;
-  }
-  for (uint8_t i = 0; i < count; ++i) bytes[i] = Wire.read();
-  return true;
+  if (readRegister8<Wire>(address_, reg, bytes, count)) return true;
+  SENSOR_LOG_PRINTF("[BME280] Read failed: address=0x%02X reg=0x%02X count=%u\n",
+                    address_, reg, count);
+  return false;
 }
-
 
 bool Bme280Driver::write8(uint8_t reg, uint8_t value) {
   if (measurementBudgetExpired()) return false;
-  Wire.beginTransmission(address_); Wire.write(reg); Wire.write(value);
-  const uint8_t error = Wire.endTransmission();
-  if (error != 0) {
-    SENSOR_LOG_PRINTF("[BME280] Write failed: address=0x%02X reg=0x%02X error=%u\n",
-                      address_, reg, error);
-  }
-  return error == 0;
+  if (writeRegister8<Wire>(address_, reg, value)) return true;
+  SENSOR_LOG_PRINTF("[BME280] Write failed: address=0x%02X reg=0x%02X\n", address_, reg);
+  return false;
 }
 
 bool Bme280Driver::waitReady(uint32_t timeoutMs, uint8_t* control) {
@@ -74,7 +61,7 @@ bool Bme280Driver::waitReady(uint32_t timeoutMs, uint8_t* control) {
       return true;
     }
     measurementWaitUs(1000);
-  } while (millis() - started < timeoutMs && !measurementBudgetExpired());
+  } while (millis() - started < timeoutMs);  // readBytes checks the budget before each poll.
   SENSOR_LOG_PRINTLN("[BME280] Status did not become ready before the deadline");
   return false;
 }
@@ -89,7 +76,7 @@ bool Bme280Driver::begin(uint8_t address) {
   measurementWaitUs(3000); // Reset/NVM copy must finish before reading trims.
   if (!waitReady(100)) return false;
 
-  uint8_t trim[26]{}, humidity[7]{}, check[26]{};
+  uint8_t trim[26], humidity[7], check[26];
   const uint8_t trimSize = isBmp280_ ? 24 : 26;
   // I2C has no CRC. Check transfer success and consistency of NVM blocks.
   if (!readBytes(0x88, trim, trimSize) || !readBytes(0x88, check, trimSize) ||
@@ -117,14 +104,15 @@ bool Bme280Driver::begin(uint8_t address) {
   for (unsigned i = 0; i < 8; ++i) p_[i] = static_cast<int16_t>(little16(trim + 8 + 2*i));
   if (!isBmp280_) {
     h1_ = trim[25]; h2_ = static_cast<int16_t>(little16(humidity)); h3_ = humidity[2];
-    h4_ = signed12((uint16_t(humidity[3]) << 4) | (humidity[4] & 15));
-    h5_ = signed12((uint16_t(humidity[5]) << 4) | (humidity[4] >> 4));
+    // The high eight bits carry the sign. Multiplication also handles negative trims.
+    h4_ = static_cast<int8_t>(humidity[3]) * 16 + (humidity[4] & 15);
+    h5_ = static_cast<int8_t>(humidity[5]) * 16 + (humidity[4] >> 4);
     h6_ = static_cast<int8_t>(humidity[6]);
   }
 
   // Configure while asleep; ctrl_hum only takes effect after ctrl_meas (BME280).
   // Do not start a redundant conversion during initialization.
-  const uint8_t config[][2] = {{0xF2, 1}, {0xF5, 0}, {0xF4, 0x24}};
+  static constexpr uint8_t config[][2] = {{0xF2, 1}, {0xF5, 0}, {0xF4, 0x24}};
   for (size_t idx = isBmp280_ ? 1 : 0; idx < 3; ++idx) {
     const auto& entry = config[idx];
     uint8_t actual;
@@ -145,11 +133,16 @@ EnvironmentalReading Bme280Driver::read() {
   reading.sensorType = isBmp280_
       ? lil::protocol::EnvironmentalSensorType::kBmp280
       : lil::protocol::EnvironmentalSensorType::kBme280;
-  if (!initialized_ || !write8(0xF4, 0x25)) return reading;
+  if (!initialized_) return reading;
+  if (repeatedCalibration_) {
+    SENSOR_LOG_PRINTLN("[BME280] Rejected repeated calibration word across register blocks");
+    return reading;
+  }
+  if (!write8(0xF4, 0x25)) return reading;
   // BST-BME280-DS002 §9.1 / BST-BMP280-DS001 §3.8.1: x1 max conversion <= 9.3 ms.
   // Polling immediately can see measuring=0 before the conversion starts.
   measurementWaitUs(10000);
-  uint8_t control, raw[8]{};
+  uint8_t control, raw[8];
   // Read the adjacent status and control registers together. Keep the raw
   // channels in their own burst after verifying that the conversion ended.
   if (!waitReady(50, &control)) return reading;
@@ -162,10 +155,6 @@ EnvironmentalReading Bme280Driver::read() {
   const uint32_t adcP = (uint32_t(raw[0]) << 12) | (uint32_t(raw[1]) << 4) | (raw[2] >> 4);
   const uint32_t adcT = (uint32_t(raw[3]) << 12) | (uint32_t(raw[4]) << 4) | (raw[5] >> 4);
   const uint16_t adcH = isBmp280_ ? 0 : ((uint16_t(raw[6]) << 8) | raw[7]);
-  if (repeatedCalibration_) {
-    SENSOR_LOG_PRINTLN("[BME280] Rejected repeated calibration word across register blocks");
-    return reading;
-  }
   if (adcP == 0x80000 || adcT == 0x80000 || (!isBmp280_ && adcH == 0x8000)) {
     SENSOR_LOG_PRINTLN("[BME280] Conversion returned a skipped/uninitialized channel");
     return reading;
@@ -174,15 +163,17 @@ EnvironmentalReading Bme280Driver::read() {
   // Bosch double-precision compensation, datasheet appendix 8.1 (BME280/BMP280).
   const int32_t temperatureDelta = int32_t(adcT) - int32_t(t1_) * 16;
   double v1 = scalePow2(double(int64_t(temperatureDelta) * t2_), -14);
-  double v2 = scalePow2(double(temperatureDelta), -17);
-  v2 = v2 * v2 * t3_;
+  // |delta| < 2^20. The square is exact in binary64 and the signed
+  // product fits in 55 magnitude bits. Round once, then scale by 2^-34.
+  const int64_t square = int64_t(temperatureDelta) * temperatureDelta;
+  double v2 = scalePow2(double(square * t3_), -34);
   const double fine = v1 + v2;
   reading.temperatureC = fine / 5120.0;
   v1 = scalePow2(fine, -1) - 64000.0;
   v2 = scalePow2(v1 * v1 * p_[4], -15) + scalePow2(v1 * p_[3], 1);
   v2 = scalePow2(v2, -2) + double(int32_t(p_[2]) * 65536);
-  v1 = scalePow2(scalePow2(p_[1] * v1 * v1, -19) + p_[0] * v1, -19);
-  v1 = (1.0 + scalePow2(v1, -15)) * p1_;
+  v1 = scalePow2(p_[1] * v1 * v1, -19) + p_[0] * v1;
+  v1 = (1.0 + scalePow2(v1, -34)) * p1_;
   if (v1 == 0) {
     SENSOR_LOG_PRINTLN("Pressure divisor is zero");
     return reading;
@@ -199,8 +190,7 @@ EnvironmentalReading Bme280Driver::read() {
     if (!isfinite(h)) return reading;
     reading.humidityPercent = constrain(h, 0.0, 100.0);
   }
-  reading.valid = isfinite(reading.temperatureC) && reading.temperatureC >= -40 &&
-      reading.temperatureC <= 85 && isfinite(reading.pressureHpa) &&
+  reading.valid = reading.temperatureC >= -40 && reading.temperatureC <= 85 &&
       reading.pressureHpa >= 300 && reading.pressureHpa <= 1100;
   if (reading.valid) {
     reading.capabilities = lil::protocol::kTemperature | lil::protocol::kPressure |

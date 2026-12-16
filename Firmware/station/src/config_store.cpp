@@ -36,21 +36,18 @@ bool filesystemPartitionErased() {
   const esp_partition_t* partition = esp_partition_find_first(
       ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
   if (!partition || !partition->size) return false;
-  constexpr size_t kChunkBytes = 4096;
-  std::unique_ptr<uint8_t[]> heapBuffer(new (std::nothrow) uint8_t[kChunkBytes]);
-  uint8_t stackFallback[1024];
-  uint8_t* bytes = heapBuffer ? heapBuffer.get() : stackFallback;
-  const size_t chunkSize = heapBuffer ? kChunkBytes : sizeof(stackFallback);
+  constexpr size_t kChunkWords = 4096 / sizeof(uint32_t);
+  std::unique_ptr<uint32_t[]> heapBuffer(new (std::nothrow) uint32_t[kChunkWords]);
+  uint32_t stackFallback[64];
+  uint32_t* words = heapBuffer ? heapBuffer.get() : stackFallback;
+  const size_t chunkSize = heapBuffer ? kChunkWords * sizeof(*words) : sizeof(stackFallback);
   for (size_t offset = 0; offset < partition->size; offset += chunkSize) {
     const size_t count = min(chunkSize, size_t(partition->size) - offset);
-    if (esp_partition_read(partition, offset, bytes, count) != ESP_OK) return false;
-    size_t i = 0;
-    for (; i + sizeof(uint32_t) <= count; i += sizeof(uint32_t)) {
-      uint32_t word;
-      memcpy(&word, bytes + i, sizeof(word));
-      if (word != 0xFFFFFFFFUL) return false;
-    }
-    for (; i < count; ++i) if (bytes[i] != 0xFF) return false;
+    if (esp_partition_read(partition, offset, words, count) != ESP_OK) return false;
+    const size_t complete = count / sizeof(*words);
+    for (size_t i = 0; i < complete; ++i) if (words[i] != UINT32_MAX) return false;
+    const auto* bytes = reinterpret_cast<const uint8_t*>(words);
+    for (size_t i = complete * sizeof(*words); i < count; ++i) if (bytes[i] != 0xff) return false;
     if (offset && offset % (64U * 1024U) == 0) delay(1);
   }
   return true;
@@ -192,45 +189,128 @@ void copyLegacyFields(const LegacyThingSpeakFieldMapping& source,
   destination.gasResistance = 0;
 }
 
-template <typename Legacy>
-void migrateSensorBase(const Legacy& legacy, SensorConfig& config) {
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+void migrateSensorBaseImpl(bool occupied, const uint8_t (&mac)[6],
+                           const char (&name)[25], uint32_t revision,
+                           uint32_t sleepSeconds, uint32_t thingSpeakChannelId,
+                           const char (&thingSpeakWriteKey)[33],
+                           uint16_t pendingFlags, SensorConfig& config) {
   config = SensorConfig{};
-  config.occupied = legacy.occupied;
-  memcpy(config.mac, legacy.mac, sizeof(config.mac));
-  copyStoredText(config.name, legacy.name);
-  config.revision = legacy.revision;
-  config.sleepSeconds = legacy.sleepSeconds;
-  config.thingSpeakChannelId = legacy.thingSpeakChannelId;
-  copyStoredText(config.thingSpeakWriteKey, legacy.thingSpeakWriteKey);
-  config.pendingFlags = legacy.pendingFlags;
+  config.occupied = occupied;
+  memcpy(config.mac, mac, sizeof(config.mac));
+  copyStoredText(config.name, name);
+  config.revision = revision;
+  config.sleepSeconds = sleepSeconds;
+  config.thingSpeakChannelId = thingSpeakChannelId;
+  copyStoredText(config.thingSpeakWriteKey, thingSpeakWriteKey);
+  config.pendingFlags = pendingFlags;
 }
 
 template <typename Legacy>
-void migrateStationBase(const Legacy& legacy, StationConfig& config) {
+inline void migrateSensorBase(const Legacy& legacy, SensorConfig& config) {
+  migrateSensorBaseImpl(legacy.occupied, legacy.mac, legacy.name,
+                        legacy.revision, legacy.sleepSeconds,
+                        legacy.thingSpeakChannelId, legacy.thingSpeakWriteKey,
+                        legacy.pendingFlags, config);
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+void migrateStationBaseImpl(uint32_t magic, const char (&wifiSsid)[33],
+                            const char (&wifiPassword)[65],
+                            const char (&accessPointPassword)[65],
+                            const char (&thingSpeakUserApiKey)[41],
+                            uint32_t defaultSleepSeconds,
+                            uint8_t fallbackWifiChannel,
+                            StationConfig& config) {
   config = StationConfig{};
-  config.magic = legacy.magic;
+  config.magic = magic;
   config.version = kConfigVersion;
   strlcpy(config.hostname, "w-charger", sizeof(config.hostname));
-  copyStoredText(config.wifiSsid, legacy.wifiSsid);
-  copyStoredText(config.wifiPassword, legacy.wifiPassword);
-  copyStoredText(config.accessPointPassword, legacy.accessPointPassword);
+  copyStoredText(config.wifiSsid, wifiSsid);
+  copyStoredText(config.wifiPassword, wifiPassword);
+  copyStoredText(config.accessPointPassword, accessPointPassword);
   config.adminPassword[0] = '\0';
-  copyStoredText(config.thingSpeakUserApiKey, legacy.thingSpeakUserApiKey);
-  config.defaultSleepSeconds = legacy.defaultSleepSeconds;
-  config.fallbackWifiChannel = legacy.fallbackWifiChannel;
+  copyStoredText(config.thingSpeakUserApiKey, thingSpeakUserApiKey);
+  config.defaultSleepSeconds = defaultSleepSeconds;
+  config.fallbackWifiChannel = fallbackWifiChannel;
   config.setupPortalRequired = true;
 }
 
+template <typename Legacy>
+inline void migrateStationBase(const Legacy& legacy, StationConfig& config) {
+  migrateStationBaseImpl(legacy.magic, legacy.wifiSsid, legacy.wifiPassword,
+                         legacy.accessPointPassword,
+                         legacy.thingSpeakUserApiKey,
+                         legacy.defaultSleepSeconds,
+                         legacy.fallbackWifiChannel, config);
+}
+
+char* appendSensorIndex(char* out, size_t index) {
+  static_assert(kMaxSensors <= 20);
+  if (index >= 10) {
+    *out++ = '1';
+    index -= 10;
+  }
+  *out++ = static_cast<char>('0' + index);
+  return out;
+}
+
 void formatSensorKey(size_t index, char (&out)[16]) {
-  snprintf(out, sizeof(out), "node%u", static_cast<unsigned>(index));
+  memcpy(out, "node", 4);
+  *appendSensorIndex(out + 4, index) = '\0';
 }
 
 void formatHistoryPath(size_t index, char (&out)[32]) {
-  snprintf(out, sizeof(out), "/history-%u.bin", static_cast<unsigned>(index));
+  memcpy(out, "/history-", 9);
+  memcpy(appendSensorIndex(out + 9, index), ".bin", 5);
 }
 
 void formatLatestTelemetryPath(size_t index, char (&out)[32]) {
-  snprintf(out, sizeof(out), "/latest-%u.bin", static_cast<unsigned>(index));
+  memcpy(out, "/latest-", 8);
+  memcpy(appendSensorIndex(out + 8, index), ".bin", 5);
+}
+
+bool replaceFile(const char (&key)[32], const void* header, size_t headerLength,
+                 const void* samples = nullptr, size_t samplesLength = 0) {
+  FilesystemGuard guard;
+  char temporary[sizeof(key) + 4];
+  const size_t length = strlen(key);
+  memcpy(temporary, key, length);
+  memcpy(temporary + length, ".tmp", 5);
+  File file = LittleFS.open(temporary, FILE_WRITE);
+  const bool headerWritten =
+      file && file.write(static_cast<const uint8_t*>(header), headerLength) ==
+                  headerLength;
+  const bool samplesWritten =
+      headerWritten &&
+      (samplesLength == 0 ||
+       file.write(static_cast<const uint8_t*>(samples), samplesLength) ==
+           samplesLength);
+  if (!samplesWritten) {
+    if (file) {
+      file.close();
+    }
+    LittleFS.remove(temporary);
+    return false;
+  }
+  file.close();
+  if (!LittleFS.rename(temporary, key)) {
+    LittleFS.remove(temporary);
+    return false;
+  }
+  noteFilesystemMutation();
+  return true;
+}
+
+bool readExactFile(const char* path, void* output, size_t length) {
+  FilesystemGuard guard;
+  File file = LittleFS.open(path, FILE_READ);
+  return file && file.size() == length &&
+         file.read(static_cast<uint8_t*>(output), length) == length;
 }
 
 bool validSensorType(lil::protocol::EnvironmentalSensorType type) {
@@ -253,6 +333,13 @@ bool validAdminPasswordHash(const char* hash) {
       return false;
     }
   }
+  return true;
+}
+bool removeIfPresent(const char* path) {
+  FilesystemGuard guard;
+  if (!LittleFS.exists(path)) return true;
+  if (!LittleFS.remove(path)) return false;
+  noteFilesystemMutation();
   return true;
 }
 }  // namespace
@@ -278,19 +365,23 @@ bool ConfigStore::begin() {
   return true;
 }
 
-void sanitizeSensorConfig(SensorConfig& config) {
+void sanitizeSensorConfig(SensorConfig& config, bool currentFormat) {
   config.name[sizeof(config.name) - 1] = '\0';
   config.thingSpeakWriteKey[sizeof(config.thingSpeakWriteKey) - 1] = '\0';
   if (!config.revision) config.revision = 1;
   if (config.sleepSeconds < kMinSleepSeconds || config.sleepSeconds > kMaxSleepSeconds)
     config.sleepSeconds = 600;
   if (config.thingSpeakProfileSlot >= kMaxThingSpeakChannels) config.thingSpeakProfileSlot = 0xFF;
-  if (!validSensorType(config.environmentalSensorType))
+  const bool invalidType = !validSensorType(config.environmentalSensorType);
+  const bool invalidOffset = !lil::protocol::validTemperatureOffset(config.temperatureOffsetC);
+  const bool invalidBattery = !lil::protocol::validBatteryCalibration(config.batteryCalibrationFactor);
+  // Current records reset the calibration group together. Legacy migrations
+  // preserve each usable field independently.
+  const bool resetGroup = currentFormat && (invalidType || invalidOffset || invalidBattery);
+  if (resetGroup || invalidType)
     config.environmentalSensorType = lil::protocol::EnvironmentalSensorType::kAutoDetect;
-  if (!isfinite(config.temperatureOffsetC) || config.temperatureOffsetC < -10.0F || config.temperatureOffsetC > 10.0F)
-    config.temperatureOffsetC = 0.466F;
-  if (!isfinite(config.batteryCalibrationFactor) || config.batteryCalibrationFactor < 0.7F || config.batteryCalibrationFactor > 1.3F)
-    config.batteryCalibrationFactor = 1.0F;
+  if (resetGroup || invalidOffset) config.temperatureOffsetC = 0.466F;
+  if (resetGroup || invalidBattery) config.batteryCalibrationFactor = 1.0F;
   uint16_t assigned = 0;
   uint8_t* fields[] = {&config.thingSpeakFields.temperature, &config.thingSpeakFields.humidity,
       &config.thingSpeakFields.pressure, &config.thingSpeakFields.iaq,
@@ -322,26 +413,22 @@ void terminateStationStrings(StationConfig& config) {
 
 void ConfigStore::applyDefaults(StationConfig& config) {
   config = StationConfig{};
-  copyText(config.hostname, "w-charger");
   copyText(config.accessPointPassword, kDefaultSetupPassword);
-  config.adminPassword[0] = '\0';
 }
 
-StationConfig ConfigStore::loadStationConfig() {
+void ConfigStore::loadStationConfig(StationConfig& config) {
   NvsLock lock(nvsMutex_);
-  StationConfig config{};
-  const size_t stored = preferences_.isKey(kStationKey)
-                            ? preferences_.getBytesLength(kStationKey)
-                            : 0;
+  const size_t stored = preferences_.getBytesLength(kStationKey);
+  bool repaired = stored != sizeof(config);
   if (stored == sizeof(config)) {
     if (preferences_.getBytes(kStationKey, &config, sizeof(config)) != sizeof(config)) {
       applyDefaults(config);
-      return config;
+      return;
     }
   } else if (stored == sizeof(LegacyStationConfigV4)) {
     LegacyStationConfigV4 legacy{};
     if (preferences_.getBytes(kStationKey, &legacy, sizeof(legacy)) != sizeof(legacy)) {
-      applyDefaults(config); return config;
+      applyDefaults(config); return;
     }
     migrateStationBase(legacy, config);
     config.thingSpeakDefaultChannelId = legacy.thingSpeakDefaultChannelId;
@@ -355,18 +442,16 @@ StationConfig ConfigStore::loadStationConfig() {
       copyStoredText(profile.readApiKey, legacy.thingSpeakReadApiKey);
       copyStoredText(profile.writeApiKey, legacy.thingSpeakWriteApiKey);
     }
-    saveStationConfigLocked(config);
   } else if (stored == sizeof(LegacyStationConfigV3)) {
     LegacyStationConfigV3 legacy{};
     if (preferences_.getBytes(kStationKey, &legacy, sizeof(legacy)) != sizeof(legacy)) {
-      applyDefaults(config); return config;
+      applyDefaults(config); return;
     }
     migrateStationBase(legacy, config);
-    saveStationConfigLocked(config);
   } else {
     applyDefaults(config);
-    saveStationConfigLocked(config);
-    return config;
+    if (stored || !preferences_.isKey(kStationKey)) saveStationConfigLocked(config);
+    return;
   }
 
   terminateStationStrings(config);
@@ -377,7 +462,6 @@ StationConfig ConfigStore::loadStationConfig() {
     applyDefaults(config);
     saveStationConfigLocked(config);
   } else {
-    bool repaired = false;
     if (!validAdminPasswordHash(config.adminPassword)) {
       // Older development builds never stored a usable website password. Avoid
       // locking the owner out if that previously reserved field contains data.
@@ -388,14 +472,13 @@ StationConfig ConfigStore::loadStationConfig() {
       strlcpy(config.hostname, "w-charger", sizeof(config.hostname));
       repaired = true;
     }
-    if (strlen(config.accessPointPassword) < 8) {
+    if (strnlen(config.accessPointPassword, 8) < 8) {
       strlcpy(config.accessPointPassword, kDefaultSetupPassword,
               sizeof(config.accessPointPassword));
       repaired = true;
     }
     if (repaired) saveStationConfigLocked(config);
   }
-  return config;
 }
 
 bool ConfigStore::saveStationConfigLocked(const StationConfig& config) {
@@ -408,7 +491,7 @@ bool ConfigStore::saveStationConfig(const StationConfig& config) {
 }
 
 bool ConfigStore::loadSensorConfigs(SensorConfig* configs, size_t count) {
-  if (configs == nullptr) {
+  if (!configs || count > kMaxSensors) {
     return false;
   }
   NvsLock lock(nvsMutex_);
@@ -430,22 +513,11 @@ bool ConfigStore::loadSensorConfigs(SensorConfig* configs, size_t count) {
         configs[i] = SensorConfig{};
         preferences_.remove(key);
         continue;
-      } else if (configs[i].thingSpeakProfileSlot >= kMaxThingSpeakChannels) {
-        configs[i].thingSpeakProfileSlot = 0xFF;
       }
-      if (!validSensorType(configs[i].environmentalSensorType) ||
-          !isfinite(configs[i].temperatureOffsetC) ||
-          configs[i].temperatureOffsetC < -10.0F ||
-          configs[i].temperatureOffsetC > 10.0F ||
-          !isfinite(configs[i].batteryCalibrationFactor) ||
-          configs[i].batteryCalibrationFactor < 0.7F ||
-          configs[i].batteryCalibrationFactor > 1.3F) {
-        configs[i].environmentalSensorType =
-            lil::protocol::EnvironmentalSensorType::kAutoDetect;
-        configs[i].temperatureOffsetC = 0.466F;
-        configs[i].batteryCalibrationFactor = 1.0F;
-        saveSensorConfigLocked(i, configs[i]);
-      }
+      const SensorConfig previous = configs[i];
+      sanitizeSensorConfig(configs[i], true);
+      if (memcmp(&previous, &configs[i], sizeof(previous))) saveSensorConfigLocked(i, configs[i]);
+      continue;
     } else if (stored == sizeof(LegacySensorConfigV5)) {
       LegacySensorConfigV5 legacy{};
       if (preferences_.getBytes(key, &legacy, sizeof(legacy)) != sizeof(legacy)) {
@@ -455,14 +527,10 @@ bool ConfigStore::loadSensorConfigs(SensorConfig* configs, size_t count) {
       configs[i].cloudUploadEnabled = legacy.cloudUploadEnabled;
       configs[i].thingSpeakFields = legacy.thingSpeakFields;
       configs[i].provisioned = legacy.provisioned;
-      configs[i].thingSpeakProfileSlot =
-          legacy.thingSpeakProfileSlot < kMaxThingSpeakChannels
-              ? legacy.thingSpeakProfileSlot
-              : 0xFF;
+      configs[i].thingSpeakProfileSlot = legacy.thingSpeakProfileSlot;
       configs[i].environmentalSensorType = legacy.environmentalSensorType;
       configs[i].temperatureOffsetC = legacy.temperatureOffsetC;
       configs[i].batteryCalibrationFactor = legacy.batteryCalibrationFactor;
-      saveSensorConfigLocked(i, configs[i]);
     } else if (stored == sizeof(LegacySensorConfigV4)) {
       LegacySensorConfigV4 legacy{};
       if (preferences_.getBytes(key, &legacy, sizeof(legacy)) != sizeof(legacy)) {
@@ -472,13 +540,9 @@ bool ConfigStore::loadSensorConfigs(SensorConfig* configs, size_t count) {
       configs[i].cloudUploadEnabled = legacy.cloudUploadEnabled;
       configs[i].thingSpeakFields = legacy.thingSpeakFields;
       configs[i].provisioned = legacy.provisioned;
-      configs[i].thingSpeakProfileSlot =
-          legacy.thingSpeakProfileSlot < kMaxThingSpeakChannels
-              ? legacy.thingSpeakProfileSlot
-              : 0xFF;
+      configs[i].thingSpeakProfileSlot = legacy.thingSpeakProfileSlot;
       configs[i].environmentalSensorType = legacy.environmentalSensorType;
       configs[i].temperatureOffsetC = legacy.temperatureOffsetC;
-      saveSensorConfigLocked(i, configs[i]);
     } else if (stored == sizeof(LegacySensorConfigV3)) {
       LegacySensorConfigV3 legacy{};
       if (preferences_.getBytes(key, &legacy, sizeof(legacy)) != sizeof(legacy)) {
@@ -489,11 +553,7 @@ bool ConfigStore::loadSensorConfigs(SensorConfig* configs, size_t count) {
       copyLegacyFields(legacy.thingSpeakFields,
                        configs[i].thingSpeakFields);
       configs[i].provisioned = legacy.provisioned;
-      configs[i].thingSpeakProfileSlot =
-          legacy.thingSpeakProfileSlot < kMaxThingSpeakChannels
-              ? legacy.thingSpeakProfileSlot
-              : 0xFF;
-      saveSensorConfigLocked(i, configs[i]);
+      configs[i].thingSpeakProfileSlot = legacy.thingSpeakProfileSlot;
     } else if (stored == sizeof(LegacySensorConfigV2)) {
       LegacySensorConfigV2 legacy{};
       if (preferences_.getBytes(key, &legacy, sizeof(legacy)) != sizeof(legacy)) {
@@ -505,7 +565,6 @@ bool ConfigStore::loadSensorConfigs(SensorConfig* configs, size_t count) {
                        configs[i].thingSpeakFields);
       configs[i].provisioned = false;
       configs[i].thingSpeakProfileSlot = 0xFF;
-      saveSensorConfigLocked(i, configs[i]);
     } else if (stored == sizeof(LegacySensorConfig)) {
       LegacySensorConfig legacy{};
       if (preferences_.getBytes(key, &legacy, sizeof(legacy)) != sizeof(legacy)) {
@@ -515,15 +574,12 @@ bool ConfigStore::loadSensorConfigs(SensorConfig* configs, size_t count) {
       configs[i].cloudUploadEnabled = false;
       configs[i].provisioned = false;
       configs[i].thingSpeakProfileSlot = 0xFF;
-      saveSensorConfigLocked(i, configs[i]);
     } else {
       configs[i] = SensorConfig{};
+      continue;
     }
-    // Apply the same bounds after every migration path, before these values
-    // control radio timing, string operations or cloud field selection.
-    const SensorConfig previous = configs[i];
-    sanitizeSensorConfig(configs[i]);
-    if (memcmp(&previous, &configs[i], sizeof(previous))) saveSensorConfigLocked(i, configs[i]);
+    sanitizeSensorConfig(configs[i], false);
+    saveSensorConfigLocked(i, configs[i]);
   }
   return true;
 }
@@ -557,6 +613,7 @@ bool ConfigStore::loadSensorIdentities(SensorIdentity* identities, size_t count)
   NvsLock lock(nvsMutex_);
   for (size_t i = 0; i < count; ++i) identities[i] = SensorIdentity{};
   if (!preferences_.isKey("identities1")) return true;
+  size_t loaded = count;
   const size_t fullBytes = count * sizeof(SensorIdentity);
   const size_t stored = preferences_.getBytesLength("identities1");
   if (stored == fullBytes) {
@@ -576,14 +633,12 @@ bool ConfigStore::loadSensorIdentities(SensorIdentity* identities, size_t count)
     if (header.magic != kCompactIdentitiesMagic || header.count != entries) {
       return false;
     }
-    if (entries > 0) {
-      memcpy(identities, raw.get() + sizeof(header),
-             entries * sizeof(SensorIdentity));
-    }
+    loaded = entries;
+    memcpy(identities, raw.get() + sizeof(header), stored - sizeof(header));
   } else {
     return false;
   }
-  for (size_t i = 0; i < count; ++i) {
+  for (size_t i = 0; i < loaded; ++i) {
     identities[i].name[24] = '\0';
     if (identities[i].motion.enabled && !validMotionReference(identities[i].motion)) {
       identities[i].motion = {};
@@ -594,7 +649,6 @@ bool ConfigStore::loadSensorIdentities(SensorIdentity* identities, size_t count)
 
 bool ConfigStore::saveSensorIdentities(const SensorIdentity* identities, size_t count) {
   if (!identities || count != kMaxSensorIdentities) return false;
-  NvsLock lock(nvsMutex_);
   // Pack only occupied identity slots to save several kilobytes in the 20 KiB
   // NVS partition while keeping the reader backwards-compatible with legacy
   // full-array blobs.
@@ -616,6 +670,7 @@ bool ConfigStore::saveSensorIdentities(const SensorIdentity* identities, size_t 
       cursor += sizeof(SensorIdentity);
     }
   }
+  NvsLock lock(nvsMutex_);
   return preferences_.putBytes("identities1", blob.get(), totalBytes) == totalBytes;
 }
 
@@ -630,21 +685,18 @@ size_t ConfigStore::historyBytesLength(size_t index) {
   return file ? file.size() : 0;
 }
 
-DashboardLayout ConfigStore::loadDashboardLayout() {
+void ConfigStore::loadDashboardLayout(DashboardLayout& layout) {
   NvsLock lock(nvsMutex_);
-  DashboardLayout layout{};
   if (!preferences_.isKey("dashboard1") ||
-      preferences_.getBytesLength("dashboard1") != sizeof(layout) ||
       preferences_.getBytes("dashboard1", &layout, sizeof(layout)) != sizeof(layout) ||
       layout.magic != 0x31424457 || layout.version != 1 || layout.columns > 3 ||
       layout.comfortable > 1 || layout.count > kMaxSensors ||
       layout.crc != lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&layout),
                                          offsetof(DashboardLayout, crc))) {
-    return {};
+    layout = {};
   }
-  return layout;
 }
-bool ConfigStore::saveDashboardLayout(DashboardLayout layout) {
+bool ConfigStore::saveDashboardLayout(DashboardLayout& layout) {
   if (layout.columns > 3 || layout.comfortable > 1 || layout.count > kMaxSensors) return false;
   NvsLock lock(nvsMutex_);
   layout.magic = 0x31424457; layout.version = 1;
@@ -654,15 +706,10 @@ bool ConfigStore::saveDashboardLayout(DashboardLayout layout) {
 }
 
 bool ConfigStore::loadHistory(size_t index, void* output, size_t length) {
-  if (index >= kMaxSensors || output == nullptr || length == 0 || !storageAvailable()) {
-    return false;
-  }
-  FilesystemGuard guard;
+  if (index >= kMaxSensors || !output || !length || !storageAvailable()) return false;
   char key[32];
   formatHistoryPath(index, key);
-  File file = LittleFS.open(key, FILE_READ);
-  return file && file.size() == length &&
-         file.read(static_cast<uint8_t*>(output), length) == length;
+  return readExactFile(key, output, length);
 }
 
 bool ConfigStore::loadHistoryRange(size_t index, size_t offset, void* output,
@@ -674,36 +721,12 @@ bool ConfigStore::loadHistoryRange(size_t index, size_t offset, void* output,
   char key[32];
   formatHistoryPath(index, key);
   File file = LittleFS.open(key, FILE_READ);
-  if (!file || offset > file.size() || length > file.size() - offset ||
-      !file.seek(offset)) {
+  if (!file) return false;
+  const size_t size = file.size();
+  if (offset > size || length > size - offset || (offset && !file.seek(offset))) {
     return false;
   }
   return file.read(static_cast<uint8_t*>(output), length) == length;
-}
-
-bool ConfigStore::saveHistory(size_t index, const void* data, size_t length) {
-  if (index >= kMaxSensors || data == nullptr || length == 0 || !storageAvailable()) {
-    return false;
-  }
-  FilesystemGuard guard;
-  char key[32], temporary[40];
-  formatHistoryPath(index, key);
-  snprintf(temporary, sizeof(temporary), "%s.tmp", key);
-  File file = LittleFS.open(temporary, FILE_WRITE);
-  if (!file || file.write(static_cast<const uint8_t*>(data), length) != length) {
-    if (file) {
-      file.close();
-    }
-    LittleFS.remove(temporary);
-    return false;
-  }
-  file.close();
-  if (!LittleFS.rename(temporary, key)) {
-    LittleFS.remove(temporary);
-    return false;
-  }
-  noteFilesystemMutation();
-  return true;
 }
 
 bool ConfigStore::saveHistoryParts(size_t index, const void* header,
@@ -713,33 +736,9 @@ bool ConfigStore::saveHistoryParts(size_t index, const void* header,
       (samplesLength > 0 && samples == nullptr) || !storageAvailable()) {
     return false;
   }
-  FilesystemGuard guard;
-  char key[32], temporary[40];
+  char key[32];
   formatHistoryPath(index, key);
-  snprintf(temporary, sizeof(temporary), "%s.tmp", key);
-  File file = LittleFS.open(temporary, FILE_WRITE);
-  const bool headerWritten =
-      file && file.write(static_cast<const uint8_t*>(header), headerLength) ==
-                  headerLength;
-  const bool samplesWritten =
-      headerWritten &&
-      (samplesLength == 0 ||
-       file.write(static_cast<const uint8_t*>(samples), samplesLength) ==
-           samplesLength);
-  if (!samplesWritten) {
-    if (file) {
-      file.close();
-    }
-    LittleFS.remove(temporary);
-    return false;
-  }
-  file.close();
-  if (!LittleFS.rename(temporary, key)) {
-    LittleFS.remove(temporary);
-    return false;
-  }
-  noteFilesystemMutation();
-  return true;
+  return replaceFile(key, header, headerLength, samples, samplesLength);
 }
 
 bool ConfigStore::updateHistory(size_t index, size_t expectedLength,
@@ -772,29 +771,21 @@ bool ConfigStore::updateHistory(size_t index, size_t expectedLength,
 }
 
 bool ConfigStore::deleteHistory(size_t index) {
-  if (index >= kMaxSensors || !storageAvailable()) {
-    return false;
-  }
-  FilesystemGuard guard;
+  if (index >= kMaxSensors || !storageAvailable()) return false;
   char key[32];
   formatHistoryPath(index, key);
-  if (!LittleFS.exists(key)) return true;
-  const bool removed = LittleFS.remove(key);
-  if (removed) noteFilesystemMutation();
-  return removed;
+  return removeIfPresent(key);
 }
 
-bool ConfigStore::loadLatestTelemetry(size_t index, void* output,
-                                      size_t length) {
-  if (index >= kMaxSensors || output == nullptr || length == 0 || !storageAvailable()) {
-    return false;
-  }
-  FilesystemGuard guard;
+size_t ConfigStore::readLatestTelemetry(size_t index, uint8_t* output, size_t capacity) {
+  if (index >= kMaxSensors || !output || !capacity || !storageAvailable()) return 0;
   char key[32];
   formatLatestTelemetryPath(index, key);
+  FilesystemGuard guard;
   File file = LittleFS.open(key, FILE_READ);
-  return file && file.size() == length &&
-         file.read(static_cast<uint8_t*>(output), length) == length;
+  if (!file) return 0;
+  const size_t size = file.size();
+  return size && size <= capacity && file.read(output, size) == size ? size : 0;
 }
 
 bool ConfigStore::saveLatestTelemetry(size_t index, const void* data,
@@ -802,38 +793,16 @@ bool ConfigStore::saveLatestTelemetry(size_t index, const void* data,
   if (index >= kMaxSensors || data == nullptr || length == 0 || !storageAvailable()) {
     return false;
   }
-  FilesystemGuard guard;
-  char key[32], temporary[40];
+  char key[32];
   formatLatestTelemetryPath(index, key);
-  snprintf(temporary, sizeof(temporary), "%s.tmp", key);
-  File file = LittleFS.open(temporary, FILE_WRITE);
-  if (!file || file.write(static_cast<const uint8_t*>(data), length) != length) {
-    if (file) {
-      file.close();
-    }
-    LittleFS.remove(temporary);
-    return false;
-  }
-  file.close();
-  if (!LittleFS.rename(temporary, key)) {
-    LittleFS.remove(temporary);
-    return false;
-  }
-  noteFilesystemMutation();
-  return true;
+  return replaceFile(key, data, length);
 }
 
 bool ConfigStore::deleteLatestTelemetry(size_t index) {
-  if (index >= kMaxSensors || !storageAvailable()) {
-    return false;
-  }
-  FilesystemGuard guard;
+  if (index >= kMaxSensors || !storageAvailable()) return false;
   char key[32];
   formatLatestTelemetryPath(index, key);
-  if (!LittleFS.exists(key)) return true;
-  const bool removed = LittleFS.remove(key);
-  if (removed) noteFilesystemMutation();
-  return removed;
+  return removeIfPresent(key);
 }
 
 bool ConfigStore::factoryReset() {

@@ -5,9 +5,11 @@ class TwoWire {
  public:
   bool repeatedStart = false;
   void (*afterRegisterSelect)() = nullptr;
-  void beginTransmission(uint8_t) {}
-  void write(uint8_t) {}
+  unsigned failWriteAt = 0, writes = 0, stops = 0;
+  void beginTransmission(uint8_t) { writes = 0; }
+  size_t write(uint8_t) { return ++writes == failWriteAt ? 0 : 1; }
   int endTransmission(bool stop = true) {
+    if (stop) ++stops;
     repeatedStart = !stop;
     if (!stop && afterRegisterSelect) afterRegisterSelect();
     return 0;

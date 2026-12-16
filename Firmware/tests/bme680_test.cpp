@@ -19,7 +19,6 @@ void measurementWaitUs(uint32_t us) { advance((us + 999) / 1000); }
 }
 extern "C" {
 int8_t bme68x_init(bme68x_dev*) { return BME68X_OK; }
-int8_t bme68x_get_conf(bme68x_conf* conf, bme68x_dev*) { *conf = {}; return BME68X_OK; }
 int8_t bme68x_set_conf(bme68x_conf* conf, bme68x_dev*) {
   assert(conf->filter == BME68X_FILTER_OFF && conf->odr == BME68X_ODR_NONE &&
          conf->os_temp == BME68X_OS_1X && conf->os_hum == BME68X_OS_1X &&
@@ -53,8 +52,20 @@ int main() {
     testMillis = 100; testTimeUs = 100000; testLogicalMs = 100;
   };
   reset();
+  assert(!driver.begin(0x76, NAN) && !driver.begin(0x76, INFINITY) && rawStarts == 0);
   assert(driver.begin(0x76,0));
   uint8_t chipId = 0xFF;
+  Wire.failWriteAt = 1;
+  const unsigned stops = Wire.stops;
+  assert(testBsec.readRegister(0xD0, &chipId, 1, testBsec.context) == BME68X_E_COM_FAIL);
+  assert(Wire.stops == stops + 1 && !Wire.repeatedStart && chipId == 0xFF);
+  uint8_t payload[] = {1, 2, 3};
+  for (unsigned i = 1; i <= 4; ++i) {
+    Wire.failWriteAt = i;
+    assert(testBsec.writeRegister(0x70, payload, 3, testBsec.context) == BME68X_E_COM_FAIL);
+    assert(Wire.stops == stops + 1 + i && Wire.writes == i && !Wire.repeatedStart);
+  }
+  Wire.failWriteAt = 0;
   Wire.afterRegisterSelect = []() { testExpired = true; };
   assert(testBsec.readRegister(0xD0, &chipId, 1, testBsec.context) == BME68X_E_COM_FAIL);
   assert(!Wire.repeatedStart && chipId == 0xFF);
@@ -69,6 +80,21 @@ int main() {
   reading = driver.read();
   assert(reading.valid && Preferences::stateWrites == 1);
   advance(300000); driver.read(); assert(Preferences::stateWrites == 1);
+
+  reset();
+  uint8_t shortState[] = {7, 8, 9}, restored[3]{};
+  assert(store.save(shortState, sizeof(shortState)));
+  const auto& blob = Preferences::values["bsec"];
+  assert(blob.size() == 268);
+  for (size_t i = 15; i < blob.size(); ++i) assert(!blob[i]);
+  assert(store.load(restored, sizeof(restored)) && !memcmp(shortState, restored, 3));
+  Preferences::values["bsec"].pop_back();
+  assert(!store.load(restored, sizeof(restored)));
+  assert(store.saveCalibration(33, true));
+  Preferences::values["cal"].pop_back();
+  uint32_t elapsed = 17;
+  bool ready = false;
+  assert(!store.loadCalibration(elapsed, ready) && elapsed == 17 && !ready);
 
   // Calibration Ready without its matching CRC-checked baseline is false.
   reset(); assert(store.saveCalibration(86400,true));
@@ -89,6 +115,17 @@ int main() {
   assert(driver.begin(0x76,0)); reading = driver.read();
   assert(reading.valid && !(reading.capabilities & lil::protocol::kIaq) && reading.iaqAccuracy == 0);
   assert(reading.iaqCalibrationPhase == Phase::kStabilizing && Preferences::stateWrites == 0);
+
+  reset();
+  testBsec.temperature = std::numeric_limits<float>::infinity();
+  testBsec.humidity = -std::numeric_limits<float>::infinity();
+  assert(driver.begin(0x76,0)); reading = driver.read();
+  assert(reading.valid && reading.bme680RawFallback && rawStarts == 1);
+
+  // An RTC value outside signed BSEC nanoseconds must use the raw fallback.
+  reset(); testLogicalMs = INT64_MAX / 1000000LL + 1;
+  assert(driver.begin(0x76,0)); reading = driver.read();
+  assert(reading.valid && reading.bme680RawFallback && rawStarts == 1);
 
   // A corrupt output count cannot read beyond the fixed BSEC output array.
   reset(); testBsec.invalidOutputCount = true;
@@ -158,6 +195,12 @@ int main() {
   assert(driver.clearPersistentState() && Preferences::values.empty());
   testBsec.failRun = false; reading = driver.read();
   assert(reading.bme680RawFallback && !(reading.capabilities & lil::protocol::kIaq));
+
+  Preferences::values = savedBaseline;
+  Preferences::failClear = true;
+  assert(!sensor::Bme680Driver::clearInactiveState() && Preferences::values == savedBaseline);
+  Preferences::failClear = false;
+  assert(sensor::Bme680Driver::clearInactiveState() && Preferences::values.empty());
 
   // Gas resistance needs both valid gas ADC and the requested heater target.
   for (uint8_t status : {uint8_t(BME68X_NEW_DATA_MSK | BME68X_GASM_VALID_MSK),

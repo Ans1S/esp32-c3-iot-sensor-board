@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ctype.h>
+#include <string.h>
 
 namespace station {
 
@@ -11,12 +11,14 @@ inline bool acceptsDashboardGzip(const char* header) {
   const char* p = header;
   while (*p) {
     while (*p == ' ' || *p == '\t' || *p == ',') ++p;
-    const char* start = p;
-    while (*p && *p != ',' && *p != ';' && *p != ' ' && *p != '\t') ++p;
-    const bool gzip = p - start == 4 && tolower(static_cast<unsigned char>(start[0])) == 'g' &&
-                      tolower(static_cast<unsigned char>(start[1])) == 'z' &&
-                      tolower(static_cast<unsigned char>(start[2])) == 'i' &&
-                      tolower(static_cast<unsigned char>(start[3])) == 'p';
+    if ((p[0] | 32) != 'g' || (p[1] | 32) != 'z' ||
+        (p[2] | 32) != 'i' || (p[3] | 32) != 'p') {
+      p = strchr(p, ',');
+      if (!p) return false;
+      ++p;
+      continue;
+    }
+    p += 4;
     bool acceptable = true;
     while (*p && *p != ',') {
       while (*p == ' ' || *p == '\t') ++p;
@@ -30,7 +32,6 @@ inline bool acceptsDashboardGzip(const char* header) {
         break;
       }
       p += 2;
-      const char* number = p;
       if (*p != '0' && *p != '1') { acceptable = false; while (*p && *p != ',') ++p; break; }
       const bool one = *p++ == '1';
       bool positive = one;
@@ -44,10 +45,10 @@ inline bool acceptsDashboardGzip(const char* header) {
         }
         if (digits > 3) acceptable = false;
       }
-      if (p == number || (*p && *p != ',' && *p != ' ' && *p != '\t')) acceptable = false;
+      if (*p && *p != ',' && *p != ' ' && *p != '\t') acceptable = false;
       acceptable = acceptable && positive;
     }
-    if (gzip && acceptable) return true;
+    if (acceptable) return true;
     if (*p == ',') ++p;
   }
   return false;

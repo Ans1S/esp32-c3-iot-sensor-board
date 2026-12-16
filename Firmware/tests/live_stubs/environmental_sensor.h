@@ -13,7 +13,7 @@ class EnvironmentalSensor {
   unsigned polls = 0, reads = 0;
   std::vector<uint32_t> pollTimes;
   bool powered = false;
-  bool beginFails = false, readingFails = false;
+  bool beginFails = false, readingFails = false, pollFails = false;
   lil::protocol::EnvironmentalSensorType type{};
   bool begin(PowerController&, lil::protocol::EnvironmentalSensorType selected, float) {
     assert(!powered); powered = true; type = selected; starts.push_back(millis());
@@ -23,8 +23,8 @@ class EnvironmentalSensor {
   }
   void end() { powered = false; ++ends; }
   void resetMotionFeedback() { ++resets; }
-  bool pollLive() { assert(powered); ++polls; pollTimes.push_back(millis()); return true; }
-  bool liveInitialized() const { return powered; }
+  bool pollLive() { assert(powered); ++polls; pollTimes.push_back(millis()); return !pollFails; }
+  bool liveInitialized() const { return powered && !pollFails; }
   bool freshTemperature() const {
     return powered && millis() - conversionStarted >= 124 + consumed * 1000;
   }

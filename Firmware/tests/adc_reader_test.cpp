@@ -9,7 +9,7 @@
 #include "power_policy.h"
 
 namespace {
-std::array<uint16_t, 16> samples;
+std::array<uint32_t, 16> samples;
 size_t sampleIndex;
 uint32_t nowUs, startedUs, sampleDelayUs, settleUs;
 bool enabled;
@@ -63,6 +63,10 @@ int main() {
     assert(!enabled && sampleIndex == 16 && settleUs == sensor::kHardware.adcSettleMs * 1000U);
     assert(sampleDelayUs == 2250);
   }
+  samples.fill(2200);
+  samples[7] = UINT32_MAX;
+  sampleIndex = 0;
+  assert(!reader.readBattery(1).valid && !enabled && sampleIndex == 16);
   printf("ADC V%d: 10000 matching windows, 16 reads, %u us between reads in total\n",
          PCB_VERSION, sampleDelayUs);
 }

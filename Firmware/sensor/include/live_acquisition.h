@@ -21,34 +21,36 @@ class LiveAcquisition {
   bool begin(EnvironmentalSensor& sensor, PowerController& power,
              lil::protocol::EnvironmentalSensorType type, float offset);
   void start() {
-    dropped_.store(0);
-    requested_.store(Profile::Recording);
+    dropped_.store(0, std::memory_order_relaxed);
+    requested_.store(Profile::Recording, std::memory_order_release);
     notifyTask();
   }
   void stop() {
-    requested_.store(Profile::Stopped);
+    requested_.store(Profile::Stopped, std::memory_order_release);
     notifyTask();
   }
   void normal(uint32_t seconds) {
-    normalIntervalMs_.store(lil::timing::normalPrecisionIntervalMs(seconds));
+    normalIntervalMs_.store(lil::timing::normalPrecisionIntervalMs(seconds),
+                            std::memory_order_relaxed);
     if (lil::timing::supportsNormalPrecisionMeasurements(type_)) {
-      requested_.store(Profile::Normal);
+      requested_.store(Profile::Normal, std::memory_order_release);
       notifyTask();
     }
   }
   void setNormalInterval(uint32_t seconds) {
-    normalIntervalMs_.store(lil::timing::normalPrecisionIntervalMs(seconds));
+    normalIntervalMs_.store(lil::timing::normalPrecisionIntervalMs(seconds),
+                            std::memory_order_relaxed);
     notifyTask();
   }
-  bool normal() const { return requested_.load() == Profile::Normal; }
+  bool normal() const { return requested_.load(std::memory_order_acquire) == Profile::Normal; }
   void pauseNormal(bool paused) {
-    normalPaused_.store(paused);
+    normalPaused_.store(paused, std::memory_order_release);
     notifyTask();
   }
-  bool active() const { return active_.load(); }
+  bool active() const { return active_.load(std::memory_order_acquire); }
   bool take(LiveCapture& capture) { return xQueueReceive(queue_, &capture, 0) == pdTRUE; }
-  uint32_t presses() const { return presses_.load(); }
-  uint32_t dropped() const { return dropped_.load(); }
+  uint32_t presses() const { return presses_.load(std::memory_order_acquire); }
+  uint32_t dropped() const { return dropped_.load(std::memory_order_relaxed); }
   uint32_t nextNormalDueMs(uint32_t now) const {
     if (!normalWaiting_.load(std::memory_order_acquire)) {
       return requested_.load(std::memory_order_relaxed) == Profile::Normal ? 10UL : 5000UL;
@@ -79,5 +81,6 @@ class LiveAcquisition {
   std::atomic<uint32_t> normalStartedMs_{0}, normalDueIntervalMs_{0};
   std::atomic<bool> normalWaiting_{false};
   std::atomic<uint32_t> presses_{0}, dropped_{0};
+  LiveCapture capture_{};
 };
 }  // namespace sensor

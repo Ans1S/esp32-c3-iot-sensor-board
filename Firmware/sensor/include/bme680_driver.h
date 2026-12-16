@@ -13,26 +13,22 @@ class Bme680Driver {
  public:
   bool begin(uint8_t address, float temperatureOffsetC, bool isBme688 = false);
   EnvironmentalReading read();
-  void prepareForDeepSleep(uint32_t seconds);
+  static void prepareForDeepSleep(uint32_t seconds, const Bme680Driver* active);
   uint32_t recommendedSleepSeconds(uint32_t fallbackSeconds) const;
   bool clearPersistentState();
+  static bool clearInactiveState();
 
  private:
-  struct RawI2cContext {
-    TwoWire* wire = nullptr;
-    uint8_t address = 0;
-  };
-
   static int8_t rawI2cRead(uint8_t registerAddress, uint8_t* data,
                            uint32_t length, void* context);
   static int8_t rawI2cWrite(uint8_t registerAddress, const uint8_t* data,
                             uint32_t length, void* context);
   static void rawDelayUs(uint32_t periodUs, void* context);
-  bool beginRaw(uint8_t address);
+  bool beginRaw();
   EnvironmentalReading readBsec();
   EnvironmentalReading readRaw();
-  bool tryAddress(uint8_t address);
-  void seedClockOverflowCounter();
+  bool beginBsec();
+  bool seedClockOverflowCounter();
   void restoreState();
   void saveState(uint8_t iaqAccuracy);
   void saveCalibrationMetadata();
@@ -42,7 +38,6 @@ class Bme680Driver {
 
   Bsec2 bsec_;
   uint8_t bsecMemory_[BSEC_INSTANCE_SIZE]{};
-  RawI2cContext rawContext_{};
   bme68x_dev rawDevice_{};
   bme68x_conf rawConfiguration_{};
   bme68x_heatr_conf rawHeater_{};

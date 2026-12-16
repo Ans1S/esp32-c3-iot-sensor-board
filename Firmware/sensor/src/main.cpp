@@ -99,8 +99,8 @@ uint64_t logicalNowMs() {
 void initializeRtcState() {
   rtcStateInitializedThisBoot = false;
   if (rtcState.signature != kRtcSignature) {
-    rtcState = RtcState{};
-    rtcState.signature = kRtcSignature;
+    // Construct in retained memory without a full-size temporary on the boot stack.
+    new (&rtcState) RtcState{};
     rtcState.discoveryStartedMs = logicalNowMs();
     rtcState.sequence = esp_random();
     rtcState.initialSleepPhaseMs = static_cast<uint16_t>(
@@ -108,6 +108,7 @@ void initializeRtcState() {
     rtcState.nextRecoveryChannel = 1;
     rtcState.sensorRecoveryPending = true;
     rtcState.sensorStartAttemptsRemaining = kSensorStartAttempts;
+    rtcState.signature = kRtcSignature;
     rtcStateInitializedThisBoot = true;
   }
   ++rtcState.bootCount;
@@ -133,10 +134,12 @@ uint8_t takeNextRecoveryChannel(uint8_t savedChannel) {
 }
 
 bool applyStationConfig(const lil::protocol::ConfigResponsePayload& response) {
+  if (response.wifiChannel < 1 || response.wifiChannel > 13 ||
+      !sensor::usableStationMac(response.stationMac)) return false;
+  const uint32_t revision = response.revision;
   if ((response.flags & lil::protocol::kFactoryReset) != 0) {
-    if (!response.revision || !sensor::usableStationMac(response.stationMac) ||
-        response.wifiChannel < 1 || response.wifiChannel > 13) return false;
-    if (rtcState.acknowledgedResetRevision == response.revision &&
+    if (!revision) return false;
+    if (rtcState.acknowledgedResetRevision == revision &&
         memcmp(rtcState.resetStationMac, response.stationMac, 6) == 0) return false;
     if (!sensor::RecordingStore::clearForReset() ||
         !environmentalSensor.clearIaqState() || !configStore.factoryReset()) {
@@ -144,7 +147,7 @@ bool applyStationConfig(const lil::protocol::ConfigResponsePayload& response) {
       return false;
     }
     espNowTransport.end();
-    rtcState.acknowledgedResetRevision = response.revision;
+    rtcState.acknowledgedResetRevision = revision;
     memcpy(rtcState.resetStationMac, response.stationMac, 6);
     rtcState.initialSleepPhaseMs = static_cast<uint16_t>(
         esp_random() % (kInitialSleepPhaseWindowMs + 1UL));
@@ -156,7 +159,7 @@ bool applyStationConfig(const lil::protocol::ConfigResponsePayload& response) {
     rtcState.assistedWakesRemaining = 0;
     rtcState.pairingMeasurementMs = 0;
     rtcState.hasPairingSnapshot = false;
-    rtcState.cachedEnvironment = {};
+    new (&rtcState.cachedEnvironment) sensor::EnvironmentalReading{};
     rtcState.cachedBattery = {};
     rtcState.batteryPaused = false;
     rtcState.hasAttemptedReport = false;
@@ -169,23 +172,18 @@ bool applyStationConfig(const lil::protocol::ConfigResponsePayload& response) {
 
   const bool iaqResetRequested =
       (response.flags & lil::protocol::kResetIaqCalibration) != 0 &&
-      response.revision != runtimeConfig.revision;
+      revision != runtimeConfig.revision;
 
   const bool sensorTypeValid =
       lil::protocol::isValidSensorType(response.sensorType);
   if (response.sleepIntervalSeconds >= 1 &&
-      response.sleepIntervalSeconds <= 86400 && response.wifiChannel >= 1 &&
-      response.wifiChannel <= 13 && sensor::usableStationMac(response.stationMac) &&
-      sensorTypeValid && isfinite(response.temperatureOffsetC) &&
-      response.temperatureOffsetC >= -10.0F &&
-      response.temperatureOffsetC <= 10.0F &&
-      isfinite(response.batteryCalibrationFactor) &&
-      response.batteryCalibrationFactor >= 0.7F &&
-      response.batteryCalibrationFactor <= 1.3F) {
+      response.sleepIntervalSeconds <= 86400 &&
+      sensorTypeValid && lil::protocol::validTemperatureOffset(response.temperatureOffsetC) &&
+      lil::protocol::validBatteryCalibration(response.batteryCalibrationFactor)) {
     const bool newProvisioned = response.provisioned != 0;
     const bool provisioningChanged = runtimeConfig.provisioned != newProvisioned;
     auto candidate = runtimeConfig;
-    candidate.revision = response.revision;
+    candidate.revision = revision;
     candidate.wifiChannel = response.wifiChannel;
     candidate.txPowerQuarterDbm = constrain(response.txPowerQuarterDbm, 8, 84);
     if (newProvisioned) {
@@ -202,7 +200,8 @@ bool applyStationConfig(const lil::protocol::ConfigResponsePayload& response) {
         runtimeConfig.environmentalSensorType != candidate.environmentalSensorType;
     const bool measurementChanged = sensorTypeChanged || provisioningChanged ||
         runtimeConfig.sleepSeconds != candidate.sleepSeconds ||
-        runtimeConfig.temperatureOffsetC != candidate.temperatureOffsetC;
+        !lil::protocol::floatEqual(runtimeConfig.temperatureOffsetC,
+                                   candidate.temperatureOffsetC);
     candidate.provisioned = newProvisioned;
     candidate.stationKnown = newProvisioned;
     candidate.bme680QuickStartComplete = true;
@@ -240,8 +239,8 @@ bool applyStationConfig(const lil::protocol::ConfigResponsePayload& response) {
     // no separate quick-start phase.
     runtimeConfig = candidate;
     if (measurementChanged) {
+      // Discovery refreshes both cached values before reading an invalid snapshot.
       rtcState.hasPairingSnapshot = false;
-      rtcState.cachedEnvironment = {};
       rtcState.sensorRecoveryPending = true;
       rtcState.sensorStartAttemptsRemaining = kSensorStartAttempts;
       if (sensorTypeChanged) rtcState.lastSensorType = lil::protocol::EnvironmentalSensorType::kAutoDetect;
@@ -290,11 +289,16 @@ void updatePacketBattery(lil::protocol::TelemetryPacket& packet,
   else packet.payload.flags |= lil::protocol::kBatteryReadFailed;
 }
 
-lil::protocol::TelemetryPacket makeTelemetryPacket(
+// Keep word alignment visible to the C3 compiler during preparation. The
+// transport takes the packed base packet and never sends the trailing padding.
+struct alignas(4) LocalTelemetryPacket : lil::protocol::TelemetryPacket {};
+
+void prepareTelemetryPacket(LocalTelemetryPacket& packet,
     const sensor::EnvironmentalReading& environment,
     const sensor::BatteryReading& battery,
     lil::protocol::SensorOperatingMode operatingMode) {
-  lil::protocol::TelemetryPacket packet{};
+  packet.header = {};
+  uint16_t flags = 0;
   // A broadcast reaches unrelated stations whose revision counters can coincide.
   // Send a reset receipt only in a directed exchange with the issuing station.
   packet.payload.appliedConfigRevision = operatingMode == lil::protocol::SensorOperatingMode::kDiscovery
@@ -306,16 +310,22 @@ lil::protocol::TelemetryPacket makeTelemetryPacket(
     packet.payload.capabilities |= lil::protocol::kPcbV4PowerGates;
   }
   if (!environment.valid) {
-    packet.payload.flags |= lil::protocol::kSensorReadFailed;
+    flags |= lil::protocol::kSensorReadFailed;
   }
   if (!battery.valid) {
-    packet.payload.flags |= lil::protocol::kBatteryReadFailed;
+    flags |= lil::protocol::kBatteryReadFailed;
   }
-  packet.payload.motion = environment.motion;
-  packet.payload.motionFeedback = environment.motionFeedback;
-  packet.payload.pulse = environment.pulse;
-  packet.payload.live = environment.live;
-  packet.payload.extended = environment.extended;
+  // The packed V5 suffix is contiguous in both objects. Check every boundary.
+  using Reading = sensor::EnvironmentalReading;
+  using Payload = lil::protocol::TelemetryPayload;
+  constexpr size_t suffix = offsetof(Payload, motion);
+  static_assert(offsetof(Reading, motion) == 0 &&
+                offsetof(Reading, pulse) == offsetof(Payload, pulse) - suffix &&
+                offsetof(Reading, live) == offsetof(Payload, live) - suffix &&
+                offsetof(Reading, motionFeedback) == offsetof(Payload, motionFeedback) - suffix &&
+                offsetof(Reading, extended) == offsetof(Payload, extended) - suffix &&
+                offsetof(Reading, valid) == sizeof(Payload) - suffix);
+  memcpy(reinterpret_cast<uint8_t*>(&packet.payload) + suffix, &environment, sizeof(Payload) - suffix);
   packet.payload.temperatureC = environment.temperatureC;
   packet.payload.humidityPercent = environment.humidityPercent;
   packet.payload.pressureHpa = environment.pressureHpa;
@@ -333,14 +343,14 @@ lil::protocol::TelemetryPacket makeTelemetryPacket(
   packet.payload.iaqCalibrationRemainingMinutes =
       environment.iaqCalibrationRemainingMinutes;
   if (operatingMode == lil::protocol::SensorOperatingMode::kDiscovery) {
-    packet.payload.flags |= lil::protocol::kDiscoveryBeacon;
+    flags |= lil::protocol::kDiscoveryBeacon;
   }
   if (environment.bme680RawFallback && environment.valid) {
-    packet.payload.flags |= lil::protocol::kBme680RawFallback;
+    flags |= lil::protocol::kBme680RawFallback;
   }
   if ((environment.capabilities & lil::protocol::kIaq) != 0 &&
       environment.iaqAccuracy < 1) {
-    packet.payload.flags |= lil::protocol::kIaqCalibrating;
+    flags |= lil::protocol::kIaqCalibrating;
   }
   if (runtimeConfig.environmentalSensorType !=
           lil::protocol::EnvironmentalSensorType::kAutoDetect &&
@@ -348,11 +358,20 @@ lil::protocol::TelemetryPacket makeTelemetryPacket(
           lil::protocol::EnvironmentalSensorType::kDisabled &&
       environment.sensorType != lil::protocol::EnvironmentalSensorType::kAutoDetect &&
       environment.sensorType != runtimeConfig.environmentalSensorType) {
-    packet.payload.flags |= lil::protocol::kSensorTypeMismatch;
+    flags |= lil::protocol::kSensorTypeMismatch;
   }
+  packet.payload.flags = flags;
   // Payload preparation is separate from wire serialization. The transport
   // chooses the compatible length, refreshes ages and finalizes each send.
   packet.header.sequence = rtcState.sequence;
+}
+
+LocalTelemetryPacket makeTelemetryPacket(
+    const sensor::EnvironmentalReading& environment,
+    const sensor::BatteryReading& battery,
+    lil::protocol::SensorOperatingMode operatingMode) {
+  LocalTelemetryPacket packet{};
+  prepareTelemetryPacket(packet, environment, battery, operatingMode);
   return packet;
 }
 
@@ -368,17 +387,28 @@ bool batteryProtectionRequired(const sensor::BatteryReading& battery) {
   powerController.prepareForDeepSleep();
   // No sensor initialization, cached measurements, OTA download, channel scan
   // or configuration command may turn this into a normal measurement wake.
-  sensor::EnvironmentalReading suppressed{};
-  suppressed.valid = true;
-  suppressed.sensorType = runtimeConfig.environmentalSensorType ==
-      lil::protocol::EnvironmentalSensorType::kAutoDetect ?
-      rtcState.lastSensorType : runtimeConfig.environmentalSensorType;
   ++rtcState.sequence;
-  auto packet = makeTelemetryPacket(suppressed, battery,
-      lil::protocol::SensorOperatingMode::kBatteryProtection);
-  packet.payload.flags |= lil::protocol::kBatteryProtectionActive;
   if (operatingMode(runtimeConfig) == OperatingMode::kEnergySaving &&
       espNowTransport.begin()) {
+    LocalTelemetryPacket packet{};
+    packet.payload.appliedConfigRevision = runtimeConfig.revision;
+    packet.payload.bootCount = rtcState.bootCount;
+    packet.payload.capabilities = battery.valid ? lil::protocol::kBattery : 0;
+    if (sensor::kHardware.pcbVersion == 4) {
+      packet.payload.capabilities |= lil::protocol::kPcbV4PowerGates;
+    }
+    packet.payload.flags = lil::protocol::kBatteryProtectionActive |
+        (battery.valid ? 0 : lil::protocol::kBatteryReadFailed);
+    packet.payload.batteryMillivolts = battery.millivolts;
+    packet.payload.pcbVersion = sensor::kHardware.pcbVersion;
+    packet.payload.operatingMode =
+        lil::protocol::SensorOperatingMode::kBatteryProtection;
+    packet.payload.lastStationRssi = rtcState.lastStationRssi;
+    packet.payload.sensorType = runtimeConfig.environmentalSensorType ==
+        lil::protocol::EnvironmentalSensorType::kAutoDetect
+            ? rtcState.lastSensorType
+            : runtimeConfig.environmentalSensorType;
+    packet.header.sequence = rtcState.sequence;
     // One bounded reporting window on the saved channel, even if the station
     // is offline. A failed delivery must not trigger an early retry wake.
     WCH_RADIO_BENCHMARK_BEGIN();
@@ -398,21 +428,35 @@ bool batteryProtectionRequired(const sensor::BatteryReading& battery) {
   sensor::SleepController::deepSleep(kBatteryProtectionSleepSeconds, powerController);
 }
 
+void advanceLiveAges(lil::protocol::LiveReading& live, uint64_t elapsedMs) {
+  if (!elapsedMs) return;
+  // Bound once so even after long pauses the ten additions fit in 32 bits.
+  const uint32_t elapsed = elapsedMs > 65534 ? 65534 : uint32_t(elapsedMs);
+  const auto advance = [elapsed](uint16_t age) -> uint16_t {
+    if (age == UINT16_MAX) return age;
+    const uint32_t updated = elapsed + age;
+    return updated > 65534 ? 65534 : uint16_t(updated);
+  };
+  live.acquisitionAgeMs = advance(live.acquisitionAgeMs);
+  live.estimateAgeMs = advance(live.estimateAgeMs);
+  for (auto& frame : live.optical) frame.ageMs = advance(frame.ageMs);
+}
+
 // Normal precision snapshots and manual sessions have independent clocks.
 // Environmental sleep / BSEC paths never allocate or initialize these objects.
 struct LiveModeState {
   sensor::RecordingStore recordings;
   sensor::LiveAcquisition acquisition;
-  lil::protocol::TelemetryPacket latest{};
-  lil::protocol::TelemetryPacket outgoing{};
+  LocalTelemetryPacket latest{};
+  LocalTelemetryPacket outgoing{};
   sensor::ExchangeResult exchange{};
   sensor::LiveCapture capture{};
-  lil::recording::UploadPacket upload{};
+  alignas(4) lil::recording::UploadPacket upload{};
 };
 
-[[gnu::noinline]] void runLiveMode(sensor::BatteryReading battery) {
+[[gnu::noinline]] [[noreturn]] void runLiveMode(sensor::BatteryReading battery) {
   const auto activeType = environmentalSensor.detectedType();
-  std::unique_ptr<LiveModeState> state(new (std::nothrow) LiveModeState());
+  std::unique_ptr<LiveModeState> state(new (std::nothrow) LiveModeState);
   if (!state) {
     sensor::finishOtaBootGuard();
     sensor::SleepController::deepSleep(5, powerController);
@@ -435,9 +479,10 @@ struct LiveModeState {
   const auto mode = activeType == lil::protocol::EnvironmentalSensorType::kLsm6dsox ?
       lil::protocol::SensorOperatingMode::kContinuousMotion : lil::protocol::SensorOperatingMode::kContinuousPrecision;
   acquisition.normal(runtimeConfig.sleepSeconds);
-  uint32_t handledPresses = 0, lastTelemetry = millis() - 5000, lastStatus = millis() - 1000;
-  uint32_t lastBattery = millis(), batteryStarted = 0, lastOta = millis() - 30000;
-  uint32_t lastRecovery = millis();
+  const uint32_t startedAt = millis();
+  uint32_t handledPresses = 0, lastTelemetry = startedAt - 5000, lastStatus = startedAt - 1000;
+  uint32_t lastBattery = startedAt, batteryStarted = 0, lastOta = startedAt - 30000;
+  uint32_t lastRecovery = startedAt;
   lil::timing::RetryBackoff radioBackoff, syncBackoff;
   uint8_t consecutiveLiveFailures = 0;
   bool batteryPending = false, radioReady = espNowTransport.begin(), haveLatest = false, haveMeasurement = false;
@@ -445,7 +490,7 @@ struct LiveModeState {
   auto collect = [&]() {
     while (acquisition.take(capture)) {
       ++rtcState.sequence;
-      latest = makeTelemetryPacket(capture.reading, battery, capture.recording ? mode :
+      prepareTelemetryPacket(latest, capture.reading, battery, capture.recording ? mode :
           lil::protocol::SensorOperatingMode::kEnergySaving);
       latestCapturedMs = capture.capturedMs; haveLatest = haveMeasurement = true;
       if (capture.recording && recordings.recording() &&
@@ -465,30 +510,27 @@ struct LiveModeState {
       delay(1);
     }
   };
+  auto stopAcquisition = [&]() {
+    acquisition.stop();
+    waitForAcquisitionRelease(true);
+    collect();
+    if (recordings.recording()) recordings.stop();
+  };
   for (;;) {
     const uint32_t currentPresses = acquisition.presses();
     if (handledPresses != currentPresses) {
       const uint32_t delta = currentPresses - handledPresses;
       handledPresses = currentPresses;
-      if ((delta & 1U) != 0U) {
-        if (recordings.recording()) {
-          acquisition.stop();
-          waitForAcquisitionRelease(true);
-          collect(); recordings.stop();
-          acquisition.normal(runtimeConfig.sleepSeconds);
-        } else {
-          acquisition.stop();
-          waitForAcquisitionRelease(false);
-          while (acquisition.take(capture)) {}
-          if (recordings.start()) acquisition.start();
-          else acquisition.normal(runtimeConfig.sleepSeconds);
-        }
-        lastStatus = millis() - 1000;
-      } else if (recordings.recording()) {
-        acquisition.stop();
-        waitForAcquisitionRelease(true);
-        collect(); recordings.stop();
+      if (recordings.recording()) {
+        stopAcquisition();
         acquisition.normal(runtimeConfig.sleepSeconds);
+        lastStatus = millis() - 1000;
+      } else if (delta & 1U) {
+        acquisition.stop();
+        waitForAcquisitionRelease(false);
+        while (acquisition.take(capture)) {}
+        if (recordings.start()) acquisition.start();
+        else acquisition.normal(runtimeConfig.sleepSeconds);
         lastStatus = millis() - 1000;
       }
     }
@@ -510,8 +552,7 @@ struct LiveModeState {
           // Preserve hysteresis across a watchdog restart while waiting for
           // the acquisition task to release the rail.
           rtcState.batteryPaused = true;
-          acquisition.stop(); waitForAcquisitionRelease(true);
-          collect(); if (recordings.recording()) recordings.stop();
+          stopAcquisition();
           if (radioReady) { espNowTransport.end(); radioReady = false; }
           sensor::popLowPowerWaitInhibit();
           reportBatteryAndSleep(battery);
@@ -521,37 +562,39 @@ struct LiveModeState {
     if (radioBackoff.ready(now) &&
         (haveLatest || now - lastTelemetry >= 5000)) {
       if (!radioReady) radioReady = espNowTransport.begin();
-      outgoing = latest;
+      const bool recording = recordings.recording();
+      const auto operatingMode = recording ? mode : lil::protocol::SensorOperatingMode::kEnergySaving;
       if (!haveMeasurement) {
-        sensor::EnvironmentalReading idle{}; idle.sensorType = activeType;
+        // collect() has drained the queue. Reuse its scratch space for the idle report.
+        auto& idle = *new (&capture.reading) sensor::EnvironmentalReading{};
+        idle.sensorType = activeType;
         idle.valid = true;
-        outgoing = makeTelemetryPacket(idle, battery, recordings.recording() ? mode :
-            lil::protocol::SensorOperatingMode::kEnergySaving);
+        prepareTelemetryPacket(outgoing, idle, battery, operatingMode);
       } else {
+        outgoing = latest;
         const uint64_t nowMs64 = lil::timing::signedUsToMs(esp_timer_get_time());
-        const uint64_t elapsed = nowMs64 >= latestCapturedMs ? nowMs64 - latestCapturedMs : 0ULL;
-        auto addAge = [elapsed](uint16_t age) { return age == UINT16_MAX ? age :
-            static_cast<uint16_t>(min(uint64_t(65534), uint64_t(age) + elapsed)); };
-        outgoing.payload.live.acquisitionAgeMs = addAge(outgoing.payload.live.acquisitionAgeMs);
-        outgoing.payload.live.estimateAgeMs = addAge(outgoing.payload.live.estimateAgeMs);
-        for (auto& frame : outgoing.payload.live.optical) frame.ageMs = addAge(frame.ageMs);
+        if (nowMs64 > latestCapturedMs) advanceLiveAges(outgoing.payload.live, nowMs64 - latestCapturedMs);
         if (!haveLatest) {
           outgoing.payload.live.flags &= ~(lil::protocol::kLiveSampleFresh |
               lil::protocol::kLiveEstimateFresh | lil::protocol::kLiveGap);
           outgoing.payload.live.count = 0;
           outgoing.payload.motion.fifoOverrun = 0;
         }
+        outgoing.payload.operatingMode = operatingMode;
+        updatePacketBattery(outgoing, battery);
+        outgoing.payload.appliedConfigRevision = runtimeConfig.revision;
       }
-      outgoing.payload.operatingMode = recordings.recording() ? mode :
-          lil::protocol::SensorOperatingMode::kEnergySaving;
-      updatePacketBattery(outgoing, battery);
-      outgoing.payload.appliedConfigRevision = runtimeConfig.revision;
       outgoing.header.sequence = ++rtcState.sequence;
       haveLatest = false; lastTelemetry = now;
-      exchange = {};
-      const bool liveStreaming = recordings.recording() && !sensor::otaBootPending();
+      const bool trialBoot = sensor::otaBootPending();
+      const bool liveStreaming = recording && !trialBoot;
       WCH_RADIO_BENCHMARK_BEGIN();
-      if (radioReady) exchange = espNowTransport.exchange(outgoing, runtimeConfig, sensor::otaBootPending(), liveStreaming);
+      if (radioReady) {
+        exchange = espNowTransport.exchange(outgoing, runtimeConfig, trialBoot,
+                                            liveStreaming, false, consecutiveLiveFailures);
+      } else {
+        exchange = {};
+      }
       // A successful MAC delivery confirms the channel even if the station
       // is too busy to return its application response.
       if (radioReady && !exchange.configReceived && !exchange.delivered &&
@@ -574,10 +617,7 @@ struct LiveModeState {
         // recording is running or the periodic OTA check is not due yet.
         sensor::confirmOtaBootAfterContact();
         if ((exchange.config.flags & lil::protocol::kFactoryReset) != 0) {
-          acquisition.stop();
-          waitForAcquisitionRelease(true);
-          collect();
-          if (recordings.recording()) recordings.stop();
+          stopAcquisition();
           if (radioReady) { espNowTransport.end(); radioReady = false; }
           applyStationConfig(exchange.config);
           // A partial erase invalidates the open journal. Reopen on a later
@@ -590,11 +630,10 @@ struct LiveModeState {
           acquisition.setNormalInterval(runtimeConfig.sleepSeconds);
           if (!runtimeConfig.provisioned ||
               runtimeConfig.environmentalSensorType != previousType ||
-              runtimeConfig.temperatureOffsetC != previousOffset ||
+              !lil::protocol::floatEqual(runtimeConfig.temperatureOffsetC, previousOffset) ||
               (runtimeConfig.environmentalSensorType != lil::protocol::EnvironmentalSensorType::kAutoDetect &&
                runtimeConfig.environmentalSensorType != activeType)) {
-            acquisition.stop(); waitForAcquisitionRelease(true);
-            collect(); if (recordings.recording()) recordings.stop();
+            stopAcquisition();
             esp_restart();
           }
           if (!recordings.recording() &&
@@ -607,8 +646,6 @@ struct LiveModeState {
               batteryPending = false;
               lastBattery = millis();
             }
-            espNowTransport.configureLink(runtimeConfig.wifiChannel,
-                                          runtimeConfig.txPowerQuarterDbm);
             const auto batteryBeforeOta = battery;
             sensor::checkOta(espNowTransport, runtimeConfig, adcReader, battery);
             if (battery.valid != batteryBeforeOta.valid ||
@@ -658,7 +695,6 @@ struct LiveModeState {
     }
     bool synchronizedRecord = false;
     if (radioReady && !recordings.recording() && syncBackoff.ready(now)) {
-      upload = {};
       if (recordings.next(upload.payload)) {
         lil::protocol::finalize(upload, lil::recording::kRecordMessage, ++rtcState.sequence);
         lil::recording::Ack ack{}; const auto& record = upload.payload.record;
@@ -674,9 +710,7 @@ struct LiveModeState {
     // boot timer handles rollback if the station remains unreachable, while
     // first contact confirms the image via confirmOtaBootAfterContact().
     const uint32_t sleepNow = millis();
-    const auto recStatus = recordings.status(0);
-    const bool pendingSync = recStatus.state != lil::recording::State::Fault &&
-                             recStatus.pending > 0;
+    const bool pendingSync = recordings.pendingSync();
     const bool canSleepForBackoff = !pendingSync || !syncBackoff.ready(sleepNow);
     bool buttonIdle = true;
 #ifdef ESP_PLATFORM
@@ -717,10 +751,13 @@ struct LiveModeState {
 #ifdef ESP_PLATFORM
         gpio_intr_disable(GPIO_NUM_9);
 #endif
-        gpio_wakeup_enable(GPIO_NUM_9, GPIO_INTR_LOW_LEVEL);
-        esp_sleep_enable_gpio_wakeup();
-        esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleepMs) * 1000ULL);
-        (void)esp_light_sleep_start();
+        // Keep polling if either wake source fails. GPIO alone cannot
+        // guarantee the next battery check, and timer alone can miss SW2.
+        if (gpio_wakeup_enable(GPIO_NUM_9, GPIO_INTR_LOW_LEVEL) == ESP_OK &&
+            esp_sleep_enable_gpio_wakeup() == ESP_OK &&
+            esp_sleep_enable_timer_wakeup(uint64_t(sleepMs) * 1000) == ESP_OK) {
+          (void)esp_light_sleep_start();
+        }
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
         gpio_wakeup_disable(GPIO_NUM_9);
@@ -738,11 +775,11 @@ struct LiveModeState {
 
 // Recover only after a missing MAC ACK. A lost application response alone
 // does not justify a higher-power channel scan.
-void recoverReportChannel(const lil::protocol::TelemetryPacket& packet,
+void recoverReportChannel(lil::protocol::TelemetryPacket& packet,
                           sensor::ExchangeResult& exchange) {
   if (exchange.configReceived || exchange.delivered) return;
-  auto recoveryPacket = packet;
-  recoveryPacket.payload.operatingMode =
+  const auto originalMode = packet.payload.operatingMode;
+  packet.payload.operatingMode =
       lil::protocol::SensorOperatingMode::kChannelRecovery;
   const uint8_t recoveryChannelCount =
       rtcState.fullChannelRecoveryPending
@@ -754,20 +791,14 @@ void recoverReportChannel(const lil::protocol::TelemetryPacket& packet,
     const uint8_t recoveryChannel =
         takeNextRecoveryChannel(runtimeConfig.wifiChannel);
     auto recovery = espNowTransport.exchangeLpChannel(
-        recoveryPacket, runtimeConfig, recoveryChannel, true);
-    const bool delivered = exchange.delivered || recovery.delivered;
-    if (recovery.configReceived) {
+        packet, runtimeConfig, recoveryChannel, true);
+    if (recovery.configReceived || recovery.delivered) {
       exchange = recovery;
-      exchange.delivered = delivered;
-      rtcState.fullChannelRecoveryPending = false;
-      break;
-    }
-    exchange.delivered = delivered;
-    if (recovery.delivered) {
-      runtimeConfig.wifiChannel = recoveryChannel;
+      if (!recovery.configReceived) runtimeConfig.wifiChannel = recoveryChannel;
       break;
     }
   }
+  packet.payload.operatingMode = originalMode;
 }
 
 [[gnu::noinline]] [[noreturn]] void runCcs811Mode(sensor::BatteryReading battery) {
@@ -778,30 +809,29 @@ void recoverReportChannel(const lil::protocol::TelemetryPacket& packet,
   constexpr uint32_t kRecoveryCooldownMs = 20UL * 60 * 1000;
   uint32_t lastReinit = lastReport - kRecoveryCooldownMs;
   bool firstReport = true;
-  for (;;) {
-    const uint32_t now = millis();
-    const uint32_t batteryIntervalMs =
-        SENSOR_LOW_BATTERY_PAUSE_MV > 0 ? 10000UL : 60000UL;
-    if (now - lastBattery >= batteryIntervalMs) {
-      battery = adcReader.readBattery(runtimeConfig.batteryCalibrationFactor);
-      lastBattery = millis();
-      if constexpr (SENSOR_LOW_BATTERY_PAUSE_MV > 0) {
-        if (batteryProtectionRequired(battery)) {
-          rtcState.batteryPaused = true;
-          environmentalSensor.end();
-          espNowTransport.end();
-          reportBatteryAndSleep(battery);
-        }
+  const auto refreshBattery = [&] {
+    battery = adcReader.readBattery(runtimeConfig.batteryCalibrationFactor);
+    lastBattery = millis();
+    if constexpr (SENSOR_LOW_BATTERY_PAUSE_MV > 0) {
+      if (batteryProtectionRequired(battery)) {
+        rtcState.batteryPaused = true;
+        environmentalSensor.end();
+        espNowTransport.end();
+        reportBatteryAndSleep(battery);
       }
     }
+  };
+  constexpr uint32_t batteryIntervalMs = SENSOR_LOW_BATTERY_PAUSE_MV > 0 ? 10000UL : 60000UL;
+  for (;;) {
+    if (millis() - lastBattery >= batteryIntervalMs) refreshBattery();
     const uint32_t intervalMs = runtimeConfig.sleepSeconds * 1000UL;
     const bool modeConfigured = environmentalSensor.setCcs811Interval(runtimeConfig.sleepSeconds);
-    if (firstReport || millis() - lastReport >= intervalMs) {
+    const uint32_t reportStart = millis();
+    if (firstReport || reportStart - lastReport >= intervalMs) {
       firstReport = false;
-      lastReport = millis();
-      sensor::EnvironmentalReading reading{};
-      reading.sensorType = lil::protocol::EnvironmentalSensorType::kCcs811;
-      if (modeConfigured) reading = environmentalSensor.readContinuous();
+      lastReport = reportStart;
+      auto reading = modeConfigured ? environmentalSensor.readContinuous() : sensor::EnvironmentalReading{};
+      if (!modeConfigured) reading.sensorType = lil::protocol::EnvironmentalSensorType::kCcs811;
       const bool ccsMaxResistanceOnly =
           !reading.valid &&
           reading.extended.airQuality.status != 0U &&
@@ -820,18 +850,7 @@ void recoverReportChannel(const lil::protocol::TelemetryPacket& packet,
       } else {
         consecutiveReadFailures = 0;
       }
-      if (millis() - lastBattery >= 5000UL) {
-        battery = adcReader.readBattery(runtimeConfig.batteryCalibrationFactor);
-        lastBattery = millis();
-        if constexpr (SENSOR_LOW_BATTERY_PAUSE_MV > 0) {
-          if (batteryProtectionRequired(battery)) {
-            rtcState.batteryPaused = true;
-            environmentalSensor.end();
-            espNowTransport.end();
-            reportBatteryAndSleep(battery);
-          }
-        }
-      }
+      if (millis() - lastBattery >= 5000UL) refreshBattery();
       ++rtcState.sequence;
       auto packet = makeTelemetryPacket(
           reading, battery, lil::protocol::SensorOperatingMode::kContinuousPrecision);
@@ -864,8 +883,6 @@ void recoverReportChannel(const lil::protocol::TelemetryPacket& packet,
           }
           if (sensor::otaBootPending() || millis() - lastOta >= 30000UL) {
             lastOta = millis();
-            espNowTransport.configureLink(runtimeConfig.wifiChannel,
-                                          runtimeConfig.txPowerQuarterDbm);
             const auto batteryBeforeOta = battery;
             sensor::checkOta(espNowTransport, runtimeConfig, adcReader, battery);
             if (battery.valid != batteryBeforeOta.valid ||
@@ -894,6 +911,136 @@ void recoverReportChannel(const lil::protocol::TelemetryPacket& packet,
     const uint32_t waitMs = min<uint32_t>(untilReport, untilBattery);
     if (waitMs) sensor::lowPowerSensorWaitUs(waitMs * 1000UL);
   }
+}
+
+[[gnu::noinline]] [[noreturn]] void reportAndDeepSleep(
+    const sensor::EnvironmentalReading& environment,
+    sensor::BatteryReading battery, bool reportDue, bool discoveryMode,
+    bool otaPending) {
+  const bool energySavingMode = !discoveryMode;
+  const bool bme680Active =
+      lil::protocol::isBoschGasSensor(environment.sensorType);
+  sensor::ExchangeResult exchange{};
+  // BME680 still wakes internally every five minutes to maintain BSEC/IAQ,
+  // but once provisioned it must transmit strictly at the configured report
+  // interval. Calibration must not silently increase the radio cadence.
+  if (reportDue && discoveryMode) {
+    sensor::lowPowerSensorWaitUs((esp_random() % 121U) * 1000U);
+  }
+  bool measurementChanged = false;
+  if (reportDue && espNowTransport.begin()) {
+    auto packet = makeTelemetryPacket(
+        environment, battery,
+        discoveryMode ? lil::protocol::SensorOperatingMode::kDiscovery
+                      : lil::protocol::SensorOperatingMode::kEnergySaving);
+    WCH_RADIO_BENCHMARK_BEGIN();
+    const bool slowDiscovery = discoveryMode && logicalNowMs() - rtcState.discoveryStartedMs >= lil::power::kInitialDiscoveryMs;
+    exchange = espNowTransport.exchange(packet, runtimeConfig, otaPending, false, slowDiscovery);
+    if (discoveryMode && rtcState.acknowledgedResetRevision && exchange.configReceived &&
+        (exchange.config.flags & lil::protocol::kFactoryReset) &&
+        exchange.config.revision == rtcState.acknowledgedResetRevision &&
+        memcmp(exchange.config.stationMac, rtcState.resetStationMac, 6) == 0) {
+      // The station repeated the command in response to this wake's discovery.
+      // A fresh sequence also keeps the two packets distinct in its duplicate filter.
+      packet.header.sequence = ++rtcState.sequence;
+      packet.payload.appliedConfigRevision = rtcState.acknowledgedResetRevision;
+      const auto reply = espNowTransport.acknowledgeReset(packet, exchange.config);
+      if (reply.configReceived) exchange = reply;
+    }
+    if (energySavingMode) recoverReportChannel(packet, exchange);
+    WCH_RADIO_BENCHMARK_FINISH(true, packet, exchange);
+    if (exchange.configReceived) {
+      rtcState.lastStationRssi = exchange.stationRssi;
+      // Confirm an OTA trial boot on proven station contact even if the station
+      // deprovisions or factory-resets the sensor before checkOta() runs.
+      sensor::confirmOtaBootAfterContact();
+      // Persist station config / honor factory reset before starting OTA so
+      // an interrupted update or reboot cannot lose updated settings.
+      measurementChanged = applyStationConfig(exchange.config);
+    }
+    if (exchange.configReceived && exchange.config.provisioned &&
+        sensor::hasStationAssignment(runtimeConfig) &&
+        runtimeConfig.revision == exchange.config.revision &&
+        memcmp(runtimeConfig.stationMac, exchange.config.stationMac, 6) == 0) {
+      // Use the confirmed station/channel for the pull-based OTA exchange.
+      sensor::checkOta(espNowTransport, runtimeConfig, adcReader, battery);
+      if constexpr (SENSOR_LOW_BATTERY_PAUSE_MV > 0) {
+        if (batteryProtectionRequired(battery)) {
+          espNowTransport.end();
+          reportBatteryAndSleep(battery);
+        }
+      }
+    }
+    espNowTransport.end();
+    if (exchange.delivered && !exchange.configReceived) {
+      configStore.saveIfChanged(runtimeConfig);
+    }
+  }
+
+  // A failed paired exchange still starts a fresh configured interval, so
+  // BSEC maintenance wakes cannot silently raise the radio cadence.
+  if (exchange.configReceived || (reportDue && energySavingMode)) {
+    rtcState.lastReportLogicalMs = logicalNowMs();
+    rtcState.hasAttemptedReport = true;
+  }
+
+  const bool energySavingModeAfterExchange =
+      operatingMode(runtimeConfig) == OperatingMode::kEnergySaving;
+  const bool useBme680Cadence =
+      lil::protocol::isBoschGasSensor(runtimeConfig.environmentalSensorType) ||
+      (runtimeConfig.environmentalSensorType ==
+           lil::protocol::EnvironmentalSensorType::kAutoDetect &&
+       bme680Active);
+  uint32_t sleepSeconds =
+      useBme680Cadence
+          ? environmentalSensor.bme680RecommendedSleepSeconds(300UL)
+          : runtimeConfig.sleepSeconds;
+  if (measurementChanged) {
+    // Reprobe a changed type (including auto detection) and invalidate cached
+    // discovery readings promptly, rather than waiting the previous interval.
+    sleepSeconds = 1;
+    rtcState.hasPairingSnapshot = false;
+    rtcState.discoveryStartedMs = logicalNowMs();
+    rtcState.pairingMeasurementMs = rtcState.discoveryStartedMs;
+  } else if (rtcState.sensorRecoveryPending) {
+    sleepSeconds = kSensorRecoverySleepSeconds;
+  } else if (!energySavingModeAfterExchange) {
+    const uint64_t now = logicalNowMs();
+    sleepSeconds = lil::power::discoverySleepForAgeMs(now - rtcState.discoveryStartedMs,
+                                                    SENSOR_STORAGE_DISCOVERY_MAX_SECONDS);
+    if (sleepSeconds > 10) {
+      const bool invited = exchange.configReceived && !exchange.config.provisioned &&
+                           (exchange.config.flags & lil::protocol::kEnrollmentActive);
+      if (invited && (!rtcState.assistedWindowStartedMs || now - rtcState.assistedWindowStartedMs >= kAssistedCooldownMs)) {
+        rtcState.assistedWindowStartedMs = now;
+        rtcState.assistedWakesRemaining = kAssistedWakeBudget;
+      }
+      // Missing a reply never refills the budget or extends the 45 s window.
+      if (now - rtcState.assistedWindowStartedMs < kAssistedWindowMs && rtcState.assistedWakesRemaining) {
+        --rtcState.assistedWakesRemaining;
+        sleepSeconds = 10;
+      }
+    }
+  }
+  if (!discoveryMode) rtcState.hasPairingSnapshot = false;
+  if (energySavingModeAfterExchange && !measurementChanged) {
+    rtcState.discoveryStartedMs = logicalNowMs();
+    if (!rtcState.sensorRecoveryPending) {
+      sleepSeconds = lil::power::scheduledSleepSeconds(
+          rtcState.hasAttemptedReport, rtcState.discoveryStartedMs,
+          rtcState.lastReportLogicalMs + uint64_t(runtimeConfig.sleepSeconds) * 1000,
+          sleepSeconds);
+    }
+    environmentalSensor.prepareForDeepSleep(sleepSeconds,
+                                             environment.sensorType);
+  }
+  const uint32_t sleepPhaseMs = rtcState.initialSleepPhaseApplied
+                                    ? 0
+                                    : rtcState.initialSleepPhaseMs;
+  rtcState.initialSleepPhaseApplied = true;
+  sensor::finishOtaBootGuard();
+  sensor::SleepController::deepSleep(sleepSeconds, powerController,
+                                     sleepPhaseMs);
 }
 
 }  // namespace
@@ -935,18 +1082,18 @@ void setup() {
     if (batteryProtectionRequired(preflightBattery)) reportBatteryAndSleep(preflightBattery);
     rtcState.batteryPaused = false;
   }
-  if (rtcStateInitializedThisBoot && !sensor::otaBootPending() &&
+  const bool otaPending = sensor::otaBootPending();
+  if (rtcStateInitializedThisBoot && !otaPending &&
       startupMode == OperatingMode::kEnergySaving && releaseAssignmentWithButton()) {
     startupMode = OperatingMode::kDiscovery;
   }
-  sensor::EnvironmentalReading environment{};
   sensor::BatteryReading battery{};
   const bool energySavingMode =
       startupMode == OperatingMode::kEnergySaving;
   const bool discoveryMode = !energySavingMode;
   const bool sensorRecoveryWake = rtcState.sensorRecoveryPending;
   bool reportDue =
-      sensor::otaBootPending() || sensorRecoveryWake || discoveryMode || lil::power::reportDue(
+      otaPending || sensorRecoveryWake || discoveryMode || lil::power::reportDue(
           rtcState.hasAttemptedReport, logicalNowMs(),
           rtcState.lastReportLogicalMs, runtimeConfig.sleepSeconds);
   const bool pairingMeasurementDue =
@@ -955,41 +1102,40 @@ void setup() {
        logicalNowMs() - rtcState.pairingMeasurementMs >=
            uint64_t(kPairingMeasurementSeconds) * 1000);
   const bool measurementDue = sensorRecoveryWake || !discoveryMode || pairingMeasurementDue;
+  // Overlap divider settling with the conversion only on reporting wakes.
+  const bool batteryStarted = measurementDue && reportDue && !preflightBattery.valid;
+  if (batteryStarted) adcReader.startBatteryMeasurement();
+  const auto reportBattery = [&] {
+    if (preflightBattery.valid) return preflightBattery;
+    const float calibration = runtimeConfig.batteryCalibrationFactor;
+    return batteryStarted ? adcReader.finishBatteryMeasurement(calibration)
+                          : adcReader.readBattery(calibration);
+  };
+  using Type = lil::protocol::EnvironmentalSensorType;
+  const bool sensorStarted = measurementDue && environmentalSensor.begin(
+      powerController, runtimeConfig.environmentalSensorType, runtimeConfig.temperatureOffsetC,
+      energySavingMode ? sensor::EnvironmentalSensor::StartMode::PairedWake
+                       : sensor::EnvironmentalSensor::StartMode::Discovery);
+  const auto startupType = sensorStarted ? environmentalSensor.detectedType() : Type::kAutoDetect;
+  if (energySavingMode && startupType == Type::kCcs811) {
+    rtcState.lastSensorType = startupType;
+    rtcState.sensorRecoveryPending = false;
+    rtcState.sensorStartAttemptsRemaining = kSensorStartAttempts;
+    runCcs811Mode(reportBattery());
+  }
+  const bool continuousLive = energySavingMode && lil::protocol::isLiveSensor(startupType);
+  const bool identityOnly = continuousLive || startupType == Type::kMax30102;
+  auto environment = [&]() -> sensor::EnvironmentalReading {
+    if (!measurementDue) return rtcState.cachedEnvironment;
+    // Discovery must never start the optical LEDs.
+    if (identityOnly) return {};
+    return reportDue ? environmentalSensor.readForReport(runtimeConfig.temperatureOffsetC)
+                     : environmentalSensor.read();
+  }();
   if (measurementDue) {
-    // Reuse the protection preflight voltage. With protection disabled, start
-    // the divider before the environmental conversion to overlap settling;
-    // maintenance wakes without a report then need no battery conversion.
-    bool batteryMeasurementStarted = false;
-    if (reportDue && !preflightBattery.valid) {
-      adcReader.startBatteryMeasurement();
-      batteryMeasurementStarted = true;
-    }
-    const bool sensorStarted = environmentalSensor.begin(
-        powerController, runtimeConfig.environmentalSensorType,
-        runtimeConfig.temperatureOffsetC);
-    if (sensorStarted && energySavingMode &&
-        environmentalSensor.detectedType() == lil::protocol::EnvironmentalSensorType::kCcs811) {
-      rtcState.lastSensorType = environmentalSensor.detectedType();
-      rtcState.sensorRecoveryPending = false;
-      rtcState.sensorStartAttemptsRemaining = kSensorStartAttempts;
-      battery = preflightBattery.valid ? preflightBattery : batteryMeasurementStarted
-          ? adcReader.finishBatteryMeasurement(runtimeConfig.batteryCalibrationFactor)
-          : adcReader.readBattery(runtimeConfig.batteryCalibrationFactor);
-      runCcs811Mode(battery);
-    }
-    const bool continuousLive = sensorStarted && energySavingMode &&
-        lil::protocol::isLiveSensor(environmentalSensor.detectedType());
-    if (continuousLive) {
-      // Live acquisition manages its own sampling windows and rail power.
-      // Release the rail immediately so flash journal startup does not draw
-      // sensor power and skip the discarded boot-time conversion.
+    if (identityOnly) {
       environment.valid = true;
-      environment.sensorType = environmentalSensor.detectedType();
-      environmentalSensor.end();
-    } else {
-      environment = reportDue
-          ? environmentalSensor.readForReport(runtimeConfig.temperatureOffsetC)
-          : environmentalSensor.read();
+      environment.sensorType = startupType;
     }
     // A responding one-shot sensor (BME280, BMP280, or extended I2C sensor)
     // can still fail its conversion (bus fault, reset or stuck status). Only a
@@ -1013,7 +1159,7 @@ void setup() {
       // including BME680 maintenance wakes that normally leave the radio off.
       reportDue = true;
     }
-    if (!continuousLive) environmentalSensor.end();
+    environmentalSensor.end();
     // Preserve the original report timing when a long BME680 conversion
     // crosses the configured deadline. This rare boundary case deliberately
     // pays the full ADC settling time instead of delaying data by five minutes.
@@ -1022,13 +1168,7 @@ void setup() {
           rtcState.hasAttemptedReport, logicalNowMs(),
           rtcState.lastReportLogicalMs, runtimeConfig.sleepSeconds);
     }
-    if (reportDue || continuousLive) {
-      battery = preflightBattery.valid ? preflightBattery : batteryMeasurementStarted
-                    ? adcReader.finishBatteryMeasurement(
-                          runtimeConfig.batteryCalibrationFactor)
-                    : adcReader.readBattery(
-                          runtimeConfig.batteryCalibrationFactor);
-    }
+    if (reportDue || continuousLive) battery = reportBattery();
     if (continuousLive) runLiveMode(battery);
     if (discoveryMode) {
       rtcState.cachedEnvironment = environment;
@@ -1037,152 +1177,10 @@ void setup() {
       rtcState.pairingMeasurementMs = logicalNowMs();
     }
   } else {
-    environment = rtcState.cachedEnvironment;
     battery = preflightBattery.valid ? preflightBattery : rtcState.cachedBattery;
   }
 
-  const bool bme680Active =
-      lil::protocol::isBoschGasSensor(environment.sensorType);
-  sensor::ExchangeResult exchange{};
-  // BME680 still wakes internally every five minutes to maintain BSEC/IAQ,
-  // but once provisioned it must transmit strictly at the configured report
-  // interval. Calibration must not silently increase the radio cadence.
-  if (reportDue && discoveryMode) {
-    sensor::lowPowerSensorWaitUs((esp_random() % 121U) * 1000U);
-  }
-  bool measurementChanged = false;
-  bool configAppliedBeforeOta = false;
-  if (reportDue && espNowTransport.begin()) {
-    auto packet = makeTelemetryPacket(
-        environment, battery,
-        discoveryMode ? lil::protocol::SensorOperatingMode::kDiscovery
-                      : lil::protocol::SensorOperatingMode::kEnergySaving);
-    WCH_RADIO_BENCHMARK_BEGIN();
-    const bool slowDiscovery = discoveryMode && logicalNowMs() - rtcState.discoveryStartedMs >= lil::power::kInitialDiscoveryMs;
-    exchange = espNowTransport.exchange(packet, runtimeConfig, sensor::otaBootPending(), false, slowDiscovery);
-    if (discoveryMode && rtcState.acknowledgedResetRevision && exchange.configReceived &&
-        (exchange.config.flags & lil::protocol::kFactoryReset) &&
-        exchange.config.revision == rtcState.acknowledgedResetRevision &&
-        memcmp(exchange.config.stationMac, rtcState.resetStationMac, 6) == 0) {
-      // The station repeated the command in response to this wake's discovery.
-      // A fresh sequence also keeps the two packets distinct in its duplicate filter.
-      packet.header.sequence = ++rtcState.sequence;
-      packet.payload.appliedConfigRevision = rtcState.acknowledgedResetRevision;
-      const auto reply = espNowTransport.acknowledgeReset(packet, exchange.config);
-      if (reply.configReceived) exchange = reply;
-    }
-    if (energySavingMode) recoverReportChannel(packet, exchange);
-    WCH_RADIO_BENCHMARK_FINISH(true, packet, exchange);
-    if (exchange.configReceived) {
-      rtcState.lastStationRssi = exchange.stationRssi;
-      // Confirm an OTA trial boot on proven station contact even if the station
-      // deprovisions or factory-resets the sensor before checkOta() runs.
-      sensor::confirmOtaBootAfterContact();
-      // Persist station config / honor factory reset before starting OTA so
-      // an interrupted update or reboot cannot lose updated settings.
-      measurementChanged = applyStationConfig(exchange.config);
-      configAppliedBeforeOta = true;
-    }
-    if (exchange.configReceived && exchange.config.provisioned &&
-        sensor::hasStationAssignment(runtimeConfig) &&
-        runtimeConfig.revision == exchange.config.revision &&
-        memcmp(runtimeConfig.stationMac, exchange.config.stationMac, 6) == 0) {
-      // Use the confirmed station/channel for the pull-based OTA exchange.
-      const auto& otaConfig = runtimeConfig;
-      espNowTransport.configureLink(otaConfig.wifiChannel,
-                                    otaConfig.txPowerQuarterDbm);
-      sensor::checkOta(espNowTransport, otaConfig, adcReader, battery);
-      if constexpr (SENSOR_LOW_BATTERY_PAUSE_MV > 0) {
-        if (batteryProtectionRequired(battery)) {
-          espNowTransport.end();
-          reportBatteryAndSleep(battery);
-        }
-      }
-    }
-    espNowTransport.end();
-    if (exchange.delivered && !exchange.configReceived) {
-      configStore.saveIfChanged(runtimeConfig);
-    }
-  }
-
-  if (exchange.configReceived) {
-    rtcState.lastStationRssi = exchange.stationRssi;
-    if (!configAppliedBeforeOta) {
-      measurementChanged = applyStationConfig(exchange.config);
-    }
-    rtcState.lastReportLogicalMs = logicalNowMs();
-    rtcState.hasAttemptedReport = true;
-  } else if (reportDue) {
-    if (energySavingMode) {
-      // A failed exchange is still a radio attempt. Start a fresh configured
-      // interval instead of retrying at the BME680's internal 5-minute
-      // measurement cadence.
-      rtcState.lastReportLogicalMs = logicalNowMs();
-      rtcState.hasAttemptedReport = true;
-    }
-  }
-
-  const bool useBme680Cadence =
-      lil::protocol::isBoschGasSensor(runtimeConfig.environmentalSensorType) ||
-      (runtimeConfig.environmentalSensorType ==
-           lil::protocol::EnvironmentalSensorType::kAutoDetect &&
-       bme680Active);
-  uint32_t sleepSeconds =
-      useBme680Cadence
-          ? environmentalSensor.bme680RecommendedSleepSeconds(300UL)
-          : runtimeConfig.sleepSeconds;
-  if (measurementChanged) {
-    // Reprobe a changed type (including auto detection) and invalidate cached
-    // discovery readings promptly, rather than waiting the previous interval.
-    sleepSeconds = 1;
-    rtcState.hasPairingSnapshot = false;
-    rtcState.discoveryStartedMs = logicalNowMs();
-    rtcState.pairingMeasurementMs = logicalNowMs();
-  } else if (rtcState.sensorRecoveryPending) {
-    sleepSeconds = kSensorRecoverySleepSeconds;
-  } else if (operatingMode(runtimeConfig) == OperatingMode::kDiscovery) {
-    const uint64_t now = logicalNowMs();
-    sleepSeconds = lil::power::discoverySleepForAgeMs(now - rtcState.discoveryStartedMs,
-                                                    SENSOR_STORAGE_DISCOVERY_MAX_SECONDS);
-    if (sleepSeconds > 10) {
-      const bool invited = exchange.configReceived && !exchange.config.provisioned &&
-                           (exchange.config.flags & lil::protocol::kEnrollmentActive);
-      if (invited && (!rtcState.assistedWindowStartedMs || now - rtcState.assistedWindowStartedMs >= kAssistedCooldownMs)) {
-        rtcState.assistedWindowStartedMs = now;
-        rtcState.assistedWakesRemaining = kAssistedWakeBudget;
-      }
-      // Missing a reply never refills the budget or extends the 45 s window.
-      if (now - rtcState.assistedWindowStartedMs < kAssistedWindowMs && rtcState.assistedWakesRemaining) {
-        --rtcState.assistedWakesRemaining;
-        sleepSeconds = 10;
-      }
-    }
-  }
-  const bool energySavingModeAfterExchange =
-      operatingMode(runtimeConfig) == OperatingMode::kEnergySaving;
-  if (energySavingModeAfterExchange) {
-    rtcState.discoveryStartedMs = logicalNowMs();
-  }
-  if (!discoveryMode) {
-    rtcState.hasPairingSnapshot = false;
-  }
-  if (energySavingModeAfterExchange && !measurementChanged) {
-    if (!rtcState.sensorRecoveryPending) {
-      sleepSeconds = lil::power::scheduledSleepSeconds(
-          rtcState.hasAttemptedReport, logicalNowMs(),
-          rtcState.lastReportLogicalMs + uint64_t(runtimeConfig.sleepSeconds) * 1000,
-          sleepSeconds);
-    }
-    environmentalSensor.prepareForDeepSleep(sleepSeconds,
-                                             environment.sensorType);
-  }
-  const uint32_t sleepPhaseMs = rtcState.initialSleepPhaseApplied
-                                    ? 0
-                                    : rtcState.initialSleepPhaseMs;
-  rtcState.initialSleepPhaseApplied = true;
-  sensor::finishOtaBootGuard();
-  sensor::SleepController::deepSleep(sleepSeconds, powerController,
-                                     sleepPhaseMs);
+  reportAndDeepSleep(environment, battery, reportDue, discoveryMode, otaPending);
 }
 
 void loop() {}

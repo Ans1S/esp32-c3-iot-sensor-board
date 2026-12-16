@@ -1,4 +1,5 @@
 #include "lsm6dsox_driver.h"
+#include "i2c_bytes.h"
 #ifdef ESP_PLATFORM
 #include "measurement_budget.h"
 #endif
@@ -9,37 +10,33 @@
 namespace sensor {
 namespace {
 constexpr uint8_t kFifoWordBytes = 7;
-#ifdef ESP_PLATFORM
-constexpr uint8_t kFifoBurstWords = 18;  // 126 bytes, fits the 128-byte ESP32 Wire buffer.
-#else
-constexpr uint8_t kFifoBurstWords = 8;  // 56 bytes, matches host Wire regression expectations.
-#endif
+constexpr uint8_t kFifoBurstWords = 18;  // 126 bytes in the 128-byte Wire buffer.
 constexpr float kAccelerationScale = 0.000122F;
 constexpr float kGyroscopeScale = 0.0175F;
+
+float gyroSquared(const int16_t (&axes)[3]) {
+  float squared = 0;
+  for (const int16_t raw : axes) {
+    const float scaled = raw * kGyroscopeScale;
+    squared += scaled * scaled;
+  }
+  return squared;
+}
 }
 
 void Lsm6dsoxDriver::discardWindow() {
   accelCount_ = gyroCount_ = 0;
   for (auto& axes : rawSums_) for (auto& value : axes) value = 0;
-  motion_ = {};
   accelPeakRawSq_ = 0;
   gyroPeakRawSq_ = 0;
-  gyroPeakSquared_ = 0;
+  gyroNearPeakSquared_ = 0;
   feedback_.restartFilter();
 }
 bool Lsm6dsoxDriver::writeRegister(uint8_t reg, uint8_t value) {
-  Wire.beginTransmission(address_);
-  Wire.write(reg);
-  Wire.write(value);
-  return Wire.endTransmission() == 0;
+  return writeRegister8<Wire>(address_, reg, value);
 }
 bool Lsm6dsoxDriver::readRegisters(uint8_t reg, uint8_t* data, uint8_t size) {
-  Wire.beginTransmission(address_);
-  Wire.write(reg);
-  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(address_, size) != size)
-    return false;
-  for (uint8_t i = 0; i < size; ++i) data[i] = Wire.read();
-  return true;
+  return readRegister8<Wire>(address_, reg, data, size);
 }
 bool Lsm6dsoxDriver::begin(uint8_t address) {
   address_ = address;
@@ -55,22 +52,25 @@ bool Lsm6dsoxDriver::begin(uint8_t address) {
     if (!readRegisters(0x12, &value, 1)) return false;
     if (millis() - start >= 100) return false;
   } while (value & 1);
-  // Preserve default DEN bits, disable unused I3C. BDU and auto increment.
-  const uint8_t registers[][2] = {
-      {0x18, 0xE2}, {0x12, 0x44}, {0x10, 0x48}, {0x11, 0x44},
-      {0x09, 0x44}};
-  for (const auto& entry : registers) {
-    if (!writeRegister(entry[0], entry[1]) ||
-        !readRegisters(entry[0], &value, 1) || value != entry[1]) return false;
-  }
+  const auto configure = [&](uint8_t reg, uint8_t setting) {
+    return writeRegister(reg, setting) && readRegisters(reg, &value, 1) && value == setting;
+  };
+  // Verify auto-increment and BDU before the adjacent CTRL1_XL / CTRL2_G transaction.
+  if (!configure(0x18, 0xE2) || !configure(0x12, 0x44)) return false;
+  constexpr uint8_t controls[] = {0x48, 0x44};
+  uint8_t readback[sizeof(controls)];
+  Wire.beginTransmission(address_);
+  if (!finishI2cWrite(Wire, Wire.write(0x10) == 1, controls, sizeof(controls)) ||
+      !readRegisters(0x10, readback, sizeof(readback)) ||
+      readback[0] != controls[0] || readback[1] != controls[1] ||
+      !configure(0x09, 0x44)) return false;
   // Discard startup transients before enabling continuous FIFO mode.
 #ifdef ESP_PLATFORM
   measurementWaitUs(100000);
 #else
   delay(100);
 #endif
-  if (!writeRegister(0x0A, 0x06) || !readRegisters(0x0A, &value, 1) || value != 6)
-    return false;
+  if (!configure(0x0A, 0x06)) return false;
   initialized_ = true;
   lastPollMs_ = millis();
 #ifdef ESP_PLATFORM
@@ -89,7 +89,7 @@ bool Lsm6dsoxDriver::poll() {
   if (!readRegisters(0x3A, status, 2)) {
     failed_ = true; initialized_ = false; discardWindow(); return false;
   }
-  const uint16_t count = status[0] | ((status[1] & 3U) << 8);
+  const unsigned count = status[0] | ((status[1] & 3U) << 8);
   if ((status[1] & 0x48) || pollingGap || count > 512) {
     // Both FIFO_OVR_IA and OVER_RUN_LATCHED indicate missing samples. Do not
     // average the partial interval before the gap with the surviving tail.
@@ -105,58 +105,47 @@ bool Lsm6dsoxDriver::poll() {
   }
   // The LSM6DSOX wraps 0x7E back to the tag at 0x78 (ST AN5272 §4.7.1).
   // Read complete words and drain only the original snapshot.
-  for (uint16_t remaining = count; remaining;) {
-    const uint8_t words = min(remaining, uint16_t(kFifoBurstWords));
+  for (unsigned remaining = count; remaining;) {
+    const unsigned words = min(remaining, unsigned(kFifoBurstWords));
     uint8_t bytes[kFifoBurstWords * kFifoWordBytes];
     if (!readRegisters(0x78, bytes, words * kFifoWordBytes)) {
       // A short burst may already have consumed words from the FIFO.
       failed_ = true; initialized_ = false; discardWindow(); return false;
     }
     const uint32_t readAt = millis();
-    for (uint8_t i = 0; i < words; ++i) {
+    for (unsigned i = 0; i < words; ++i) {
       const uint8_t* data = bytes + i * kFifoWordBytes;
-      const uint8_t tag = data[0] >> 3;
+      const unsigned tag = data[0] >> 3;
       if (tag != 1 && tag != 2) continue;
-      const int16_t rx = static_cast<int16_t>(uint16_t(data[1]) | (uint16_t(data[2]) << 8));
-      const int16_t ry = static_cast<int16_t>(uint16_t(data[3]) | (uint16_t(data[4]) << 8));
-      const int16_t rz = static_cast<int16_t>(uint16_t(data[5]) | (uint16_t(data[6]) << 8));
+      auto& sums = rawSums_[2 - tag];  // Tag 2 is acceleration, tag 1 is angular rate.
+      int16_t axes[3];
+      uint32_t rawSq = 0;
+      for (unsigned axis = 0; axis < 3; ++axis) {
+        const auto* bytes = data + 1 + axis * 2;
+        const int16_t raw = static_cast<int16_t>(bytes[0] | (uint16_t(bytes[1]) << 8));
+        axes[axis] = raw;
+        sums[axis] += raw;
+        // The three squares sum to at most 3 * 2^30, including INT16_MIN.
+        rawSq += uint32_t(int32_t(raw) * raw);
+      }
       if (tag == 2) {
-        auto& rawSums = rawSums_[0];
-        rawSums[0] += rx; rawSums[1] += ry; rawSums[2] += rz;
-        // Exact integer squared-norm avoids all software floating-point math
-        // and sqrtf at 104 Hz on RV32IMC; scale directly into Q16 for motion
-        // feedback and defer peak acceleration sqrtf until window readout.
-        const uint32_t rawSq = static_cast<uint32_t>(int32_t(rx) * rx) +
-                               static_cast<uint32_t>(int32_t(ry) * ry) +
-                               static_cast<uint32_t>(int32_t(rz) * rz);
         if (rawSq > accelPeakRawSq_) accelPeakRawSq_ = rawSq;
-        const uint32_t magRawQ8 = lil::timing::isqrt64(static_cast<uint64_t>(rawSq) << 16);
+        const uint32_t magRawQ8 = lil::timing::sqrtQ8(rawSq);
         // kAccelerationScale * 65536 = 7.995392 -> 7.995392 * 256 = 2046.820352.
-        const int32_t magQ16 = static_cast<int32_t>((static_cast<uint64_t>(magRawQ8) * 2047ULL + 32768ULL) >> 16);
+        const int32_t magQ16 = lil::timing::accelerationQ16(magRawQ8);
         feedback_.observeQ16(magQ16);
         ++accelCount_; lastAccelMs_ = readAt;
       } else {
-        auto& rawSums = rawSums_[1];
-        rawSums[0] += rx; rawSums[1] += ry; rawSums[2] += rz;
-        // Exact integer squared-norm lower-bound pruning (<= 3 * 2^30 < UINT32_MAX):
-        // skip soft-float scaling whenever this sample is strictly below the
-        // current peak beyond single-precision rounding margin (~0.0002%),
-        // preserving exact bit-for-bit IEEE-754 peakAngularRateDps.
-        const uint32_t rawSq = static_cast<uint32_t>(int32_t(rx) * rx) +
-                               static_cast<uint32_t>(int32_t(ry) * ry) +
-                               static_cast<uint32_t>(int32_t(rz) * rz);
+        // Save a clear winner unscaled. Only near ties need software float
+        // inside the FIFO loop. Keep the original axis order for IEEE rounding.
         const uint32_t margin = (gyroPeakRawSq_ >> 18) + 16U;
-        if (gyroCount_ == 0 || rawSq >= gyroPeakRawSq_ ||
-            gyroPeakRawSq_ - rawSq <= margin) {
-          if (rawSq > gyroPeakRawSq_) gyroPeakRawSq_ = rawSq;
-          const int16_t axes[3] = {rx, ry, rz};
-          float magnitudeSquared = 0;
-          for (uint8_t axis = 0; axis < 3; ++axis) {
-            const float scaled = axes[axis] * kGyroscopeScale;
-            magnitudeSquared += scaled * scaled;
-          }
-          gyroPeakSquared_ = fmaxf(gyroPeakSquared_, magnitudeSquared);
+        if (!gyroCount_ || rawSq > gyroPeakRawSq_ + margin) {
+          for (unsigned axis = 0; axis < 3; ++axis) gyroPeakAxes_[axis] = axes[axis];
+          gyroNearPeakSquared_ = 0;
+        } else if (rawSq + margin >= gyroPeakRawSq_) {
+          gyroNearPeakSquared_ = fmaxf(gyroNearPeakSquared_, gyroSquared(axes));
         }
+        if (rawSq > gyroPeakRawSq_) gyroPeakRawSq_ = rawSq;
         ++gyroCount_; lastGyroMs_ = readAt;
       }
     }
@@ -171,33 +160,36 @@ EnvironmentalReading Lsm6dsoxDriver::read(bool pollFirst) {
   const uint32_t now = millis();
   const uint32_t age = max(now - lastAccelMs_, now - lastGyroMs_);
   result.valid = initialized_ && !failed_ && accelCount_ && gyroCount_ && age < 200;
-  result.motion = motion_;
   result.motion.peakAccelerationG =
       accelCount_ ? sqrtf(static_cast<float>(accelPeakRawSq_)) * kAccelerationScale : 0.0F;
-  result.motion.peakAngularRateDps = gyroCount_ ? sqrtf(gyroPeakSquared_) : 0;
+  result.motion.peakAngularRateDps = gyroCount_
+      ? sqrtf(fmaxf(gyroNearPeakSquared_, gyroSquared(gyroPeakAxes_))) : 0;
   result.motionFeedback = feedback_.value();
+  const float accelSamples = static_cast<float>(accelCount_);
+  const float gyroSamples = static_cast<float>(gyroCount_);
   for (uint8_t axis = 0; axis < 3; ++axis) {
     // Scale the exact sum at readout. The C3 has no floating-point unit;
     // summing scaled values would use a software add for every FIFO axis.
     result.motion.accelerationG[axis] =
-        accelCount_ ? float(rawSums_[0][axis]) / accelCount_ * kAccelerationScale : 0.0F;
+        accelCount_ ? float(rawSums_[0][axis]) / accelSamples * kAccelerationScale : 0.0F;
     result.motion.angularRateDps[axis] =
-        gyroCount_ ? float(rawSums_[1][axis]) / gyroCount_ * kGyroscopeScale : 0.0F;
+        gyroCount_ ? float(rawSums_[1][axis]) / gyroSamples * kGyroscopeScale : 0.0F;
     rawSums_[0][axis] = rawSums_[1][axis] = 0;
   }
   result.live.flags = lil::protocol::kLiveTimingKnown | (result.valid ? lil::protocol::kLiveSampleFresh : 0);
   result.live.flags |= lil::protocol::kMotionFeedbackPresent;
   if (gap_ || overflow_ || failed_) result.live.flags |= lil::protocol::kLiveGap;
   result.live.samplePeriodUs = 1000000UL / lil::timing::kImuHz;
-  result.live.windowMs = min(uint32_t(65534), max(accelCount_, gyroCount_) * 1000UL / lil::timing::kImuHz);
+  constexpr uint32_t maxWindowSamples = 65534U * lil::timing::kImuHz / 1000U;
+  const uint32_t samples = max(accelCount_, gyroCount_);
+  result.live.windowMs = samples > maxWindowSamples ? 65534U : samples * 1000U / lil::timing::kImuHz;
   result.live.acquisitionAgeMs = min(uint32_t(65534), age);
   result.motion.sampleCount = static_cast<uint16_t>(min(accelCount_, uint32_t(UINT16_MAX)));
   result.motion.fifoOverrun = overflow_;
   if (result.valid) result.capabilities = lil::protocol::kMotion;
-  motion_.peakAccelerationG = motion_.peakAngularRateDps = 0;
   accelPeakRawSq_ = 0;
   gyroPeakRawSq_ = 0;
-  gyroPeakSquared_ = 0;
+  gyroNearPeakSquared_ = 0;
   accelCount_ = gyroCount_ = 0;
   gap_ = overflow_ = failed_ = false;
   return result;

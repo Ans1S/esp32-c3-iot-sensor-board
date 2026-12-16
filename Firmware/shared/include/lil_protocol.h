@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include "float_bits.h"
 #include "sensor_timing.h"
 
 namespace lil {
@@ -13,6 +14,15 @@ constexpr uint8_t kVersion = 5;
 constexpr size_t kMacLength = 6;
 constexpr size_t kMaxPacketSize = 250;
 constexpr size_t kMaxLargePacketSize = 1470;
+
+// Ordered bounds also reject NaN and infinities on both targets.
+inline bool validTemperatureOffset(float value) {
+  return floatInRange(value, -10.0F, 10.0F);
+}
+
+inline bool validBatteryCalibration(float value) {
+  return floatInRange(value, 0.7F, 1.3F);
+}
 
 enum class MessageType : uint8_t {
   kTelemetry = 1,

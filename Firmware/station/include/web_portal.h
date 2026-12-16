@@ -31,13 +31,13 @@ class WebPortal {
   bool isAuthenticated();
   bool requireAuthentication(bool redirectToLogin = false);
   bool verifyAdminPassword(const String& password) const;
-  void setAdminPassword(const String& password);
+  bool setAdminPassword(const String& password);
   void refreshCsrfToken();
+  bool hasActiveSession() const;
   const char* createAuthSession();
   void clearAuthSessions();
   void revokeCurrentSession();
   int findActiveSessionIndex(bool pruneExpired = true);
-  String currentSessionToken();
   bool loginBlocked(uint32_t& retryAfterSeconds);
   bool recordFailedLogin(uint32_t& retryAfterSeconds);
   void clearLoginFailures();
@@ -48,7 +48,6 @@ class WebPortal {
   void sendJsonStatus();
   void sendDiscoveryStatus();
   void sendJsonHistory();
-  void sendLegacyJsonHistory(const uint8_t mac[6], uint32_t since);
   void sendPagedHistory(const uint8_t mac[6]);
   void saveDashboardLayout();
   void sendRecordings();
@@ -64,13 +63,14 @@ class WebPortal {
   void saveChannelProfile();
   void deleteChannelProfile();
   void createThingSpeakChannel();
+  uint32_t queueChannelList(const char* owner);
   void listThingSpeakChannels();
   void startThingSpeakChannelList();
   void sendThingSpeakChannels(const ThingSpeakApiResult& result);
-  bool thingSpeakJobOwner(String& owner);
+  bool thingSpeakJobOwner(char (&owner)[33]);
   void sendThingSpeakTicket(uint32_t ticket);
   void pollThingSpeakMutation();
-  void runThingSpeakMutation(ThingSpeakAccountJob::Request request);
+  void runThingSpeakMutation(ThingSpeakAccountJob::Request&& request);
   void finishThingSpeakMutation();
   void sendThingSpeakMutation(const ThingSpeakMutationResult& result, bool polled = false);
   ThingSpeakMutationResult applyThingSpeakMutation(const ThingSpeakAccountJob::Request& request,
@@ -80,15 +80,18 @@ class WebPortal {
   ThingSpeakMutationResult applyThingSpeakUpdate(const ThingSpeakAccountJob::Request& request,
                                                  const ThingSpeakApiResult& result);
   ThingSpeakMutationResult applyThingSpeakDelete(uint32_t channelId);
+  void submitChannelSettings(uint32_t channelId);
   void createManagedThingSpeakChannel();
   void updateManagedThingSpeakChannel();
+  void runChannelAction(ThingSpeakAccountJob::Operation operation);
   void clearManagedThingSpeakChannel();
   void deleteManagedThingSpeakChannel();
+  void requestSensorReset(bool iaqOnly);
   void resetSensor();
   void resetSensorIaqCalibration();
   void deleteSensor();
   void factoryReset();
-  void sendJsonResult(bool success, const String& message,
+  void sendJsonResult(bool success, const char* message,
                       bool restartRequired = false,
                       bool authenticationChanged = false);
   void scheduleRestart();

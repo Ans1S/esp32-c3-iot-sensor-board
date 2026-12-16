@@ -1,4 +1,5 @@
 #include "extended_sensors.h"
+#include "i2c_bytes.h"
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -105,10 +106,6 @@ struct Ccs811RtcBaseline {
 // Modes 1, 2 and 3 learn different baselines (ams AN000370).
 RTC_DATA_ATTR Ccs811RtcBaseline rtcCcs811Baselines[3]{};
 
-uint16_t little16(const uint8_t* b) {
-  return static_cast<uint16_t>(b[0]) | (static_cast<uint16_t>(b[1]) << 8);
-}
-
 uint16_t big16(const uint8_t* b) {
   return (static_cast<uint16_t>(b[0]) << 8) | static_cast<uint16_t>(b[1]);
 }
@@ -116,67 +113,52 @@ uint16_t big16(const uint8_t* b) {
 
 bool ExtendedSensors::readReg8(uint8_t address, uint8_t reg, uint8_t* data, uint8_t count) {
   if (measurementBudgetExpired()) return false;
-  Wire.beginTransmission(address);
-  Wire.write(reg);
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(address, count) != count) return false;
-  for (uint8_t i = 0; i < count; ++i) data[i] = Wire.read();
-  return true;
+  return readRegister8<Wire>(address, reg, data, count);
 }
 
 bool ExtendedSensors::writeReg8(uint8_t address, uint8_t reg, uint8_t value) {
   if (measurementBudgetExpired()) return false;
-  Wire.beginTransmission(address);
-  Wire.write(reg);
-  Wire.write(value);
-  return Wire.endTransmission() == 0;
+  return writeRegister8<Wire>(address, reg, value);
 }
 
 bool ExtendedSensors::writeReg8Burst(uint8_t address, uint8_t reg,
                                      const uint8_t* data, uint8_t count) {
   if (measurementBudgetExpired()) return false;
   Wire.beginTransmission(address);
-  Wire.write(reg);
-  for (uint8_t i = 0; i < count; ++i) Wire.write(data[i]);
-  return Wire.endTransmission() == 0;
+  return finishI2cWrite(Wire, Wire.write(reg) == 1, data, count);
 }
 
 bool ExtendedSensors::readReg16(uint8_t address, uint16_t reg, uint8_t* data, uint8_t count) {
   if (measurementBudgetExpired()) return false;
   Wire.beginTransmission(address);
-  Wire.write(static_cast<uint8_t>(reg >> 8));
-  Wire.write(static_cast<uint8_t>(reg & 0xFFU));
+  if (Wire.write(static_cast<uint8_t>(reg >> 8)) != 1 ||
+      Wire.write(static_cast<uint8_t>(reg)) != 1) {
+    Wire.endTransmission(true);
+    return false;
+  }
   if (Wire.endTransmission(false) != 0) return false;
   if (Wire.requestFrom(address, count) != count) return false;
-  for (uint8_t i = 0; i < count; ++i) data[i] = Wire.read();
-  return true;
+  return readI2cBytes(Wire, data, count);
 }
 
 bool ExtendedSensors::writeReg16(uint8_t address, uint16_t reg, uint8_t value) {
-  if (measurementBudgetExpired()) return false;
-  Wire.beginTransmission(address);
-  Wire.write(static_cast<uint8_t>(reg >> 8));
-  Wire.write(static_cast<uint8_t>(reg & 0xFFU));
-  Wire.write(value);
-  return Wire.endTransmission() == 0;
+  return writeReg16Burst(address, reg, &value, 1);
 }
 
 bool ExtendedSensors::writeReg16Burst(uint8_t address, uint16_t reg,
                                       const uint8_t* data, uint8_t count) {
   if (measurementBudgetExpired()) return false;
   Wire.beginTransmission(address);
-  Wire.write(static_cast<uint8_t>(reg >> 8));
-  Wire.write(static_cast<uint8_t>(reg & 0xFFU));
-  for (uint8_t i = 0; i < count; ++i) Wire.write(data[i]);
-  return Wire.endTransmission() == 0;
+  const bool selected = Wire.write(static_cast<uint8_t>(reg >> 8)) == 1 &&
+                        Wire.write(static_cast<uint8_t>(reg)) == 1;
+  return finishI2cWrite(Wire, selected, data, count);
 }
 
 bool ExtendedSensors::probe(Type type, uint8_t& address) {
-  uint8_t bytes[2]{};
+  uint8_t bytes[2];
   if (type == Type::kAs7341) {
-    // Ensure REG_BANK = 0 before reading ID (0x92).
-    if (!readReg8(kAs7341Address, kAs7341RegId, bytes, 1)) return false;
-    if ((bytes[0] >> 2) == kAs7341ChipId) {
+    if (readReg8(kAs7341Address, kAs7341RegId, bytes, 1) &&
+        (bytes[0] >> 2) == kAs7341ChipId) {
       address = kAs7341Address;
       return true;
     }
@@ -224,7 +206,6 @@ EnvironmentalReading ExtendedSensors::read() {
 }
 
 EnvironmentalReading ExtendedSensors::readContinuous() {
-  if (type_ == Type::kCcs811) return readCcs811();
   return read();
 }
 
@@ -244,18 +225,19 @@ bool ExtendedSensors::beginAs7341() {
       static_cast<uint8_t>(kAs7341Astep & 0xFFU),
       static_cast<uint8_t>(kAs7341Astep >> 8),
   };
-  as7341Gain_ = 4;  // 8x
   if (!writeReg8(address_, kAs7341RegAtime, kAs7341Atime) ||
       !writeReg8Burst(address_, kAs7341RegAstepL, astepBytes, 2) ||
-      !writeReg8(address_, kAs7341RegCfg1, as7341Gain_)) {
-    return false;
-  }
-  uint8_t verifyGain = 0;
-  if (!readReg8(address_, kAs7341RegCfg1, &verifyGain, 1) ||
-      (verifyGain & 0x0FU) != as7341Gain_) {
-    return false;
-  }
+      !setAs7341Gain(4)) return false;  // 8x
+  oscillatorReady_ = true;
   initialized_ = true;
+  return true;
+}
+
+bool ExtendedSensors::setAs7341Gain(uint8_t gain) {
+  uint8_t actual;
+  if (!writeReg8(address_, kAs7341RegCfg1, gain) ||
+      !readReg8(address_, kAs7341RegCfg1, &actual, 1) || (actual & 0x0F) != gain) return false;
+  as7341Gain_ = gain;
   return true;
 }
 
@@ -291,9 +273,9 @@ bool ExtendedSensors::as7341MeasurePass(const uint8_t table[20], uint16_t out[6]
     if (millis() - started >= 150U || measurementBudgetExpired()) return false;
     measurementWaitUs(2000);
   }
-  uint8_t raw[12]{};
-  if (!readReg8(address_, kAs7341RegCh0DataL, raw, sizeof(raw))) return false;
-  for (uint8_t i = 0; i < 6; ++i) out[i] = little16(raw + i * 2);
+  static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__);
+  if (!readReg8(address_, kAs7341RegCh0DataL, reinterpret_cast<uint8_t*>(out),
+                6 * sizeof(*out))) return false;
   saturated = (status2 & 0x18U) != 0U;  // ASAT_DIGITAL | ASAT_ANALOG
   return writeReg8(address_, kAs7341RegEnable, 0x01);  // Stop SP_EN
 }
@@ -303,13 +285,15 @@ EnvironmentalReading ExtendedSensors::readAs7341() {
   reading.sensorType = Type::kAs7341;
   if (!initialized_) return reading;
 
-  // Ensure the internal oscillator is powered and settled before SMUX loads
-  // (needed on repeated/continuous captures after the prior power-down).
-  if (!writeReg8(address_, kAs7341RegEnable, 0x01)) return reading;
-  measurementWaitUs(2000);
+  // The first pass follows beginAs7341() with PON already settled.
+  if (!oscillatorReady_) {
+    if (!writeReg8(address_, kAs7341RegEnable, 0x01)) return reading;
+    measurementWaitUs(2000);
+  }
+  oscillatorReady_ = false;
 
-  uint16_t low[6]{}, high[6]{};
-  uint16_t finalPeak = 0;
+  uint16_t low[6], high[6];
+  bool finalSaturated = false;
   bool satLow = false, satHigh = false;
   bool gainAdjusted = false;
 
@@ -319,52 +303,41 @@ EnvironmentalReading ExtendedSensors::readAs7341() {
       (void)writeReg8(address_, kAs7341RegEnable, 0x00);
       return reading;
     }
-    uint16_t peak = 0;
+    uint32_t peak = 0;
     for (uint8_t i = 0; i < 6; ++i) {
       if (low[i] > peak) peak = low[i];
       if (high[i] > peak) peak = high[i];
     }
-    finalPeak = peak;
-    const bool anySat = satLow || satHigh || peak >= kAs7341FullScale - 1U;
-    if (pass == 0 && anySat && as7341Gain_ > 0 && !measurementBudgetExpired()) {
-      const uint8_t nextGain =
-          as7341Gain_ >= 2 ? static_cast<uint8_t>(as7341Gain_ - 2) : 0;
-      if (!writeReg8(address_, kAs7341RegCfg1, nextGain)) break;
-      as7341Gain_ = nextGain;
-      gainAdjusted = true;
-      continue;
+    finalSaturated = satLow || satHigh || peak >= kAs7341FullScale - 1U;
+    if (pass != 0 || measurementBudgetExpired()) break;
+    uint8_t nextGain = as7341Gain_;
+    if (finalSaturated && as7341Gain_ > 0) {
+      nextGain = as7341Gain_ >= 2 ? as7341Gain_ - 2 : 0;
+    } else if (!finalSaturated && peak < 256U && as7341Gain_ < 9) {
+      nextGain = as7341Gain_ < 8 ? as7341Gain_ + 2 : 9;
+    } else {
+      break;
     }
-    if (pass == 0 && peak < 256U && as7341Gain_ < 9 && !measurementBudgetExpired()) {
-      uint8_t nextGain = static_cast<uint8_t>(as7341Gain_ + 2);
-      if (nextGain > 9) nextGain = 9;
-      if (!writeReg8(address_, kAs7341RegCfg1, nextGain)) break;
-      as7341Gain_ = nextGain;
-      gainAdjusted = true;
-      continue;
+    if (!setAs7341Gain(nextGain)) {
+      (void)writeReg8(address_, kAs7341RegEnable, 0x00);
+      initialized_ = false;
+      return reading;
     }
-    break;
+    gainAdjusted = true;
   }
 
   // Power down oscillator after capture.
-  (void)writeReg8(address_, kAs7341RegEnable, 0x00);
+  if (!writeReg8(address_, kAs7341RegEnable, 0x00)) return reading;
 
   auto& sp = reading.extended.spectral;
   // F1..F4 from low pass ADC0..ADC3, F5..F8 from high pass ADC0..ADC3,
   // Clear and NIR averaged across both passes (integer midpoint).
-  sp.channels[0] = low[0];
-  sp.channels[1] = low[1];
-  sp.channels[2] = low[2];
-  sp.channels[3] = low[3];
-  sp.channels[4] = high[0];
-  sp.channels[5] = high[1];
-  sp.channels[6] = high[2];
-  sp.channels[7] = high[3];
+  memcpy(sp.channels, low, 4 * sizeof(uint16_t));
+  memcpy(sp.channels + 4, high, 4 * sizeof(uint16_t));
   sp.channels[8] = static_cast<uint16_t>((static_cast<uint32_t>(low[4]) + high[4] + 1U) >> 1);
   sp.channels[9] = static_cast<uint16_t>((static_cast<uint32_t>(low[5]) + high[5] + 1U) >> 1);
   sp.integrationMs = kAs7341IntegrationMs;
   sp.gainCode = as7341Gain_;
-  const bool finalSaturated =
-      satLow || satHigh || finalPeak >= kAs7341FullScale - 1U;
   sp.status = (finalSaturated ? 1U : 0U) | (gainAdjusted ? 2U : 0U);
   reading.valid = true;
   reading.capabilities = lil::protocol::kSpectral;
@@ -374,7 +347,7 @@ EnvironmentalReading ExtendedSensors::readAs7341() {
 // --- TOF400C-VL53L1X 4 m Time-of-Flight sensor ---
 
 bool ExtendedSensors::beginVl53l1x() {
-  uint8_t ids[2]{};
+  uint8_t ids[2];
   if (!readReg16(address_, kVl53l1xRegModelId, ids, 2) ||
       ids[0] != 0xEA || ids[1] != 0xCC) {
     return false;
@@ -390,28 +363,18 @@ bool ExtendedSensors::beginVl53l1x() {
     measurementWaitUs(2000);
     if (!readReg16(address_, kVl53l1xRegFirmwareStatus, &bootState, 1)) return false;
   }
-  // Write the 91-byte ST ULD default configuration in 16-byte chunks
-  // (well within ESP32 128-byte Wire TX buffer).
-  for (uint8_t offset = 0; offset < sizeof(kVl53l1xDefaultConfig); offset += 16) {
-    const uint8_t chunk = (sizeof(kVl53l1xDefaultConfig) - offset > 16U)
-                              ? 16U
-                              : static_cast<uint8_t>(sizeof(kVl53l1xDefaultConfig) - offset);
-    if (!writeReg16Burst(address_,
-                         static_cast<uint16_t>(kVl53l1xRegDefaultBase + offset),
-                         kVl53l1xDefaultConfig + offset, chunk)) {
-      return false;
-    }
-  }
+  // The contiguous ULD table and two address bytes fit one Wire transfer.
+#ifdef I2C_BUFFER_LENGTH
+  static_assert(sizeof(kVl53l1xDefaultConfig) + 2 <= I2C_BUFFER_LENGTH);
+#endif
+  if (!writeReg16Burst(address_, kVl53l1xRegDefaultBase, kVl53l1xDefaultConfig,
+                       sizeof(kVl53l1xDefaultConfig))) return false;
   // Perform mandatory initial VHV calibration cycle per ST ULD SensorInit.
   if (!writeReg16(address_, kVl53l1xRegSystemModeStart, 0x40)) return false;
-  if (!vl53l1xWaitDataReady(250U)) {
-    (void)writeReg16(address_, kVl53l1xRegSystemModeStart, 0x00);
-    return false;
-  }
-  if (!writeReg16(address_, kVl53l1xRegSystemInterruptClear, 0x01) ||
-      !writeReg16(address_, kVl53l1xRegSystemModeStart, 0x00)) {
-    return false;
-  }
+  const bool calibrated = vl53l1xWaitDataReady(250U) &&
+                          writeReg16(address_, kVl53l1xRegSystemInterruptClear, 0x01);
+  const bool stopped = writeReg16(address_, kVl53l1xRegSystemModeStart, 0x00);
+  if (!calibrated || !stopped) return false;
   // Enable VHV auto-recalibration (0x0008 = 0x09) and reset VHV init (0x000B = 0x00).
   if (!writeReg16(address_, 0x0008, 0x09) || !writeReg16(address_, 0x000B, 0x00)) {
     return false;
@@ -421,17 +384,21 @@ bool ExtendedSensors::beginVl53l1x() {
 }
 
 bool ExtendedSensors::vl53l1xWaitDataReady(uint32_t timeoutMs) {
-  uint8_t muxCtrl = 0;
-  if (!readReg16(address_, kVl53l1xRegGpioHvMuxCtrl, &muxCtrl, 1)) return false;
-  const uint8_t expectedPolarity = ((muxCtrl & 0x10U) == 0U) ? 1U : 0U;
+  // Read adjacent polarity and status together. Later polls need only status.
+  static_assert(kVl53l1xRegGpioTioHvStatus == kVl53l1xRegGpioHvMuxCtrl + 1);
+  uint8_t gpio[2];
+  if (!readReg16(address_, kVl53l1xRegGpioHvMuxCtrl, gpio, sizeof(gpio))) return false;
+  const uint8_t ready = (gpio[0] & 0x10U) == 0;
   const uint32_t started = millis();
-  for (;;) {
-    uint8_t status = 0;
-    if (!readReg16(address_, kVl53l1xRegGpioTioHvStatus, &status, 1)) return false;
-    if ((status & 0x01U) == expectedPolarity) return true;
-    if (millis() - started >= timeoutMs || measurementBudgetExpired()) return false;
-    measurementWaitUs(5000);
+  while ((gpio[1] & 1U) != ready) {
+    const uint32_t elapsed = millis() - started;
+    if (elapsed >= timeoutMs || measurementBudgetExpired()) return false;
+    // Ranging is autonomous. A 10 ms poll interval permits timer Light-sleep.
+    const uint32_t remaining = timeoutMs - elapsed;
+    measurementWaitUs(remaining < 10 ? remaining * 1000U : 10000U);
+    if (!readReg16(address_, kVl53l1xRegGpioTioHvStatus, gpio + 1, 1)) return false;
   }
+  return true;
 }
 
 EnvironmentalReading ExtendedSensors::readVl53l1x() {
@@ -448,11 +415,11 @@ EnvironmentalReading ExtendedSensors::readVl53l1x() {
     (void)writeReg16(address_, kVl53l1xRegSystemModeStart, 0x00);
     return reading;
   }
-  uint8_t block[17]{};
+  uint8_t block[17];
   const bool readOk = readReg16(address_, kVl53l1xRegResultBase, block, sizeof(block));
-  (void)writeReg16(address_, kVl53l1xRegSystemInterruptClear, 0x01);
-  (void)writeReg16(address_, kVl53l1xRegSystemModeStart, 0x00);
-  if (!readOk) return reading;
+  const bool cleared = writeReg16(address_, kVl53l1xRegSystemInterruptClear, 0x01);
+  const bool stopped = writeReg16(address_, kVl53l1xRegSystemModeStart, 0x00);
+  if (!readOk || !cleared || !stopped) return reading;
 
   // ST VL53L1X ULD result block starting at 0x0089 (RESULT__RANGE_STATUS):
   //   [0]      0x0089  RESULT__RANGE_STATUS
@@ -466,19 +433,15 @@ EnvironmentalReading ExtendedSensors::readVl53l1x() {
   const uint8_t rangeStatus = rawStatus < sizeof(kVl53l1xStatusLut)
                                   ? kVl53l1xStatusLut[rawStatus]
                                   : 255U;
-  const uint16_t rawSignal = big16(block + 15) != 0U ? big16(block + 15) : big16(block + 5);
-  const uint32_t signalKcps = static_cast<uint32_t>(rawSignal) * 8UL;
-  const uint32_t ambientKcps = static_cast<uint32_t>(big16(block + 7)) * 8UL;
-  const uint16_t signalRate =
-      signalKcps > UINT16_MAX ? UINT16_MAX : static_cast<uint16_t>(signalKcps);
-  const uint16_t ambientRate =
-      ambientKcps > UINT16_MAX ? UINT16_MAX : static_cast<uint16_t>(ambientKcps);
+  const auto kcps = [](uint16_t raw) -> uint16_t {
+    return raw > UINT16_MAX / 8U ? UINT16_MAX : raw * 8U;
+  };
+  const uint16_t corrected = big16(block + 15);
   const uint16_t distanceMm = big16(block + 13);
-
   auto& dist = reading.extended.distance;
   dist.distanceMm = distanceMm;
-  dist.signalRateKcps = signalRate;
-  dist.ambientRateKcps = ambientRate;
+  dist.signalRateKcps = kcps(corrected ? corrected : big16(block + 5));
+  dist.ambientRateKcps = kcps(big16(block + 7));
   dist.rangeStatus = rangeStatus;
   dist.mode = 2;  // Long mode (up to 4000 mm)
 
@@ -505,11 +468,10 @@ bool ExtendedSensors::ccs811ReadReg(uint8_t address, uint8_t reg, uint8_t* data,
   for (uint8_t attempt = 0; attempt < 2; ++attempt) {
     if (measurementBudgetExpired()) return false;
     Wire.beginTransmission(address);
-    Wire.write(reg);
-    if (Wire.endTransmission(true) == 0 && Wire.requestFrom(address, count) == count) {
-      for (uint8_t i = 0; i < count; ++i) data[i] = Wire.read();
-      return true;
-    }
+    const bool selected = Wire.write(reg) == 1;
+    if (Wire.endTransmission(true) == 0 && selected &&
+        Wire.requestFrom(address, count) == count &&
+        readI2cBytes(Wire, data, count)) return true;
     if (attempt == 0) measurementWaitUs(2000);
   }
   return false;
@@ -520,9 +482,7 @@ bool ccs811WriteBurst(uint8_t address, uint8_t reg, const uint8_t* data, uint8_t
   for (uint8_t attempt = 0; attempt < 2; ++attempt) {
     if (measurementBudgetExpired()) return false;
     Wire.beginTransmission(address);
-    Wire.write(reg);
-    for (uint8_t i = 0; i < count; ++i) Wire.write(data[i]);
-    if (Wire.endTransmission(true) == 0) return true;
+    if (finishI2cWrite(Wire, Wire.write(reg) == 1, data, count)) return true;
     if (attempt == 0) measurementWaitUs(2000);
   }
   return false;
@@ -538,33 +498,20 @@ bool ExtendedSensors::ccs811SoftReset(uint8_t address) {
   return true;
 }
 
-struct Ccs811I2cGuard {
-  Ccs811I2cGuard() {
-#if defined(ESP_PLATFORM)
-    pushLowPowerWaitInhibit();
-#endif
-  }
-  ~Ccs811I2cGuard() {
-#if defined(ESP_PLATFORM)
-    popLowPowerWaitInhibit();
-#endif
-  }
-};
-
 bool ExtendedSensors::beginCcs811() {
   // Keep the ESP32-C3 I2C peripheral active across CCS811 clock-stretching
   // waits; entering light sleep mid-session disrupts 50 kHz Wire state.
-  Ccs811I2cGuard i2cGuard;
+  AwakeGuard i2cGuard;
   // CCS811 relies heavily on I2C clock stretching (DS000459 §6).
   // Use 50 kHz and a 100 ms bus timeout for reliable ESP32-C3 communication.
   Wire.setClock(50000);
   Wire.setTimeOut(100);
 
-  uint8_t hwId = 0;
+  uint8_t hwId;
   if (!ccs811ReadReg(address_, kCcs811RegHwId, &hwId, 1) || hwId != kCcs811HwId) {
     return false;
   }
-  uint8_t status = 0;
+  uint8_t status;
   if (!ccs811ReadReg(address_, kCcs811RegStatus, &status, 1)) return false;
   if ((status & 0x10U) == 0U) {  // APP_VALID must be set
     if (!ccs811SoftReset(address_) ||
@@ -578,10 +525,11 @@ bool ExtendedSensors::beginCcs811() {
     bool startedApp = false;
     for (uint8_t attempt = 0; attempt < 2 && !startedApp; ++attempt) {
       if (attempt == 1 && !ccs811SoftReset(address_)) return false;
+      if (measurementBudgetExpired()) return false;
       Wire.beginTransmission(address_);
-      Wire.write(kCcs811RegAppStart);
-      if (Wire.endTransmission(true) != 0) continue;
-      for (uint8_t wait = 0; wait < 5; ++wait) {
+      const bool queued = Wire.write(kCcs811RegAppStart) == 1;
+      if (Wire.endTransmission(true) != 0 || !queued) continue;
+      for (unsigned wait = 0; wait < 5; ++wait) {
         measurementWaitUs(5000);
         if (ccs811ReadReg(address_, kCcs811RegStatus, &status, 1) &&
             (status & kCcsAppRunning) == kCcsAppRunning) {
@@ -592,7 +540,7 @@ bool ExtendedSensors::beginCcs811() {
     }
     if (!startedApp) return false;
   }
-  uint8_t mode = 0;
+  uint8_t mode;
   if (!ccs811ReadReg(address_, kCcs811RegMeasMode, &mode, 1)) return false;
   ccsDriveMode_ = mode & 0x70U;
   ccsCooling_ = false;
@@ -634,7 +582,7 @@ EnvironmentalReading ExtendedSensors::readCcs811() {
   reading.sensorType = Type::kCcs811;
   if (!initialized_) return reading;
   auto& aq = reading.extended.airQuality;
-  uint8_t status = 0;
+  uint8_t status;
   if (!ccs811ReadReg(address_, kCcs811RegStatus, &status, 1)) return reading;
   aq.status = status;
   if ((status & kCcsError) != 0) {
@@ -646,7 +594,7 @@ EnvironmentalReading ExtendedSensors::readCcs811() {
       aq.errorId = discarded[5];
     }
     // Only an explicit ERROR_ID read clears the latched error.
-    uint8_t error = 0;
+    uint8_t error;
     if (ccs811ReadReg(address_, kCcs811RegErrorId, &error, 1)) aq.errorId |= error;
     return reading;
   }
@@ -661,9 +609,9 @@ EnvironmentalReading ExtendedSensors::readCcs811() {
     reading.valid = true;
     return reading;
   }
-  if (ccsDriveMode_ > 0x30) return reading;
+  // Accept only the three modes with a corresponding RTC baseline slot.
+  if ((ccsDriveMode_ & 0x0F) || ccsDriveMode_ > 0x30) return reading;
   const uint32_t now = millis();
-  const uint32_t periodMs = ccsDriveMode_ == 0x30 ? 60000 : ccsDriveMode_ == 0x20 ? 10000 : 1000;
   const uint32_t modeAgeMs = now - ccsModeStartedMs_;
   if (!ccsConditioned_ && modeAgeMs < kCcsConditioningMs) {
     reading.iaqCalibrationPhase = lil::protocol::IaqCalibrationPhase::kStabilizing;
@@ -672,15 +620,16 @@ EnvironmentalReading ExtendedSensors::readCcs811() {
   if ((status & kCcsDataReady) == 0) {
     // Allow for the sensor oscillator tolerance. A persistently stuck 0x90
     // still reaches the existing fault and recovery path.
-    reading.valid = now - ccsLastReadyMs_ <= periodMs + periodMs / 10;
+    const uint32_t timeoutMs = ccsDriveMode_ == 0x30 ? 66000 : ccsDriveMode_ == 0x20 ? 11000 : 1100;
+    reading.valid = now - ccsLastReadyMs_ <= timeoutMs;
     return reading;
   }
-  uint8_t raw[8]{};
+  uint8_t raw[8];
   if (!ccs811ReadReg(address_, kCcs811RegAlgResultData, raw, sizeof(raw))) return reading;
   aq.status = raw[4];
   if ((raw[4] & kCcsError) != 0) {
     aq.errorId = raw[5];
-    uint8_t error = 0;
+    uint8_t error;
     if (ccs811ReadReg(address_, kCcs811RegErrorId, &error, 1)) aq.errorId |= error;
     return reading;
   }

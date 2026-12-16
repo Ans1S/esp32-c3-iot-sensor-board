@@ -1,6 +1,7 @@
 #include "thingspeak_service.h"
 #include "history_json.h"
 #include "http_response_body.h"
+#include "web_input.h"
 #include "sensor_registry.h"
 
 #include <ArduinoJson.h>
@@ -32,6 +33,30 @@ HttpBodyStatus readThingSpeakResponse(HTTPClient& https, WiFiClientSecure& clien
                                      String& output, size_t limit) {
   const bool chunked = https.header(kBodyHeaders[0]).equalsIgnoreCase("chunked");
   return HttpResponseBody(client, output, limit, kHttpTimeoutMs).read(https.getSize(), chunked);
+}
+
+// Pure 32-bit FPU + LUT formatter avoids __udivdi3/__umoddi3/snprintf per field.
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+void appendFieldScaled(char* body, size_t cap, size_t& bodyLen,
+                       uint8_t field, float value, uint8_t decimals) {
+  if (field == 0 || field > 8 || !std::isfinite(value)) return;
+  const uint8_t d = decimals > 3 ? 3 : decimals;
+  const float limit = d == 0 ? 1e8F : 2e5F;
+  const float clamped = value < -limit ? -limit : (value > limit ? limit : value);
+  size_t pos = bodyLen;
+  const size_t prefixSize = pos ? 8 : 7;  // Optional '&' followed by 'fieldN='.
+  if (cap - pos <= prefixSize) return;
+  if (pos) body[pos++] = '&';
+  memcpy(body + pos, "field", 5);
+  pos += 5;
+  body[pos++] = static_cast<char>('0' + field);
+  body[pos++] = '=';
+  if (appendScaledFloat(body, cap, pos, clamped, d)) {
+    bodyLen = pos;
+    body[bodyLen] = '\0';
+  }
 }
 
 // DigiCert Global Root G2, valid until 2038-01-15.
@@ -71,7 +96,7 @@ bool ThingSpeakService::begin(SensorRegistry& registry) {
 
 bool ThingSpeakService::queue(
     const SensorConfig& config,
-    const lil::protocol::TelemetryPayload& telemetry, int8_t stationRssi,
+    const lil::protocol::TelemetryPayload& telemetry,
     uint32_t sequence, uint32_t receivedAt, bool sharedChannel,
     uint32_t generation) {
   if (!queueMutex_ || !config.provisioned || !config.cloudUploadEnabled ||
@@ -86,8 +111,9 @@ bool ThingSpeakService::queue(
   job.sharedChannel = sharedChannel;
   memcpy(job.mac, config.mac, sizeof(job.mac));
   job.channelId = config.thingSpeakChannelId;
-  strlcpy(job.writeKey, config.thingSpeakWriteKey, sizeof(job.writeKey));
-  job.stationRssi = stationRssi;
+  static_assert(sizeof(job.writeKey) == sizeof(config.thingSpeakWriteKey));
+  memcpy(job.writeKey, config.thingSpeakWriteKey, sizeof(job.writeKey) - 1);
+  job.writeKey[sizeof(job.writeKey) - 1] = '\0';
   job.sequence = sequence;
   job.fields = config.thingSpeakFields;
   job.telemetry = telemetry;
@@ -117,7 +143,7 @@ bool ThingSpeakService::ensureScheduler() {
     storage = heap_caps_malloc(sizeof(Scheduler), MALLOC_CAP_8BIT);
   }
   if (!storage) return false;
-  scheduler_ = new (storage) Scheduler();
+  scheduler_ = new (storage) Scheduler;
   return true;
 }
 
@@ -127,7 +153,7 @@ bool ThingSpeakService::ensureTask() {
                                  &task_, 1) == pdPASS;
 }
 
-uint32_t ThingSpeakService::startAccountJob(ThingSpeakAccountJob::Request request, const char* owner) {
+uint32_t ThingSpeakService::startAccountJob(ThingSpeakAccountJob::Request&& request, const char* owner) {
   if (!queueMutex_ || request.account[0] == '\0') return 0;
   xSemaphoreTake(queueMutex_, portMAX_DELAY);
   const uint32_t ticket = ensureTask() ? accountJob_.start(std::move(request), owner, millis()) : 0;
@@ -145,7 +171,7 @@ bool ThingSpeakService::takeMutation(ThingSpeakAccountJob::Request& request, Thi
   return taken;
 }
 
-void ThingSpeakService::finishMutation(ThingSpeakMutationResult result) {
+void ThingSpeakService::finishMutation(ThingSpeakMutationResult&& result) {
   xSemaphoreTake(queueMutex_, portMAX_DELAY);
   accountJob_.finish(std::move(result), millis());
   xTaskNotifyGive(task_);  // Schedule reclamation even when uploads are idle.
@@ -160,8 +186,8 @@ bool ThingSpeakService::mutationPending() {
 }
 
 void ThingSpeakService::taskLoop() {
+  lil::UploadScheduler<CloudUploadJob, 64>::Entry entry{};
   for (;;) {
-    lil::UploadScheduler<CloudUploadJob, 64>::Entry entry{};
     const bool connected = WiFi.status() == WL_CONNECTED;
     xSemaphoreTake(queueMutex_, portMAX_DELAY);
     const uint32_t now = millis();
@@ -239,27 +265,11 @@ bool ThingSpeakService::upload(const CloudUploadJob& job) {
     https.addHeader("Content-Type", "application/x-www-form-urlencoded");
     https.addHeader("THINGSPEAKAPIKEY", job.writeKey);
 
-    char body[320];
+    // Six fields at up to 19 bytes each, plus encoded UTC metadata (<= 116 bytes).
+    char body[240];
     size_t bodyLen = 0;
     body[0] = '\0';
-    // Pure 32-bit FPU + LUT formatter avoids __udivdi3/__umoddi3/snprintf per field.
-    const auto appendFieldScaled = [&](uint8_t field, float value, uint8_t decimals) {
-      if (field == 0 || field > 8 || !std::isfinite(value)) return;
-      const uint8_t d = decimals > 3 ? 3 : decimals;
-      const float limit = d == 0 ? 1e8F : 2e5F;
-      const float clamped = value < -limit ? -limit : (value > limit ? limit : value);
-      size_t pos = bodyLen;
-      bool ok = true;
-      if (pos > 0) ok = appendRawChar(body, sizeof(body), pos, '&');
-      ok = ok && appendLit(body, sizeof(body), pos, "field") &&
-           appendRawChar(body, sizeof(body), pos, static_cast<char>('0' + field)) &&
-           appendRawChar(body, sizeof(body), pos, '=') &&
-           appendScaledFloat(body, sizeof(body), pos, clamped, d);
-      if (ok && pos < sizeof(body)) {
-        bodyLen = pos;
-        body[bodyLen] = '\0';
-      }
-    };
+    const auto capabilities = job.telemetry.capabilities;
     const bool environmentValid =
         (job.telemetry.flags & lil::protocol::kSensorReadFailed) == 0;
     const bool batteryValid =
@@ -267,30 +277,43 @@ bool ThingSpeakService::upload(const CloudUploadJob& job) {
     const bool freshBsecIaq =
         (job.telemetry.flags & lil::protocol::kBme680RawFallback) == 0;
     if (environmentValid &&
-        (job.telemetry.capabilities & lil::protocol::kTemperature) != 0) {
-      appendFieldScaled(job.fields.temperature, job.telemetry.temperatureC, 2);
+        (capabilities & lil::protocol::kTemperature) != 0) {
+      appendFieldScaled(body, sizeof(body), bodyLen, job.fields.temperature, job.telemetry.temperatureC, 2);
     }
     if (environmentValid &&
-        (job.telemetry.capabilities & lil::protocol::kHumidity) != 0) {
-      appendFieldScaled(job.fields.humidity, job.telemetry.humidityPercent, 2);
+        (capabilities & lil::protocol::kHumidity) != 0) {
+      appendFieldScaled(body, sizeof(body), bodyLen, job.fields.humidity, job.telemetry.humidityPercent, 2);
     }
     if (environmentValid &&
-        (job.telemetry.capabilities & lil::protocol::kPressure) != 0) {
-      appendFieldScaled(job.fields.pressure, job.telemetry.pressureHpa, 2);
+        (capabilities & lil::protocol::kPressure) != 0) {
+      appendFieldScaled(body, sizeof(body), bodyLen, job.fields.pressure, job.telemetry.pressureHpa, 2);
     }
     if (environmentValid &&
         freshBsecIaq &&
-        (job.telemetry.capabilities & lil::protocol::kIaq) != 0 &&
+        (capabilities & lil::protocol::kIaq) != 0 &&
         job.telemetry.iaqAccuracy > 0) {
-      appendFieldScaled(job.fields.iaq, job.telemetry.iaq, 2);
+      appendFieldScaled(body, sizeof(body), bodyLen, job.fields.iaq, job.telemetry.iaq, 2);
     }
     if (environmentValid &&
-        (job.telemetry.capabilities & lil::protocol::kGasResistance) != 0) {
-      appendFieldScaled(job.fields.gasResistance, job.telemetry.gasResistanceOhms, 0);
+        (capabilities & lil::protocol::kGasResistance) != 0) {
+      appendFieldScaled(body, sizeof(body), bodyLen, job.fields.gasResistance, job.telemetry.gasResistanceOhms, 0);
     }
     if (batteryValid &&
-        (job.telemetry.capabilities & lil::protocol::kBattery) != 0) {
-      appendFieldScaled(job.fields.battery, job.telemetry.batteryMillivolts * 0.001F, 3);
+        (capabilities & lil::protocol::kBattery) != 0 &&
+        job.fields.battery >= 1 && job.fields.battery <= 8) {
+      size_t pos = bodyLen;
+      const size_t prefixSize = pos ? 8 : 7;
+      if (sizeof(body) - pos > prefixSize) {
+        if (pos) body[pos++] = '&';
+        memcpy(body + pos, "field", 5);
+        pos += 5;
+        body[pos++] = static_cast<char>('0' + job.fields.battery);
+        body[pos++] = '=';
+        if (appendMilliU32(body, sizeof(body), pos, job.telemetry.batteryMillivolts)) {
+          bodyLen = pos;
+          body[bodyLen] = '\0';
+        }
+      }
     }
 
     if (bodyLen == 0) {
@@ -305,25 +328,20 @@ bool ThingSpeakService::upload(const CloudUploadJob& job) {
 
     if (job.receivedAt >= 1577836800UL) {
       const time_t timestamp = job.receivedAt;
-      struct tm utc{};
-      char formatted[32]{};
-      if (gmtime_r(&timestamp, &utc) != nullptr &&
-          strftime(formatted, sizeof(formatted), "%Y-%m-%dT%H%%3A%M%%3A%SZ", &utc)) {
-        // Shared channels can receive simultaneous samples. ThingSpeak requires
-        // unique second-resolution created_at values, so retain server time in
-        // that case and carry the actual receive time explicitly in status.
-        if (!job.sharedChannel) {
-          const int n = snprintf(body + bodyLen, sizeof(body) - bodyLen,
-                                 "&created_at=%s", formatted);
-          if (n > 0 && bodyLen + static_cast<size_t>(n) < sizeof(body)) {
-            bodyLen += static_cast<size_t>(n);
-          }
-        }
-        const int n = snprintf(body + bodyLen, sizeof(body) - bodyLen,
-                               "&status=received_at%%3D%s%%3Bsequence%%3D%lu",
-                               formatted, static_cast<unsigned long>(job.sequence));
-        if (n > 0 && bodyLen + static_cast<size_t>(n) < sizeof(body)) {
-          bodyLen += static_cast<size_t>(n);
+      struct tm utc;
+      char formatted[25];
+      if (gmtime_r(&timestamp, &utc) &&
+          strftime(formatted, sizeof(formatted), "%Y-%m-%dT%H%%3A%M%%3A%SZ", &utc) == 24) {
+        // Shared channels need distinct server timestamps for simultaneous samples.
+        size_t pos = bodyLen;
+        if ((job.sharedChannel ||
+             (appendLit(body, sizeof(body), pos, "&created_at=") &&
+              appendRawBytes(body, sizeof(body), pos, formatted, 24))) &&
+            appendLit(body, sizeof(body), pos, "&status=received_at%3D") &&
+            appendRawBytes(body, sizeof(body), pos, formatted, 24) &&
+            appendLit(body, sizeof(body), pos, "%3Bsequence%3D") &&
+            appendU32(body, sizeof(body), pos, job.sequence)) {
+          bodyLen = pos;
         }
       }
     }
@@ -366,47 +384,54 @@ bool ThingSpeakService::upload(const CloudUploadJob& job) {
 
 ThingSpeakApiResult ThingSpeakService::executeAccount(const ThingSpeakAccountJob::Request& request) {
   using Operation = ThingSpeakAccountJob::Operation;
-  const String account(request.account);
-  switch (request.operation) {
-    case Operation::List:
-      return accountRequest("GET", "https://api.thingspeak.com/channels.json?api_key=" +
-                            urlEncode(account), account);
-    case Operation::QuickCreate: {
-      String settings = "name=" + urlEncode("W-Charger Sensor - " + String(request.name));
-      settings += "&description=" + urlEncode("Automatically created by the W-Charger Station");
-      settings += "&field1=Temperature+C&field2=Humidity+Percent";
-      settings += "&field3=Pressure+hPa&field4=Static+IAQ";
-      settings += "&field5=Battery+Voltage+V&field6=Gas+Resistance+Ohm&public_flag=false";
-      return accountRequest("POST", "https://api.thingspeak.com/channels.json", account, settings);
-    }
-    case Operation::Create:
-      return accountRequest("POST", "https://api.thingspeak.com/channels.json", account, request.settings);
-    case Operation::Update:
-      return accountRequest("PUT", "https://api.thingspeak.com/channels/" + String(request.channelId) +
-                            ".json", account, request.settings);
+  if (WiFi.status() != WL_CONNECTED) return {false, 0, {}, "Wi-Fi is not connected"};
+  if (!request.account[0]) return {false, 0, {}, "ThingSpeak User API Key is missing"};
+  const auto op = request.operation;
+  const char* method;
+  switch (op) {
+    case Operation::List: method = "GET"; break;
+    case Operation::QuickCreate:
+    case Operation::Create: method = "POST"; break;
+    case Operation::Update: method = "PUT"; break;
     case Operation::Clear:
-      return accountRequest("DELETE", "https://api.thingspeak.com/channels/" + String(request.channelId) +
-                            "/feeds.json", account);
-    case Operation::Delete:
-      return accountRequest("DELETE", "https://api.thingspeak.com/channels/" + String(request.channelId) +
-                            ".json", account);
+    case Operation::Delete: method = "DELETE"; break;
+    default: return {};
   }
-  return {};
+
+  // Build once before taking the TLS lock. Never send a truncated URL or form.
+  const auto noMemory = []() -> ThingSpeakApiResult {
+    return {false, 0, {}, "Not enough memory for the ThingSpeak request"};
+  };
+  String url, body;
+  if (!url.concat("https://api.thingspeak.com/channels")) return noMemory();
+  if (op == Operation::Update || op == Operation::Clear || op == Operation::Delete) {
+    if (!url.concat('/') || !url.concat(request.channelId)) return noMemory();
+  }
+  if (!url.concat(op == Operation::Clear ? "/feeds.json" : ".json")) return noMemory();
+  static constexpr char queryKey[] = "?api_key=";
+  static constexpr char formKey[] = "api_key=";
+  const bool list = op == Operation::List;
+  String& keyTarget = list ? url : body;
+  if (!keyTarget.concat(list ? queryKey : formKey) ||
+      !webinput::appendUrlEncoded(keyTarget, request.account, strlen(request.account)))
+    return noMemory();
+  if (op == Operation::QuickCreate) {
+    if (!body.concat("&name=W-Charger%20Sensor%20-%20") ||
+        !webinput::appendUrlEncoded(body, request.name, strlen(request.name)) ||
+        !body.concat("&description=Automatically%20created%20by%20the%20W-Charger%20Station"
+                     "&field1=Temperature+C&field2=Humidity+Percent"
+                     "&field3=Pressure+hPa&field4=Static+IAQ"
+                     "&field5=Battery+Voltage+V&field6=Gas+Resistance+Ohm&public_flag=false"))
+      return noMemory();
+  } else if ((op == Operation::Create || op == Operation::Update) && !request.settings.isEmpty()) {
+    if (!body.concat('&') || !body.concat(request.settings)) return noMemory();
+  }
+  return accountRequest(method, std::move(url), body);
 }
 
 ThingSpeakApiResult ThingSpeakService::accountRequest(
-    const char* method, const String& url, const String& userApiKey,
-    const String& encodedSettings) {
+    const char* method, String&& url, String& body) {
   ThingSpeakApiResult result{};
-  if (WiFi.status() != WL_CONNECTED) {
-    result.error = "Wi-Fi is not connected";
-    return result;
-  }
-  if (userApiKey.isEmpty()) {
-    result.error = "ThingSpeak User API Key is missing";
-    return result;
-  }
-
   xSemaphoreTake(tlsMutex_, portMAX_DELAY);
   WiFiClientSecure client;
   client.setCACert(kThingSpeakRootCa);
@@ -414,7 +439,7 @@ ThingSpeakApiResult ThingSpeakService::accountRequest(
   HTTPClient https;
   https.setConnectTimeout(kHttpTimeoutMs);
   https.setTimeout(kHttpTimeoutMs);
-  if (!https.begin(client, url)) {
+  if (!https.begin(client, std::move(url))) {
     result.error = "TLS connection could not be started";
     xSemaphoreGive(tlsMutex_);
     return result;
@@ -423,18 +448,10 @@ ThingSpeakApiResult ThingSpeakService::accountRequest(
   https.collectHeaders(kBodyHeaders, 1);
   https.addHeader("Content-Type", "application/x-www-form-urlencoded");
   const bool get = strcmp(method, "GET") == 0;
-  String body;
-  if (!get) {
-    body = "api_key=" + urlEncode(userApiKey);
-    if (!encodedSettings.isEmpty()) {
-      body += '&';
-      body += encodedSettings;
-    }
-  }
   if (get) {
     result.httpStatus = https.GET();
   } else {
-    result.httpStatus = https.sendRequest(method, body);
+    result.httpStatus = https.sendRequest(method, reinterpret_cast<uint8_t*>(body.begin()), body.length());
   }
   result.success = result.httpStatus >= 200 && result.httpStatus < 300;
   HttpBodyStatus bodyStatus = HttpBodyStatus::Ok;
@@ -449,7 +466,8 @@ ThingSpeakApiResult ThingSpeakService::accountRequest(
   xSemaphoreGive(tlsMutex_);
 
   if (!result.success) {
-    result.error = "ThingSpeak HTTP " + String(result.httpStatus);
+    result.error = "ThingSpeak HTTP ";
+    result.error.concat(result.httpStatus);
   } else if (bodyStatus != HttpBodyStatus::Ok) {
     result.success = false;
     switch (bodyStatus) {
@@ -461,23 +479,6 @@ ThingSpeakApiResult ThingSpeakService::accountRequest(
     if (!get) result.error += ". Reload account channels before retrying changes.";
   }
   return result;
-}
-
-String ThingSpeakService::urlEncode(const String& value) {
-  static constexpr char kHex[] = "0123456789ABCDEF";
-  String encoded;
-  encoded.reserve(value.length() * 2);
-  for (size_t i = 0; i < value.length(); ++i) {
-    const uint8_t c = static_cast<uint8_t>(value[i]);
-    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
-      encoded += static_cast<char>(c);
-    } else {
-      encoded += '%';
-      encoded += kHex[c >> 4U];
-      encoded += kHex[c & 0x0FU];
-    }
-  }
-  return encoded;
 }
 
 int ThingSpeakService::lastHttpStatus() const {

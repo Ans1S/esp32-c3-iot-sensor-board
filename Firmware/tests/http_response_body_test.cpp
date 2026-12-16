@@ -71,6 +71,13 @@ int main() {
   assert(HttpResponseBody(uppercase, output, 10, 100).read(-1, true) == HttpBodyStatus::Ok);
   assert(output.bytes == "0123456789");
 
+  std::string trailers = "0\r\n";
+  for (int i = 0; i < 8; ++i) trailers += "X:" + std::string(124, 'a') + "\r\n";
+  Wire trailerLimit{trailers + "\r\n"};
+  assert(HttpResponseBody(trailerLimit, output, 64, 100).read(-1, true) == HttpBodyStatus::Ok);
+  Wire trailerOverflow{trailers + "Y:b\r\n\r\n"};
+  assert(HttpResponseBody(trailerOverflow, output, 64, 100).read(-1, true) == HttpBodyStatus::Invalid);
+
   Wire oversized{std::string(1024, 'x')};
   assert(HttpResponseBody(oversized, output, 64, 100).read(1024, false) == HttpBodyStatus::TooLarge);
   assert(oversized.reads == 0 && output.bytes.empty());

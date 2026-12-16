@@ -31,8 +31,15 @@ struct BmeWire {
     raw(519888,415148,35000);
   }
   void beginTransmission(uint8_t a) { address = a; tx.clear(); }
-  void write(uint8_t b) { tx.push_back(b); }
-  int endTransmission(bool = true) {
+  unsigned failWriteAt = 0, stops = 0;
+  size_t write(uint8_t b) {
+    if (failWriteAt == tx.size() + 1) return 0;
+    tx.push_back(b);
+    return 1;
+  }
+  int endTransmission(bool stop = true) {
+    if (stop) ++stops;
+    if (tx.empty()) return 0;
     if (address != present) return 2;
     reg = tx[0];
     if (tx.size() == 2) {

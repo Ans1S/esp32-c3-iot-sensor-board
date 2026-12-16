@@ -1,7 +1,9 @@
 #ifdef NDEBUG
 #error "Regression assertions must be enabled"
 #endif
-#include "lil_protocol.h"
+#include "telemetry_validation.h"
+#include <cmath>
+#include <initializer_list>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +11,15 @@
 int main() {
   using namespace lil::protocol;
   alignas(4) uint8_t packet[kMaxPacketSize + 4]{};
+  for (uint32_t upper = 0; upper <= UINT16_MAX; ++upper) {
+    for (uint32_t low : {0U, 0xffffU}) {
+      const uint32_t bits = (upper << 16) | low;
+      float value;
+      memcpy(&value, &bits, sizeof(value));
+      memcpy(packet + 1, &bits, sizeof(bits));
+      assert(finiteWireFloat(packet + 1) == std::isfinite(value));
+    }
+  }
   uint32_t random = 0xC3A531U;
   size_t corrupted = 0, valid = 0;
   for (size_t offset = 0; offset < 4; ++offset) {

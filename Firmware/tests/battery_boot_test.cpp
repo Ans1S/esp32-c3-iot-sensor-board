@@ -110,6 +110,18 @@ void testOnboarding() {
   puts("Onboarding: old-node sleeps 10/10/10/300 s, bounded intermittent replies, fresh V4 voltage, scoped reset receipt and local transfer passed");
 }
 int main() {
+  for (const uint64_t elapsed : {0ULL, 1ULL, 16ULL, 65533ULL, 65534ULL, 65535ULL, 4294967297ULL}) {
+    for (uint32_t age = 0; age <= UINT16_MAX; ++age) {
+      lil::protocol::LiveReading live{};
+      live.acquisitionAgeMs = live.estimateAgeMs = uint16_t(age);
+      for (auto& frame : live.optical) frame.ageMs = uint16_t(age);
+      advanceLiveAges(live, elapsed);
+      const uint16_t expected = age == UINT16_MAX ? UINT16_MAX :
+          (age + elapsed > 65534 ? 65534 : uint16_t(age + elapsed));
+      assert(live.acquisitionAgeMs == expected && live.estimateAgeMs == expected);
+      for (const auto& frame : live.optical) assert(frame.ageMs == expected);
+    }
+  }
   testOnboarding();
   resetBoot();
   rtcState.sequence = 1234;
@@ -120,6 +132,20 @@ int main() {
   testTelemetryFinalizations = testTelemetryCrcBytes = 0;
   const auto preparedPacket = makeTelemetryPacket(prepared, {true,3800},
       lil::protocol::SensorOperatingMode::kEnergySaving);
+  auto suffixInput = prepared;
+  suffixInput.motion.sampleCount = 37;
+  suffixInput.live.count = 3;
+  suffixInput.pulse = {};
+  memset(static_cast<void*>(&suffixInput.motionFeedback), 0x5C, sizeof(suffixInput.motionFeedback));
+  memset(static_cast<void*>(&suffixInput.extended), 0xA7, sizeof(suffixInput.extended));
+  auto reused = preparedPacket;
+  prepareTelemetryPacket(reused, suffixInput, {true,3800}, lil::protocol::SensorOperatingMode::kEnergySaving);
+  assert(reused.payload.motion.sampleCount == 37 && reused.payload.live.count == 3);
+  assert(!memcmp(&reused.payload.motionFeedback, &suffixInput.motionFeedback, sizeof(suffixInput.motionFeedback)));
+  assert(!memcmp(&reused.payload.extended, &suffixInput.extended, sizeof(suffixInput.extended)));
+  memset(static_cast<void*>(&reused), 0xA5, sizeof(reused));
+  prepareTelemetryPacket(reused, prepared, {true,3800}, lil::protocol::SensorOperatingMode::kEnergySaving);
+  assert(!memcmp(&reused, &preparedPacket, sizeof(lil::protocol::TelemetryPacket)));
   assert(preparedPacket.header.sequence == 1234 && preparedPacket.payload.temperatureC == 21.125F);
   assert(testTelemetryFinalizations == (FLOW_OPTIMIZED ? 0 : 1));
   printf("Main telemetry preparation: %zu CRC finalizations, %zu CRC bytes before transport\n",
@@ -303,6 +329,18 @@ int main() {
   const auto failed = makeTelemetryPacket(unreadable, {}, lil::protocol::SensorOperatingMode::kEnergySaving);
   assert(failed.payload.flags & lil::protocol::kSensorReadFailed);
   assert(!(failed.payload.flags & lil::protocol::kSensorTypeMismatch));
+  auto recoveryPacket = failed;
+  sensor::ExchangeResult recovery{};
+  stationReplies = false;
+  sentPackets.clear();
+  rtcState.fullChannelRecoveryPending = true;
+  recoverReportChannel(recoveryPacket, recovery);
+  assert(!memcmp(&recoveryPacket, &failed, sizeof(failed)));
+  assert(sentPackets.size() == 12 && !rtcState.fullChannelRecoveryPending);
+  for (const auto& packet : sentPackets)
+    assert(packet.payload.operatingMode == lil::protocol::SensorOperatingMode::kChannelRecovery);
+  recoverReportChannel(recoveryPacket, recovery);
+  assert(sentPackets.size() == 15);
   auto batteryPacket = failed;
   updatePacketBattery(batteryPacket, {true,3500});
   assert((batteryPacket.payload.capabilities & lil::protocol::kBattery) &&
@@ -353,6 +391,14 @@ int main() {
   sensor::batteries.push_back({true,3500}); sensor::batteries.push_back({true,2790});
   assert(boot() == 86400 && sensorStarts == 1 && batteryReads == 2 && powerOff);
   assert(sentPackets.back().payload.flags & lil::protocol::kBatteryProtectionActive);
+  // A timer setup failure must not suspend the next V4 protection check.
+  resetBoot(); sensor::savedConfig.environmentalSensorType = lil::protocol::EnvironmentalSensorType::kTmp117;
+  sensor::batteries.push_back({true,3500}); sensor::batteries.push_back({true,2790});
+  timerAttempts = lightSleeps = 0;
+  failWakeTimer = true;
+  assert(boot() == 86400 && batteryReads == 2 && powerOff);
+  assert(timerAttempts && !lightSleeps);
+  failWakeTimer = false;
   // A stuck acquisition task must not trap battery protection forever.
   resetBoot(); sensor::savedConfig.environmentalSensorType = lil::protocol::EnvironmentalSensorType::kTmp117;
   sensor::batteries.push_back({true,3500}); sensor::batteries.push_back({true,2790});

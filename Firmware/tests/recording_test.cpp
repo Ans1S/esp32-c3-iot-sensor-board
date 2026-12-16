@@ -59,7 +59,13 @@ int main() {
     protocol::TelemetryPayload sample{}; sample.sensorType = protocol::EnvironmentalSensorType::kTmp117;
     MemoryFlash flash(4096); recording::Journal journal; assert(journal.begin(flash));
     auto record=recording::encode(9,123,sample); assert(journal.append(record));
-    recording::Record pending{}; assert(journal.peek(pending));
+    recording::Record pending{};
+    memset(pending.values.bytes, 0xa5, sizeof(pending.values.bytes));
+    assert(journal.peek(pending));
+    assert(!memcmp(&record, &pending, sizeof(record)));
+    auto altered = pending;
+    altered.flags ^= 1;
+    assert(!journal.acknowledge(altered) && journal.pending() == 1);
     const size_t before=flash.reads;
     assert(journal.acknowledge(pending));
     printf("Healthy archive ACK: %zu flash reads\n", flash.reads - before);
@@ -118,13 +124,13 @@ int main() {
     const size_t readsBeforeReboot = flash.reads;
     recording::Journal reboot; assert(reboot.begin(flash) && reboot.pending() == count);
     const size_t recoveryReads = flash.reads - readsBeforeReboot;
-    assert(recoveryReads == 2 + 2 * ((count / 2 + 3) / 4));
+    assert(recoveryReads == 18); // Two headers and eight <=512-byte reads per page.
     printf("Journal recovery: %zu flash reads for %zu-byte rows across two full pages\n",
            recoveryReads, recording::size(type));
     // Failure in the second batch fails recovery instead of accepting a prefix.
-    flash.failReadAt = 64 + 5 * recording::size(type);
+    flash.failReadAt = 64 + 512;
     recording::Journal unreadable; assert(!unreadable.begin(flash));
-    // The final batch can contain fewer than four slots.
+    // The final batch can contain a partial set of slots.
     flash.failReadAt = 64 + (count / 2 - 1) * recording::size(type);
     recording::Journal unreadableTail; assert(!unreadableTail.begin(flash));
     flash.failReadAt = SIZE_MAX;
@@ -135,6 +141,21 @@ int main() {
     }
     assert(reboot.pending() == 0 && reboot.append(record));
     recording::Journal afterAck; assert(afterAck.begin(flash) && afterAck.pending() == 1);
+  }
+  // Switching widths and reopening must invalidate the last append page.
+  {
+    MemoryFlash flash(3 * 4096);
+    recording::Journal journal;
+    assert(journal.begin(flash));
+    protocol::TelemetryPayload sample{};
+    for (unsigned i = 0; i < 30; ++i) {
+      sample.sensorType = i % 2 ? protocol::EnvironmentalSensorType::kTmp117
+                                : protocol::EnvironmentalSensorType::kMax30102;
+      assert(journal.append(recording::encode(1, i, sample)));
+    }
+    assert(journal.begin(flash) && journal.pending() == 30);
+    assert(journal.append(recording::encode(1, 30, sample)));
+    assert(journal.begin(flash) && journal.pending() == 31 && journal.lastSampleMs() == 30);
   }
   // Corrupt committed data inside a batch must block replay at that slot.
   {

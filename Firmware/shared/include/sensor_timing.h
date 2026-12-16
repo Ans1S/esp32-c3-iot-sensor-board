@@ -51,39 +51,40 @@ constexpr uint64_t usToMs(uint64_t us) {
   return hi >> 4;
 }
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+// Share the wide multiply and carry chain across station translation units.
+[[gnu::noinline]]
+#endif
 constexpr uint64_t signedUsToMs(int64_t us) {
   return us > 0 ? usToMs(static_cast<uint64_t>(us)) : 0ULL;
 }
 
-// Exact integer square roots (floor(sqrt(n))) using hardware clz + Newton
-// iterations, avoiding software floating-point sqrtf/sqrt on FPU-less RV32IMC.
-constexpr uint32_t isqrt32(uint32_t n) {
-  if (n < 2U) return n;
-  uint32_t x = 1U << ((32 - __builtin_clz(n)) >> 1);
-  // Three Newton iterations converge for all uint32_t inputs.
-  x = (x + n / x) >> 1;
-  x = (x + n / x) >> 1;
-  x = (x + n / x) >> 1;
-  if (x > 65535U) x = 65535U;
-  while (x * x > n) --x;
-  while ((x + 1U) <= 65535U && (x + 1U) * (x + 1U) <= n) ++x;
-  return x;
+// floor(sqrt(n) * 256). Test 16 integer bits with RV32 MUL; the
+// largest candidate is 65535, so its square cannot overflow. Extend
+// the result by eight fractional bits using only 32-bit remainders.
+constexpr uint32_t sqrtQ8(uint32_t n) {
+  uint32_t root = 0;
+  for (uint32_t bit = 1U << 15; bit; bit >>= 1) {
+    const uint32_t candidate = root | bit;
+    if (candidate * candidate <= n) root = candidate;
+  }
+  uint32_t remainder = n - root * root;
+  for (unsigned i = 0; i < 8; ++i) {
+    remainder <<= 2;
+    const uint32_t trial = (root << 2) + 1;
+    root <<= 1;
+    if (remainder >= trial) {
+      remainder -= trial;
+      ++root;
+    }
+  }
+  return root;
 }
 
-inline uint32_t isqrt64(uint64_t n) {
-  if (n < 2ULL) return static_cast<uint32_t>(n);
-  if (n <= UINT32_MAX) return isqrt32(static_cast<uint32_t>(n));
-  uint64_t bit = 1ULL << ((63 - __builtin_clzll(n)) & ~1);
-  uint64_t res = 0;
-  while (bit != 0ULL) {
-    if (n >= res + bit) {
-      n -= res + bit;
-      res = (res >> 1) + bit;
-    } else {
-      res >>= 1;
-    }
-    bit >>= 2;
-  }
-  return static_cast<uint32_t>(res);
+// For the 24-bit sqrtQ8 result, round x*2047/65536 without a 64-bit product.
+// Split 2047 into 2048 - 1 and keep the discarded five bits for rounding.
+constexpr int32_t accelerationQ16(uint32_t x) {
+  const int32_t correction = int32_t((x & 31U) << 11) + 32768 - int32_t(x);
+  return int32_t(x >> 5) + (correction >> 16);
 }
 }

@@ -34,9 +34,9 @@ The host suite includes operation counters
 around the real protocol implementation, exact short/motion/full retry bytes,
 lazy queue/failure checks, single-poll snapshots, resume-prefix read/buffer
 checks and a station OTA transfer suite. Both client and station exercise the
-maximum 1,310,720-byte slot. The station fixture substitutes JSON, signatures,
-hash primitives, partition/NVS and RTOS operations; real crypto/serializer tests,
-target builds and hardware acceptance remain separate. Allocation/prefetch
+maximum 1,310,720-byte slot. The station fixture uses ArduinoJson and substitutes signatures, hash
+primitives, partition/NVS and RTOS operations. Real crypto tests, target
+builds and hardware acceptance remain separate. Allocation/prefetch
 failure falls back to direct reads, and incorrect signatures/digests are rejected.
 
 The registry's optional `--benchmark` also reports nine batches of 20,000

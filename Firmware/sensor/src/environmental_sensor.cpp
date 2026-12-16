@@ -1,10 +1,9 @@
 #include "environmental_sensor.h"
 
 #include <Wire.h>
-#include <memory>
-#include <new>
 
 #include "hardware_profile.h"
+#include "i2c_bytes.h"
 #include "lil_protocol.h"
 #include <sensor_log.h>
 #include "measurement_budget.h"
@@ -13,6 +12,20 @@
 namespace sensor {
 
 namespace {
+EnvironmentalReading emptyReading(lil::protocol::EnvironmentalSensorType type, bool valid) {
+  EnvironmentalReading reading{};
+  reading.sensorType = type;
+  reading.valid = valid;
+  return reading;
+}
+
+struct MeasurementWindow {
+  MeasurementWindow() { beginMeasurementBudget(); }
+  ~MeasurementWindow() { endMeasurementBudget(); }
+  MeasurementWindow(const MeasurementWindow&) = delete;
+  MeasurementWindow& operator=(const MeasurementWindow&) = delete;
+};
+
 constexpr uint32_t kSensorPowerUpMs = 12;
 // CCS811 datasheet DS000459 specifies t_START <= 20 ms after power-on reset;
 // allow 100 ms for breakout RC reset circuits and LDO settling before I2C access.
@@ -26,6 +39,18 @@ constexpr uint8_t kBme280ChipId = 0x60;
 constexpr uint8_t kBme680ChipId = 0x61;
 constexpr uint8_t kBme688VariantId = 0x01;
 constexpr uint8_t kAddresses[] = {0x76, 0x77};
+bool probeImu(uint8_t& detectedAddress) {
+  for (uint8_t address : {uint8_t(0x6A), uint8_t(0x6B)}) {
+    if (measurementBudgetExpired()) break;
+    uint8_t id;
+    if (readRegister8<Wire>(address, 0x0F, &id, 1) && id == 0x6C) {
+      detectedAddress = address;
+      return true;
+    }
+  }
+  return false;
+}
+
 void releaseI2cPins() {
   // Wire.end() alone does not guarantee that internal pull-ups are disabled.
   pinMode(static_cast<uint8_t>(kHardware.sdaPin), INPUT);
@@ -36,14 +61,14 @@ void releaseI2cPins() {
 bool EnvironmentalSensor::begin(
     PowerController& power,
     lil::protocol::EnvironmentalSensorType requestedType,
-    float temperatureOffsetC) {
+    float temperatureOffsetC, StartMode mode) {
+  startMode_ = mode;
   const bool restartingActiveSensor = initialized_;
   if (power_ != nullptr) end();
   power_ = &power;
   requestedType_ = requestedType;
   detectedType_ = lil::protocol::EnvironmentalSensorType::kAutoDetect;
   initialized_ = false;
-  typeMismatch_ = false;
   recoveryUsed_ = false;
   beginMeasurementBudget();
   // Release the previous bus/driver before a live type change. Normal BME
@@ -63,9 +88,8 @@ bool EnvironmentalSensor::begin(
   SENSOR_LOG_PRINTLN("Attempt 1: initial rail power-up and probe");
   initialized_ = startBusAndSensor(requestedType, temperatureOffsetC);
   if (!initialized_ && !measurementBudgetExpired()) {
-    pushLowPowerWaitInhibit();
+    AwakeGuard awake;
     initialized_ = restartSensor(requestedType, temperatureOffsetC);
-    popLowPowerWaitInhibit();
   }
   if (!initialized_) {
     SENSOR_LOG_PRINTLN(
@@ -115,32 +139,32 @@ bool EnvironmentalSensor::restartSensor(
     return false;
   }
   detectedType_ = lil::protocol::EnvironmentalSensorType::kAutoDetect;
-  typeMismatch_ = false;
   return startBusAndSensor(type, temperatureOffsetC);
 }
 
 EnvironmentalReading EnvironmentalSensor::readForReport(float temperatureOffsetC) {
   const auto type = detectedType_;
-  const auto first = read();
+  auto result = read();
   SENSOR_LOG_PRINTF("Report read: initialized=%d valid=%d retryAlreadyUsed=%d budgetExpired=%d\n",
-           int(initialized_), int(first.valid), int(recoveryUsed_), int(measurementBudgetExpired()));
-  if (first.valid || !initialized_ || recoveryUsed_ || measurementBudgetExpired() ||
+           int(initialized_), int(result.valid), int(recoveryUsed_), int(measurementBudgetExpired()));
+  if (result.valid || !initialized_ || recoveryUsed_ || measurementBudgetExpired() ||
       (type == lil::protocol::EnvironmentalSensorType::kCcs811 &&
-       first.extended.airQuality.errorId == 0x08U) ||
+       result.extended.airQuality.errorId == 0x08U) ||
       (type != lil::protocol::EnvironmentalSensorType::kBme280 &&
        type != lil::protocol::EnvironmentalSensorType::kBmp280 &&
        type != lil::protocol::EnvironmentalSensorType::kBme680 &&
        type != lil::protocol::EnvironmentalSensorType::kBme688 &&
-       !lil::protocol::hasExtendedPayload(type))) return first;
+       !lil::protocol::hasExtendedPayload(type))) return result;
 
   // A successful chip ID and configuration do not guarantee a valid conversion.
   // Re-read calibration and acquire a fresh sample within the original deadline.
-  pushLowPowerWaitInhibit();
-  initialized_ = restartSensor(type, temperatureOffsetC);
-  const auto result = initialized_ ? read() : first;
-  SENSOR_LOG_PRINTF("Attempt 2: initialized=%d freshValid=%d reusedFirst=%d\n",
-           int(initialized_), int(initialized_ && result.valid), int(!initialized_));
-  popLowPowerWaitInhibit();
+  {
+    AwakeGuard awake;
+    initialized_ = restartSensor(type, temperatureOffsetC);
+    if (initialized_) result = read();
+    SENSOR_LOG_PRINTF("Attempt 2: initialized=%d freshValid=%d reusedFirst=%d\n",
+             int(initialized_), int(initialized_ && result.valid), int(!initialized_));
+  }
   if (!initialized_) {
     detectedType_ = type;
     end();
@@ -150,57 +174,43 @@ EnvironmentalReading EnvironmentalSensor::readForReport(float temperatureOffsetC
 
 lil::protocol::EnvironmentalSensorType EnvironmentalSensor::probeSensorType(
     uint8_t& detectedAddress) const {
+  using Type = lil::protocol::EnvironmentalSensorType;
+  const Type requested = requestedType_;
   detectedAddress = 0;
-  if ((requestedType_ == lil::protocol::EnvironmentalSensorType::kTmp117 || requestedType_ == lil::protocol::EnvironmentalSensorType::kMax30102) && PrecisionSensors::probe(requestedType_, detectedAddress)) return requestedType_;
-  if (lil::protocol::hasExtendedPayload(requestedType_) &&
-      ExtendedSensors::probe(requestedType_, detectedAddress)) {
-    return requestedType_;
+  if ((requested == Type::kTmp117 || requested == Type::kMax30102) &&
+      PrecisionSensors::probe(requested, detectedAddress)) return requested;
+  if (lil::protocol::hasExtendedPayload(requested) &&
+      ExtendedSensors::probe(requested, detectedAddress)) {
+    return requested;
   }
   // Prefer an explicitly selected IMU; otherwise preserve Bosch-first auto detection.
-  if (requestedType_ == lil::protocol::EnvironmentalSensorType::kLsm6dsox) {
-    for (uint8_t address : {uint8_t(0x6A), uint8_t(0x6B)}) {
-      Wire.beginTransmission(address); Wire.write(0x0F);
-      if (Wire.endTransmission(false) == 0 && Wire.requestFrom(address, uint8_t(1)) == 1 && Wire.read() == 0x6C) {
-        detectedAddress = address; return lil::protocol::EnvironmentalSensorType::kLsm6dsox;
-      }
-    }
-  }
-  auto firstBoschType = lil::protocol::EnvironmentalSensorType::kAutoDetect;
+  if (requested == Type::kLsm6dsox && probeImu(detectedAddress)) return requested;
+  auto firstBoschType = Type::kAutoDetect;
   uint8_t firstBoschAddress = 0;
   for (const uint8_t address : kAddresses) {
-    if (measurementBudgetExpired()) return lil::protocol::EnvironmentalSensorType::kAutoDetect;
-    Wire.beginTransmission(address);
-    Wire.write(kChipIdRegister);
-    const uint8_t error = Wire.endTransmission(false);
-    if (error != 0) {
-      SENSOR_LOG_PRINTF("[I2C] Bosch probe failed: address=0x%02X error=%u\n", address, error);
+    if (measurementBudgetExpired()) return Type::kAutoDetect;
+    uint8_t chipId;
+    if (!readRegister8<Wire>(address, kChipIdRegister, &chipId, 1)) {
+      SENSOR_LOG_PRINTF("[I2C] Bosch probe failed: address=0x%02X\n", address);
       continue;
     }
-    if (Wire.requestFrom(address, static_cast<uint8_t>(1)) != 1) {
-      SENSOR_LOG_PRINTF("[I2C] Bosch chip ID read incomplete: address=0x%02X\n", address);
-      continue;
-    }
-    const uint8_t chipId = Wire.read();
     SENSOR_LOG_PRINTF("[I2C] Bosch probe: address=0x%02X chip_id=0x%02X\n", address, chipId);
-    auto type = lil::protocol::EnvironmentalSensorType::kAutoDetect;
+    auto type = Type::kAutoDetect;
     if (chipId == kBme680ChipId) {
-      Wire.beginTransmission(address);
-      Wire.write(kBme68xVariantRegister);
-      if (Wire.endTransmission(false) != 0 ||
-          Wire.requestFrom(address, static_cast<uint8_t>(1)) != 1) continue;
-      const int variant = Wire.read();
+      uint8_t variant;
+      if (!readRegister8<Wire>(address, kBme68xVariantRegister, &variant, 1)) continue;
       if (variant != 0 && variant != kBme688VariantId) continue;
       type = (variant == kBme688VariantId)
-                 ? lil::protocol::EnvironmentalSensorType::kBme688
-                 : lil::protocol::EnvironmentalSensorType::kBme680;
+                 ? Type::kBme688
+                 : Type::kBme680;
     } else if (chipId == kBme280ChipId) {
-      type = lil::protocol::EnvironmentalSensorType::kBme280;
+      type = Type::kBme280;
     } else if (chipId == kBmp280ChipId) {
-      type = lil::protocol::EnvironmentalSensorType::kBmp280;
+      type = Type::kBmp280;
     }
-    if (type == lil::protocol::EnvironmentalSensorType::kAutoDetect) continue;
-    if (requestedType_ == lil::protocol::EnvironmentalSensorType::kAutoDetect ||
-        requestedType_ == type) {
+    if (type == Type::kAutoDetect) continue;
+    if (requested == Type::kAutoDetect ||
+        requested == type) {
       detectedAddress = address;
       return type;
     }
@@ -215,31 +225,26 @@ lil::protocol::EnvironmentalSensorType EnvironmentalSensor::probeSensorType(
     detectedAddress = firstBoschAddress;
     return firstBoschType;
   }
-  for (uint8_t address : {uint8_t(0x6A), uint8_t(0x6B)}) {
-    if (requestedType_ == lil::protocol::EnvironmentalSensorType::kLsm6dsox) break;
-    if (measurementBudgetExpired()) return lil::protocol::EnvironmentalSensorType::kAutoDetect;
-    Wire.beginTransmission(address); Wire.write(0x0F);
-    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(address, uint8_t(1)) == 1 && Wire.read() == 0x6C) {
-      detectedAddress = address; return lil::protocol::EnvironmentalSensorType::kLsm6dsox;
-    }
-  }
-  for (auto type : {lil::protocol::EnvironmentalSensorType::kTmp117, lil::protocol::EnvironmentalSensorType::kMax30102}) {
-    if (requestedType_ == type) continue;
-    if (measurementBudgetExpired()) return lil::protocol::EnvironmentalSensorType::kAutoDetect;
+  if (requested != Type::kLsm6dsox && probeImu(detectedAddress)) return Type::kLsm6dsox;
+  for (auto type : {Type::kTmp117, Type::kMax30102}) {
+    if (requested == type) continue;
+    if (measurementBudgetExpired()) return Type::kAutoDetect;
     if (PrecisionSensors::probe(type, detectedAddress)) return type;
   }
-  for (auto type : {lil::protocol::EnvironmentalSensorType::kAs7341,
-                    lil::protocol::EnvironmentalSensorType::kVl53l1x,
-                    lil::protocol::EnvironmentalSensorType::kCcs811}) {
-    if (requestedType_ == type) continue;
-    if (measurementBudgetExpired()) return lil::protocol::EnvironmentalSensorType::kAutoDetect;
-    if (type == lil::protocol::EnvironmentalSensorType::kCcs811 &&
-        requestedType_ == lil::protocol::EnvironmentalSensorType::kAutoDetect) {
+  for (auto type : {Type::kAs7341,
+                    Type::kVl53l1x,
+                    Type::kCcs811}) {
+    if (requested == type) continue;
+    if (measurementBudgetExpired()) return Type::kAutoDetect;
+    if (type == Type::kCcs811 &&
+        requested == Type::kAutoDetect &&
+        !recoveryUsed_) {
+      // Recovery has already waited 200 ms with the rail on.
       measurementWaitUs((kCcs811PowerUpMs - kSensorPowerUpMs) * 1000UL);
     }
     if (ExtendedSensors::probe(type, detectedAddress)) return type;
   }
-  return lil::protocol::EnvironmentalSensorType::kAutoDetect;
+  return Type::kAutoDetect;
 }
 
 bool EnvironmentalSensor::startDetectedSensor(
@@ -254,8 +259,16 @@ bool EnvironmentalSensor::startDetectedSensor(
   if (requestedType != lil::protocol::EnvironmentalSensorType::kAutoDetect &&
       requestedType != detected) {
     detectedType_ = detected;
-    typeMismatch_ = true;
     return false;
+  }
+  // Only identify live devices here. The acquisition owner configures the
+  // hardware at the first window (SW2 only for the optical sensor).
+  if ((startMode_ == StartMode::PairedWake && lil::protocol::isLiveSensor(detected)) ||
+      (startMode_ == StartMode::Discovery &&
+       detected == lil::protocol::EnvironmentalSensorType::kMax30102)) {
+    driver_.emplace<std::monostate>();
+    detectedType_ = detected;
+    return true;
   }
   return beginType(detected, address, temperatureOffsetC);
 }
@@ -305,31 +318,19 @@ bool EnvironmentalSensor::beginType(
 bool EnvironmentalSensor::setCcs811Interval(uint32_t reportSeconds) {
   auto* ext = std::get_if<ExtendedSensors>(&driver_);
   if (!initialized_ || !ext) return false;
-  beginMeasurementBudget();
-  const bool configured = ext->setCcs811Interval(reportSeconds);
-  endMeasurementBudget();
-  return configured;
+  MeasurementWindow window;
+  return ext->setCcs811Interval(reportSeconds);
 }
 
 EnvironmentalReading EnvironmentalSensor::readContinuous() {
   if (!initialized_) {
-    EnvironmentalReading failed{};
-    failed.sensorType = detectedType_ == lil::protocol::EnvironmentalSensorType::kAutoDetect
+    return emptyReading(detectedType_ == lil::protocol::EnvironmentalSensorType::kAutoDetect
                             ? requestedType_
-                            : detectedType_;
-    return failed;
+                            : detectedType_,
+                        false);
   }
-  beginMeasurementBudget();
-  EnvironmentalReading result{};
-  if (lil::protocol::hasExtendedPayload(detectedType_)) {
-    if (auto* ext = std::get_if<ExtendedSensors>(&driver_)) {
-      result = ext->readContinuous();
-    }
-  } else {
-    result = read();
-  }
-  endMeasurementBudget();
-  return result;
+  MeasurementWindow window;
+  return read();
 }
 
 EnvironmentalReading EnvironmentalSensor::read(bool pollFirst) {
@@ -345,15 +346,12 @@ EnvironmentalReading EnvironmentalSensor::read(bool pollFirst) {
     }
   }
   if (requestedType_ == lil::protocol::EnvironmentalSensorType::kDisabled) {
-    EnvironmentalReading disabled{};
-    disabled.valid = true;
-    disabled.sensorType = lil::protocol::EnvironmentalSensorType::kDisabled;
-    return disabled;
+    return emptyReading(requestedType_, true);
   }
   if (!initialized_ || measurementBudgetExpired()) {
-    EnvironmentalReading failed{};
-    failed.sensorType = detectedType_ == lil::protocol::EnvironmentalSensorType::kAutoDetect ? requestedType_ : detectedType_;
-    return failed;
+    const auto type = detectedType_ == lil::protocol::EnvironmentalSensorType::kAutoDetect
+                          ? requestedType_ : detectedType_;
+    return emptyReading(type, false);
   }
   if (lil::protocol::isBoschGasSensor(detectedType_)) {
     if (auto* bme = std::get_if<Bme680Driver>(&driver_)) return bme->read();
@@ -366,11 +364,11 @@ EnvironmentalReading EnvironmentalSensor::read(bool pollFirst) {
 }
 
 void EnvironmentalSensor::end() {
+  if (!power_) return;
   Wire.end();
   releaseI2cPins();
-  if (power_ != nullptr) {
-    power_->sensorPower(false);
-  }
+  power_->sensorPower(false);
+  power_ = nullptr;
   initialized_ = false;
   endMeasurementBudget();
 }
@@ -379,12 +377,7 @@ void EnvironmentalSensor::prepareForDeepSleep(
     uint32_t seconds, lil::protocol::EnvironmentalSensorType activeType) {
   if (lil::protocol::isBoschGasSensor(detectedType_) ||
       lil::protocol::isBoschGasSensor(activeType)) {
-    if (auto* bme = std::get_if<Bme680Driver>(&driver_)) {
-      bme->prepareForDeepSleep(seconds);
-    } else if (std::unique_ptr<Bme680Driver> temporary{
-                   new (std::nothrow) Bme680Driver()}) {
-      temporary->prepareForDeepSleep(seconds);
-    }
+    Bme680Driver::prepareForDeepSleep(seconds, std::get_if<Bme680Driver>(&driver_));
   }
 }
 
@@ -401,16 +394,13 @@ bool EnvironmentalSensor::clearIaqState(bool resetRunningCcs811) {
   if (resetRunningCcs811 && initialized_ &&
       detectedType_ == lil::protocol::EnvironmentalSensorType::kCcs811) {
     auto* ext = std::get_if<ExtendedSensors>(&driver_);
-    beginMeasurementBudget();
-    const bool reset = ext && ext->resetCcs811();
-    endMeasurementBudget();
-    if (!reset) return false;
+    MeasurementWindow window;
+    if (!ext || !ext->resetCcs811()) return false;
   }
   if (auto* bme = std::get_if<Bme680Driver>(&driver_)) {
     return bme->clearPersistentState();
   }
-  std::unique_ptr<Bme680Driver> temporary(new (std::nothrow) Bme680Driver());
-  return temporary && temporary->clearPersistentState();
+  return Bme680Driver::clearInactiveState();
 }
 
 lil::protocol::EnvironmentalSensorType EnvironmentalSensor::detectedType()

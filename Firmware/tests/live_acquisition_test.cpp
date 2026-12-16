@@ -131,10 +131,12 @@ int main() {
       captures[2].recording && !captures[3].recording);
   // Each failed normal window reports one current gap, without silently
   // retaining stale readings or using the manual fast retry cadence.
-  for (bool startupFault : {false,true}) {
+  for (int fault = 0; fault < 3; ++fault) {
     testMillis = 5000; testButtonLow = false; captures.clear(); steer = {};
     sensor::EnvironmentalSensor faulty; sensor::LiveAcquisition faultAcquisition;
-    faulty.beginFails = startupFault; faulty.readingFails = !startupFault;
+    faulty.beginFails = fault == 0;
+    faulty.readingFails = fault == 1;
+    faulty.pollFails = fault == 2;
     assert(faultAcquisition.begin(faulty,power,Type::kTmp117,0)); faultAcquisition.normal(10);
     run(faultAcquisition,25400);
     assert(captures.size() == 3 && faulty.starts.size() == 3 && !faulty.powered);
@@ -160,6 +162,12 @@ int main() {
   };
   run(cancelledAcquisition,400);
   assert(captures.empty() && cancelled.starts.size() == 1 && !cancelled.powered);
+  // A cancelled startup that also failed must not enqueue a stale gap.
+  testMillis = 100;
+  cancelled.beginFails = true;
+  cancelledAcquisition.normal(1);
+  run(cancelledAcquisition, 400);
+  assert(captures.empty() && cancelled.starts.size() == 2 && !cancelled.powered);
   // MAX30102 is explicitly manual. An idle node cannot accumulate eight
   // seconds of pulse data, and a configured interval must not start its LEDs.
   testMillis = 100; testButtonLow = false; captures.clear(); steer = {};

@@ -25,6 +25,17 @@ constexpr uint32_t kSessionMs = 10UL * 60UL * 1000UL;
 constexpr uint32_t kCheckpointBytes = 16384;
 bool pendingBoot = false;
 esp_timer_handle_t bootTimer = nullptr;
+bool confirmTrialBoot(uint32_t attempted) {
+  if (attempted != lil::ota::kRelease || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK)
+    return false;
+  pendingBoot = false;
+  if (bootTimer) {
+    esp_timer_stop(bootTimer);
+    esp_timer_delete(bootTimer);
+    bootTimer = nullptr;
+  }
+  return true;
+}
 struct Checkpoint {
   uint32_t magic = 0;
   uint32_t offset = 0;
@@ -33,14 +44,42 @@ struct Checkpoint {
   uint32_t crc = 0;
 };
 constexpr uint32_t kCheckpointMagic = 0x3150434f;
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
 bool saveCheckpoint(Preferences& p, Checkpoint& c, mbedtls_sha256_context& hash) {
   mbedtls_sha256_context copy;
   mbedtls_sha256_init(&copy);
   mbedtls_sha256_clone(&copy, &hash);
   const bool ok = mbedtls_sha256_finish(&copy, c.prefixHash) == 0;
   mbedtls_sha256_free(&copy);
+  if (!ok) return false;
   c.crc = lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&c), offsetof(Checkpoint, crc));
-  return ok && p.putBytes("checkpoint", &c, sizeof(c)) == sizeof(c);
+  return p.putBytes("checkpoint", &c, sizeof(c)) == sizeof(c);
+}
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+bool verifyResumePrefix(const esp_partition_t* target, uint32_t prefixBytes,
+                        const uint8_t expectedHash[32], uint8_t* sectorBuffer,
+                        mbedtls_sha256_context& hash) {
+  for (uint32_t offset = 0; offset < prefixBytes;) {
+    const size_t size = min(size_t(lil::ota::kSectorSize), static_cast<size_t>(prefixBytes - offset));
+    if (esp_partition_read(target, offset, sectorBuffer, size) != ESP_OK ||
+        mbedtls_sha256_update(&hash, sectorBuffer, size) != 0) {
+      return false;
+    }
+    offset += size;
+    delay(1);
+  }
+  mbedtls_sha256_context copy;
+  mbedtls_sha256_init(&copy);
+  mbedtls_sha256_clone(&copy, &hash);
+  uint8_t digest[32];
+  const bool matched =
+      mbedtls_sha256_finish(&copy, digest) == 0 && memcmp(digest, expectedHash, 32) == 0;
+  mbedtls_sha256_free(&copy);
+  return matched;
 }
 }
 void beginOtaBootGuard() {
@@ -65,12 +104,7 @@ bool otaBootPending() { return pendingBoot; }
 bool confirmOtaBootAfterContact() {
   if (!pendingBoot) return true;
   Preferences prefs;
-  if (!prefs.begin("ota_sensor", false) || prefs.getUInt("attempted", 0) != lil::ota::kRelease)
-    return false;
-  if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return false;
-  pendingBoot = false;
-  if (bootTimer) { esp_timer_stop(bootTimer); esp_timer_delete(bootTimer); bootTimer = nullptr; }
-  return true;
+  return prefs.begin("ota_sensor", true) && confirmTrialBoot(prefs.getUInt("attempted", 0));
 }
 void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
               AdcReader& adc, BatteryReading& battery) {
@@ -82,20 +116,19 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
   if (!prefs.begin("ota_sensor", false)) return;
   const uint32_t attempted = prefs.getUInt("attempted", 0);
   State bootState = attempted && attempted != kRelease ? State::RolledBack : State::Success;
-  if (pendingBoot) {
-    if (attempted != kRelease) return;
-    if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return;
-    pendingBoot = false;
-    if (bootTimer) { esp_timer_stop(bootTimer); esp_timer_delete(bootTimer); bootTimer = nullptr; }
-  }
+  if (pendingBoot && !confirmTrialBoot(attempted)) return;
+  // Never start a pull on a stale channel after a failed link transition.
+  if (!radio.configureLink(config.wifiChannel, config.txPowerQuarterDbm)) return;
   struct OtaPackets {
-    Packet q{};
-    Packet r{};
+    Packet q;
+    Packet r;
+    Manifest manifest;
   };
-  std::unique_ptr<OtaPackets> packets(new (std::nothrow) OtaPackets{});
+  std::unique_ptr<OtaPackets> packets(new (std::nothrow) OtaPackets);
   if (!packets) return;
   Packet& q = packets->q;
   Packet& r = packets->r;
+  Manifest& manifest = packets->manifest;
   auto nextNonce = []() -> uint32_t {
     const uint32_t value = esp_random();
     return value == 0 ? 1U : value;
@@ -131,7 +164,7 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
       kCompactReadPayloadSize : sizeof(Payload);
   const bool useLargeBlocks = (r.payload.offset & kOfferLargeBlock) != 0 &&
                               (r.payload.offset & kOfferCompactRead) != 0;
-  Manifest manifest{}; memcpy(&manifest, r.payload.data, sizeof(manifest));
+  memcpy(&manifest, r.payload.data, sizeof(manifest));
   const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
   // Reject structurally invalid, mismatched, older, unallocated or low-battery
   // offers before spending CPU/energy on ECDSA-P256 signature verification.
@@ -141,7 +174,7 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
   }
   if (manifest.release <= kRelease) { status(State::Rejected, 0, Failure::NotNewer); return; }
   if (!target || target->size < manifest.imageSize ||
-      ESP.getFlashChipSize() < target->address + target->size) {
+      uint64_t(target->address) + target->size > ESP.getFlashChipSize()) {
     status(State::Rejected, 0, Failure::SlotUnavailable); return;
   }
   if (!battery.valid || battery.millivolts < minimumUpdateMv) { status(State::LowBattery, 0, Failure::LowBattery); return; }
@@ -161,23 +194,23 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
   }
   Checkpoint& checkpoint = scratch->checkpoint;
   mbedtls_sha256_context& hash = scratch->hash;
-  if (prefs.getBytesLength("checkpoint") == sizeof(checkpoint)) prefs.getBytes("checkpoint", &checkpoint, sizeof(checkpoint));
-  bool resume = checkpoint.magic == kCheckpointMagic &&
+  bool resume = prefs.getBytes("checkpoint", &checkpoint, sizeof(checkpoint)) == sizeof(checkpoint) &&
+    checkpoint.magic == kCheckpointMagic &&
     checkpoint.crc == lil::protocol::crc32(reinterpret_cast<const uint8_t*>(&checkpoint), offsetof(Checkpoint, crc)) &&
     !memcmp(&checkpoint.manifest, &manifest, sizeof(manifest)) &&
     checkpoint.offset < manifest.imageSize && checkpoint.offset % kCheckpointBytes == 0;
-  mbedtls_sha256_init(&hash); mbedtls_sha256_starts(&hash, 0);
+  mbedtls_sha256_init(&hash);
+  auto startHash = [&]() {
+    if (mbedtls_sha256_starts(&hash, 0) == 0) return true;
+    mbedtls_sha256_free(&hash);
+    status(State::Paused, 0, Failure::FlashBegin);
+    return false;
+  };
+  if (!startHash()) return;
   if (resume) {
-    for (uint32_t offset = 0; offset < checkpoint.offset;) {
-      const size_t size = min(size_t(kSectorSize), static_cast<size_t>(checkpoint.offset - offset));
-      if (esp_partition_read(target, offset, writeBuffer.get(), size) != ESP_OK ||
-          mbedtls_sha256_update(&hash, writeBuffer.get(), size) != 0) { resume = false; break; }
-      offset += size; delay(1);
-    }
-    mbedtls_sha256_context copy; mbedtls_sha256_init(&copy); mbedtls_sha256_clone(&copy, &hash);
-    uint8_t digest[32];
-    resume = resume && mbedtls_sha256_finish(&copy, digest) == 0 && !memcmp(digest, checkpoint.prefixHash, 32);
-    mbedtls_sha256_free(&copy);
+    resume = verifyResumePrefix(target, checkpoint.offset, checkpoint.prefixHash,
+                                writeBuffer.get(), hash);
+    if (!resume && !startHash()) return;
   }
   uint32_t buffered = 0;
   esp_ota_handle_t handle = 0;
@@ -187,8 +220,10 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
     error = esp_partition_erase_range(target, checkpoint.offset, end - checkpoint.offset);
     if (error == ESP_OK) error = esp_ota_resume(target, 0, checkpoint.offset, &handle);
   } else {
-    checkpoint = {}; checkpoint.magic = kCheckpointMagic; checkpoint.manifest = manifest;
-    mbedtls_sha256_starts(&hash, 0);
+    // saveCheckpoint fills prefixHash and crc before writing the structure.
+    checkpoint.magic = kCheckpointMagic;
+    checkpoint.offset = 0;
+    checkpoint.manifest = manifest;
 #ifdef OTA_WITH_SEQUENTIAL_WRITES
     error = esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &handle);
 #else
@@ -208,7 +243,7 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
   Failure interruptionFailure = Failure::Transport;
   std::unique_ptr<LargePacket> largeResp;
   if (useLargeBlocks) {
-    largeResp.reset(new (std::nothrow) LargePacket{});
+    largeResp.reset(new (std::nothrow) LargePacket);
   }
   uint32_t blockSize = largeResp ? static_cast<uint32_t>(kLargeBlockSize)
                                  : static_cast<uint32_t>(kBlockSize);
@@ -253,8 +288,7 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
         // 192-byte blocks on RF loss so weak links finish in the same wake.
         largeResp.reset();
         blockSize = static_cast<uint32_t>(kBlockSize);
-        q.payload = {};
-        q.payload.op = Op::Read;
+        // The next Read overwrites offset and size. The request data remains zero.
         continue;
       }
     } else {

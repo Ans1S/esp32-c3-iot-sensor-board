@@ -26,9 +26,11 @@ class RecordingStore {
   bool acknowledge(const lil::recording::Record& record);
   void anchor(uint64_t stationEpochMs, uint32_t elapsedAtRequestMs, uint32_t roundTripMs);
   lil::recording::Status status(uint32_t dropped) const;
+  bool pendingSync() const { return state_ != lil::recording::State::Fault && journal_.pending() > 0; }
   bool recording() const { return state_ == lil::recording::State::Recording; }
   bool available() const { return available_; }
  private:
+  uint32_t elapsedMs() const;
   bool markSynced();
   RecordingFlash flash_;
   lil::recording::Journal journal_;

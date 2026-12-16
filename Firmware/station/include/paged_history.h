@@ -6,10 +6,30 @@
 #include "filesystem_guard.h"
 
 namespace station {
-struct HistorySample;
+#pragma pack(push, 1)
+struct alignas(4) HistorySample {
+  uint32_t timestamp = 0;
+  uint16_t capabilities = 0;
+  int16_t temperatureCentiC = 0;
+  uint16_t humidityCentiPercent = 0;
+  uint16_t pressureDeciHpa = 0;
+  uint16_t iaqDeci = 0;
+  uint32_t gasResistanceOhms = 0;
+  uint16_t batteryMillivolts = 0;
+  uint8_t iaqAccuracy = 0;
+  uint8_t sensorType = 0;
+  uint8_t pcbVersion = 0;
+  int16_t accelerationMilliG[3]{};
+  int16_t angularRateDeciDps[3]{};
+  uint16_t peakAccelerationMilliG = 0;
+  uint16_t peakAngularRateDeciDps = 0;
+  uint8_t motionOverrun = 0;
+};
+#pragma pack(pop)
+
 struct NormalHistoryPoint {
   uint32_t timestamp = 0;
-  lil::protocol::TelemetryPayload telemetry{};
+  alignas(4) lil::protocol::TelemetryPayload telemetry{};
 };
 struct NormalHistoryInfo {
   uint32_t revision = 0, points = 0, durablePoints = 0, pendingPoints = 0;
@@ -40,6 +60,7 @@ class PagedHistory {
   bool reserveForArchive();
   bool clear(const uint8_t mac[6]);
   NormalHistoryInfo info(const uint8_t mac[6]);
+  // Only the returned prefix is valid. An unused slot may hold a filtered row.
   size_t read(const uint8_t mac[6], uint32_t after, uint32_t until,
               uint32_t oldest, NormalHistoryPoint* output, size_t capacity,
               bool& stale, bool& readError);
@@ -64,8 +85,9 @@ class PagedHistory {
   size_t quotaPages();
   size_t pagesFor(const uint8_t mac[6]) const;
   size_t largestHistoryVictim(size_t excludeIndex = kMaxPages) const;
+  bool removePageFile(const Page& page);
   bool erasePage(size_t index);
-  bool makeSpace(const uint8_t mac[6], bool newPage);
+  bool makeSpace(const uint8_t mac[6]);
   size_t cachedFreeBytes();
   bool flushNode(Node& node);
   static void includeDurable(Node& node, const Page& page, size_t points);

@@ -10,6 +10,7 @@
 #include <chrono>
 #include <deque>
 #include "sensor_registry.h"
+#include "identity_text.h"
 #include "normal_history_policy.h"
 #include "esp_heap_caps.h"
 int64_t testTimeUs = 100000;
@@ -19,6 +20,8 @@ namespace {
 std::function<void()> storageHook;
 unsigned writes = 0;
 unsigned failConfigSaves = 0;
+unsigned identityWrites = 0;
+bool failIdentitySave = false;
 bool failHistoryDelete = false;
 std::vector<uint8_t> histories[station::kMaxSensors];
 std::vector<uint8_t> latestBlobs[station::kMaxSensors];
@@ -32,7 +35,10 @@ bool ConfigStore::loadSensorIdentities(SensorIdentity* out, size_t count) {
   memcpy(out, identities, count * sizeof(SensorIdentity)); return true;
 }
 bool ConfigStore::saveSensorIdentities(const SensorIdentity* in, size_t count) {
-  onStorage(); memcpy(identities, in, count * sizeof(SensorIdentity)); return true;
+  onStorage();
+  ++identityWrites;
+  if (failIdentitySave) return false;
+  memcpy(identities, in, count * sizeof(SensorIdentity)); return true;
 }
 bool ConfigStore::loadSensorConfigs(SensorConfig* out, size_t count) {
   for (size_t i = 0; i < count; ++i) out[i] = saved[i];
@@ -72,10 +78,11 @@ bool ConfigStore::deleteHistory(size_t index) {
   onStorage(); if (failHistoryDelete) return false;
   histories[index].clear(); return true;
 }
-bool ConfigStore::loadLatestTelemetry(size_t index, void* out, size_t length) {
-  if (latestBlobs[index].size() != length) return false;
+size_t ConfigStore::readLatestTelemetry(size_t index, uint8_t* out, size_t capacity) {
+  const size_t length = latestBlobs[index].size();
+  if (!length || length > capacity) return 0;
   memcpy(out, latestBlobs[index].data(), length);
-  return true;
+  return length;
 }
 bool ConfigStore::saveLatestTelemetry(size_t index, const void* data, size_t length) {
   onStorage();
@@ -204,6 +211,9 @@ int main(int argc, char** argv) {
   {
     uint8_t parsed[6] = {9,9,9,9,9,9};
     assert(station::SensorRegistry::parseMac("a:BC:03:04:05:ff", parsed));
+    char formatted[18];
+    station::formatMacText(parsed, formatted);
+    assert(!strcmp(formatted, "0A:BC:03:04:05:FF"));
     assert(parsed[0] == 10 && parsed[1] == 188 && parsed[5] == 255);
     const uint8_t unchanged[6] = {10,188,3,4,5,255};
     for (const char* invalid : {"FFFFFFFFFFFFFFFFFFFFFFFF:02:03:04:05:06",
@@ -247,6 +257,8 @@ int main(int argc, char** argv) {
   assert(!duplicate && writes == 0 && testAllocations == 0);
   const uint32_t initialGeneration = generation;
   station::DiscoveryView discovery[station::kMaxSensors]{};
+  assert(registry.discoveryViews(nullptr, 1) == 0);
+  assert(registry.discoveryViews(discovery, 0) == 0);
   assert(registry.discoveryViews(discovery,station::kMaxSensors) == 1 && !discovery[0].confirmed);
   assert(!(response.pendingFlags & lil::protocol::kEnrollmentActive));
   registry.openEnrollmentWindow();
@@ -254,6 +266,27 @@ int main(int argc, char** argv) {
   testTimeUs += 359999999;
   assert(registry.registerTelemetry(mac,1,telemetry,-60,response,txPower,duplicate,generation));
   assert(response.pendingFlags & lil::protocol::kEnrollmentActive);
+  assert(registry.contains(mac) && !registry.provisioned(mac));
+  const uint8_t absentMac[6] = {};
+  assert(!registry.contains(absentMac));
+  station::SensorSettingsSnapshot settings;
+  assert(!registry.settingsSnapshot(absentMac, settings));
+  assert(registry.settingsSnapshot(mac, settings));
+  assert(settings.reported == telemetry.sensorType &&
+         settings.appliedRevision == telemetry.appliedConfigRevision &&
+         settings.batteryMillivolts == telemetry.batteryMillivolts &&
+         settings.batteryValid == !(telemetry.flags & lil::protocol::kBatteryReadFailed));
+  station::SetupSensor setup;
+  assert(!registry.unprovisionedSensor(absentMac, setup));
+  assert(registry.unprovisionedSensor(mac, setup));
+  assert(setup.reported == telemetry.sensorType &&
+         setup.temperatureOffsetC == response.temperatureOffsetC &&
+         setup.batteryCalibrationFactor == response.batteryCalibrationFactor);
+  station::HistorySource source{};
+  assert(!registry.historySource(absentMac, source));
+  assert(registry.historySource(mac, source));
+  assert(source.reported == telemetry.sensorType && source.configured == response.environmentalSensorType);
+  assert(!source.batteryProtection);
   assert(registry.findConfig(mac,response) && !(response.pendingFlags & lil::protocol::kEnrollmentActive));
   registry.discoveryViews(discovery,station::kMaxSensors); // Read-only polls cannot prolong the window.
   ++testTimeUs;
@@ -290,6 +323,11 @@ int main(int argc, char** argv) {
   failConfigSaves = 1;
   assert(!registry.updateConfig(mac, "Unsaved name", 30, 123, "key", true, {}, 0xff,
       lil::protocol::EnvironmentalSensorType::kBme680, .5F, 1));
+  failIdentitySave = true;
+  assert(!registry.updateConfig(mac, "Rename failed", 30, 123, "key", true, {}, 0xff,
+      lil::protocol::EnvironmentalSensorType::kBme680, .5F, 1));
+  failIdentitySave = false;
+  assert(!memcmp(&saved[0], &beforeFailedWrite, sizeof(beforeFailedWrite)));
   failConfigSaves = 1; assert(!registry.setThingSpeakChannel(mac, 999, "unsaved-key", 0));
   failConfigSaves = 1; assert(!registry.requestFactoryReset(mac));
   failConfigSaves = 1; assert(!registry.requestIaqCalibrationReset(mac));
@@ -302,6 +340,8 @@ int main(int argc, char** argv) {
   assert(registry.updateConfig(mac, "Test", 30, 0, "", false, {}, 0xff,
              lil::protocol::EnvironmentalSensorType::kBme680, 0.4F, 1.0F));
   assert(registry.historyCapacity(mac) == 900);
+  uint32_t bucketSeconds = 0;
+  assert(registry.history(mac, nullptr, 0, &bucketSeconds) == 0 && bucketSeconds == 30);
   assert(registry.requestIaqCalibrationReset(mac));
   assert(registry.requestFactoryReset(mac));
   station::SensorConfig resetConfig{};
@@ -394,8 +434,10 @@ int main(int argc, char** argv) {
   assert(registry.persistTelemetry(mac, 5, telemetry, -60, generation, recent));
   count = registry.history(mac, samples, 200);
   assert(samples[count - 1].timestamp == recent);
+  const unsigned beforeIntervalChange = identityWrites;
   assert(registry.updateConfig(mac, "Environmental", 60, 0, "", false, {}, 0xff,
              lil::protocol::EnvironmentalSensorType::kBme280, 0, 1));
+  assert(identityWrites == beforeIntervalChange);
   count = registry.history(mac, samples, 200);
   assert(samples[count - 1].timestamp == recent); // Resizing keeps measured times.
   assert(registry.updateConfig(mac, "Motion", 1, 0, "", false, {}, 0xff,
@@ -441,6 +483,18 @@ int main(int argc, char** argv) {
   assert(registry.persistTelemetry(mac, 1000, telemetry, -60, generation, received + 200));
   assert(registry.liveHistory(mac, motionSamples, station::kLiveCapacity) == 0);
   assert(registry.findView(mac, view) && view.runtime.telemetry.capabilities == lil::protocol::kBattery);
+  {
+    uint64_t pending = 1;
+    assert(registry.pendingRecordingSession(mac, pending) && !pending);
+    lil::recording::Status status{};
+    status.session = 0x123456789abcdef0ULL;
+    status.pending = 1;
+    registry.updateRecording(mac, status);
+    assert(registry.pendingRecordingSession(mac, pending) && pending == status.session);
+    status.pending = 0;
+    registry.updateRecording(mac, status);
+    assert(registry.pendingRecordingSession(mac, pending) && !pending);
+  }
   assert(view.runtime.hasPersistedTelemetry && view.runtime.telemetry.batteryMillivolts == 2790);
   telemetry.flags = 0;
   // References are saved by MAC, survive re-pairing/reboots, and reject movement.
@@ -656,6 +710,29 @@ int main(int argc, char** argv) {
   longLived.bootCount = 1;
   assert(longRunning.registerTelemetry(mac, 0x12345678UL, longLived, -60, response, txPower, duplicate, generation));
   assert(!duplicate);
+  // Invalid RSSI interrupts a streak. Emergency recovery needs only one sample.
+  uint32_t radioSequence = 0x12345678UL;
+  auto powerAt = [&](int8_t rssi) {
+    assert(longRunning.registerTelemetry(mac, ++radioSequence, longLived, rssi,
+                                         response, txPower, duplicate, generation));
+    assert(!duplicate);
+    return txPower;
+  };
+  assert(powerAt(-83) == 60);
+  for (int i = 0; i < 7; ++i) assert(powerAt(-54) == 60);
+  assert(powerAt(0) == 60);
+  for (int i = 0; i < 7; ++i) assert(powerAt(-54) == 60);
+  assert(powerAt(-54) == 52);
+  assert(powerAt(-74) == 52);
+  assert(powerAt(-74) == 60);
+  for (uint8_t pcb : {3, 4}) {
+    longLived.pcbVersion = pcb;
+    for (int i = 0; i < 32; ++i) powerAt(-55);
+    assert(powerAt(-56) == (pcb == 4 ? 34 : 44));
+    assert(powerAt(-72) == (pcb == 4 ? 34 : 44));
+    assert(powerAt(-71) == (pcb == 4 ? 34 : 44));
+    assert(powerAt(-82) == (pcb == 4 ? 44 : 52));
+  }
   // Upgrading from 4.4.4-4.4.6 preserves CRC-protected 191-byte /latest-N.bin records.
   {
     struct OldMotionFeedback {
@@ -688,6 +765,40 @@ int main(int argc, char** argv) {
     assert(upgradedView.runtime.telemetry.temperatureC == 23.25F &&
            upgradedView.runtime.telemetry.batteryMillivolts == 3890 &&
            upgradedView.runtime.stationRssi == -64);
+    const auto checkLatest = [&](bool expected) {
+      station::SensorRegistry restored;
+      assert(restored.begin(store, 600));
+      station::SensorView view{};
+      assert(restored.findView(mac, view) && view.runtime.hasPersistedTelemetry == expected);
+      if (expected) {
+        assert(view.runtime.telemetry.temperatureC == 23.25F);
+        assert(view.runtime.stationRssi == -64);
+      }
+    };
+    using namespace lil::protocol;
+    for (size_t length : {sizeof(src), kMotionFeedbackTelemetryPayloadSize,
+                          kTimedTelemetryPayloadSize, kPrecisionTelemetryPayloadSize,
+                          kMotionTelemetryPayloadSize}) {
+      auto& blob = latestBlobs[0];
+      const size_t base = (5 + length + 1 + 3) & ~size_t{3};
+      blob.assign(base, 0);
+      memcpy(blob.data(), raw, 5);
+      memcpy(blob.data() + 5, &src, length);
+      blob[5 + length] = uint8_t(-64);
+      checkLatest(true);
+      if (length >= kTimedTelemetryPayloadSize) {
+        const uint32_t crc = lil::protocol::crc32(blob.data(), base);
+        blob.resize(base + 4);
+        memcpy(blob.data() + base, &crc, 4);
+        checkLatest(true);
+        if (length != kTimedTelemetryPayloadSize) {
+          blob.back() ^= 1;
+          checkLatest(false);
+        }
+      }
+      blob.pop_back();
+      checkLatest(false);
+    }
     latestBlobs[0].clear();
   }
   liveRingRegression(argc == 2 && !strcmp(argv[1], "--benchmark"));

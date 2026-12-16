@@ -24,6 +24,13 @@ struct MotionWithFeedback {
   protocol::MotionFeedback feedback;
 };
 static_assert(sizeof(MotionWithFeedback) == 38);
+// Both packed formats share all motion fields through sampleCount.
+constexpr size_t kMotionPrefix = offsetof(MotionWithFeedback, feedback);
+static_assert(kMotionPrefix == offsetof(protocol::MotionReading, fifoOverrun) &&
+              offsetof(MotionWithFeedback, angularRateDps) == offsetof(protocol::MotionReading, angularRateDps) &&
+              offsetof(MotionWithFeedback, peakAccelerationG) == offsetof(protocol::MotionReading, peakAccelerationG) &&
+              offsetof(MotionWithFeedback, peakAngularRateDps) == offsetof(protocol::MotionReading, peakAngularRateDps) &&
+              offsetof(MotionWithFeedback, sampleCount) == offsetof(protocol::MotionReading, sampleCount));
 // The transmitted / stored length depends on type. Each length ends in CRC32.
 // No quantization: retain the driver's float values and all optical ADC bits.
 struct Record {
@@ -79,19 +86,30 @@ inline uint32_t checksum(const Record& record) {
   if (length) memcpy(&crc, reinterpret_cast<const uint8_t*>(&record) + length - 4, 4);
   return crc;
 }
+// Validate compact flash rows directly without expanding each into a Record.
+inline bool validRecordBytes(const uint8_t* bytes, size_t length) {
+  if (length < 32) return false;
+  const auto type = static_cast<protocol::EnvironmentalSensorType>(bytes[offsetof(Record, type)]);
+  if (size(type) != length) return false;
+  uint64_t session;
+  memcpy(&session, bytes + offsetof(Record, session), sizeof(session));
+  if (!session || (type == protocol::EnvironmentalSensorType::kMax30102 &&
+      bytes[offsetof(Record, values) + offsetof(Optical, count)] > protocol::kOpticalBatchSize))
+    return false;
+  uint32_t stored;
+  memcpy(&stored, bytes + length - sizeof(stored), sizeof(stored));
+  return stored == protocol::crc32(bytes, length - sizeof(stored));
+}
 inline bool valid(const Record& record) {
-  const size_t length = size(record.type);
-  return length && record.session && checksum(record) ==
-      protocol::crc32(reinterpret_cast<const uint8_t*>(&record), length - 4) &&
-      (record.type != protocol::EnvironmentalSensorType::kMax30102 ||
-       record.values.optical.count <= protocol::kOpticalBatchSize);
+  return validRecordBytes(reinterpret_cast<const uint8_t*>(&record), size(record.type));
 }
 inline Record encode(uint64_t session, uint32_t sampleMs,
-                     const protocol::TelemetryPayload& source) {
+                     const protocol::TelemetryPayload& source,
+                     uint16_t capabilityMask = UINT16_MAX) {
   Record record{};
   record.session = session; record.sampleMs = sampleMs;
   record.type = source.sensorType; record.flags = source.live.flags;
-  record.capabilities = source.capabilities;
+  record.capabilities = source.capabilities & capabilityMask;
   if (source.flags & protocol::kSensorReadFailed) {
     record.capabilities &= protocol::kBattery | protocol::kPcbV4PowerGates;
     record.flags |= protocol::kLiveGap;
@@ -103,12 +121,8 @@ inline Record encode(uint64_t session, uint32_t sampleMs,
       // Reuse the three padding bytes and the redundant overflow byte. The
       // overflow indicator moves to a flag; the 64-byte storage budget is unchanged.
       auto& stored = record.values.motionFeedback;
-      memcpy(stored.accelerationG, source.motion.accelerationG, sizeof(stored.accelerationG));
-      memcpy(stored.angularRateDps, source.motion.angularRateDps, sizeof(stored.angularRateDps));
-      stored.peakAccelerationG = source.motion.peakAccelerationG;
-      stored.peakAngularRateDps = source.motion.peakAngularRateDps;
-      stored.sampleCount = source.motion.sampleCount;
-      record.values.motionFeedback.feedback = source.motionFeedback;
+      memcpy(static_cast<void*>(&stored), &source.motion, kMotionPrefix);
+      stored.feedback = source.motionFeedback;
       if (source.motion.fifoOverrun) record.flags |= protocol::kMotionStoredOverrun;
     } else record.values.motion = source.motion;
   }
@@ -136,13 +150,9 @@ inline protocol::TelemetryPayload decode(const Record& record) {
   if (record.type == protocol::EnvironmentalSensorType::kLsm6dsox) {
     if (record.flags & protocol::kMotionFeedbackPresent) {
       const auto& stored = record.values.motionFeedback;
-      memcpy(output.motion.accelerationG, stored.accelerationG, sizeof(stored.accelerationG));
-      memcpy(output.motion.angularRateDps, stored.angularRateDps, sizeof(stored.angularRateDps));
-      output.motion.peakAccelerationG = stored.peakAccelerationG;
-      output.motion.peakAngularRateDps = stored.peakAngularRateDps;
-      output.motion.sampleCount = stored.sampleCount;
+      memcpy(static_cast<void*>(&output.motion), &stored, kMotionPrefix);
       output.motion.fifoOverrun = bool(record.flags & protocol::kMotionStoredOverrun);
-      output.motionFeedback = record.values.motionFeedback.feedback;
+      output.motionFeedback = stored.feedback;
     } else output.motion = record.values.motion;
     output.live.samplePeriodUs = 1000000UL / timing::kImuHz;
   } else if (record.type == protocol::EnvironmentalSensorType::kTmp117)

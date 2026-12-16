@@ -29,7 +29,7 @@ verify a target without writing to a connected device.
 - [Architecture](ARCHITECTURE.md)
 - [Hardware test plan](HARDWARE_TESTPLAN.md)
 
-The current full release is **4.4.11 / 40411**, protocol V5. The
+The current full release is **4.4.16 / 40416**, protocol V5. The
 [release archive](releases/README.md) lists the complete bundle, both signed
 sensor OTA packages and the application-only station image.
 For an installed station, `python Firmware/upload.py station --application-only`
@@ -47,6 +47,7 @@ in the OTA guide before the first build. Never replace an existing signing key.
 - [Station and sensor V3/V4 reliability review](RELIABILITY_REVIEW.md)
 - [Real-time and long-uptime review](REALTIME_REVIEW.md)
 - [Storage performance review](PERFORMANCE_REVIEW.md)
+- [Station and V3/V4 assembly comparison](ASSEMBLY_REVIEW.md)
 - [Mobile usability, long-uptime fixes and storage capacity](RESOURCE_AND_UX_REVIEW.md)
 
 ## Live precision sensors

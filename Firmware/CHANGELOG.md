@@ -1,5 +1,79 @@
 # Firmware change inventory
 
+## 4.4.16 / 40416 — 2026-12-16
+
+- **ESP32-S3 station:** Stream `/api/status` directly through a 2,920-byte
+  zero-DOM chunked writer with RFC-8259 string escaping instead of building
+  and double-traversing an ArduinoJson DOM every second. Remove unreachable
+  legacy HTTP/runtime history paths, unused `bin-v1` route, dead `saveHistory`
+  method, and small-array `std::sort` templates. Switch `sendJsonResult` to
+  `const char*`, outline `WebServer` literal wrappers, deduplicate migration
+  templates and PSRAM allocation guards, eliminate fixed-width runtime
+  divisions, shrink `EspNowGateway::handleTelemetry` stack (816 → 464 B) and
+  `filesystemPartitionErased` stack (1,024 → 256 B), and throttle
+  `esp_wifi_get_channel()` polling in `WifiService::loop()`.
+- **Station dashboard & OTA HTML/JS:** Add signature gating in `renderPending()`
+  to prevent 1 Hz DOM thrashing, use `Map` lookup in `loadFirmwareVersions()`,
+  and guard `#target` / `#nodes` updates on the OTA page so the dropdown never
+  closes underneath an active selection.
+- **ESP32-C3 sensor V3/V4 & shared:** Eliminate 27 soft-FP comparison sites
+  and the sole 64-bit `__udivdi3` via exact IEEE-754 integer-order helpers
+  (`float_bits.h`) and `usToMs(usToMs(...))`. Shrink task stack frames across
+  `setup()` (656 → 384 B), `reportBatteryAndSleep()` (512 → 304 B),
+  `checkOta()` (576 → 288 B), `clearForReset()` (560 → 176 B) and
+  `LiveAcquisition::loop()` (672 → 448 B). Reduce RV32 `fence` sites from
+  99 to 60, wake immediately on late 1,024-byte OTA blocks, scan erased
+  journal words in 32-bit chunks, skip redundant CRC checks on acknowledged
+  old-session slots, and remove dead/duplicate code (`Journal::clear`,
+  `typeMismatch_`, `Ccs811I2cGuard`).
+- Includes all 4.4.12–4.4.15 optimizations below. Preserves ESP-NOW protocol
+  V5, partition layouts, V4 battery protection (2,800 / 2,950 mV), Bosch
+  forced/ULP schedules, SW2 recording semantics and the existing OTA signing
+  identity. See [assembly review](ASSEMBLY_REVIEW.md#release-4416--40416).
+
+## 4.4.15 / 40415 — 2026-12-15 (local build)
+
+- Align local C3 telemetry buffers, select the V5 payload length once per
+  exchange and check for late replies before resending. Preserve pairing,
+  battery protection and the three wire lengths.
+- Reduce sensor FIFO, pulse, compensation and journal work. Check gain
+  readback, failed I2C writes and SHA initialization.
+- Stream station recording and history pages through bounded buffers.
+  Reduce registry copies, retain durable acknowledgements and roll back
+  failed OTA progress writes. Reject embedded NULs in calibration inputs.
+- See the [assembly review](ASSEMBLY_REVIEW.md#local-build-4415) for
+  coverage, measurements and trade-offs.
+
+## 4.4.14 / 40414 — 2026-12-13 (local build)
+
+- Share I2C register transactions across IMU, precision and extended drivers.
+  Reject failed register selection and incomplete one-byte value writes.
+- Register 26 station API routes through one authenticated dispatcher. Retain
+  CSRF checks for mutations and dedicated handling for enrollment and upload.
+- Prefer ESP32-S3-specific disassembly for station ELF metrics. See the
+  [review](ASSEMBLY_REVIEW.md) for measurements and verification limits.
+
+## 4.4.13 / 40413 — 2026-12-13 (local build)
+
+- Use immutable ESP-NOW completion events and direct 1 kHz tick conversion
+  on both sensor boards. Preserve queue sizes, callback fences and deadlines.
+- Format recording timestamps using bounded unsigned differences. Preserve
+  negative relative times and full 32-bit sample times.
+- Remove unused 64-bit decimal helpers. Test large-value formatting and all
+  16-bit ages against a 64-bit reference.
+
+## 4.4.12 / 40412 — 2026-12-13 (local build)
+
+- Defer broadcast peer setup until discovery. Use the existing live failure
+  streak to select the next frame's power and rate. Preserve single-frame
+  live attempts, trial boot validation and V5 packet formats.
+- Wait for previous OTA sends before changing radio parameters. Retry one
+  driver memory rejection after 5 ms. Avoid boosting power for a late reply.
+- Defer station peer pruning until the driver table fills. Reset RSSI
+  streaks on invalid readings. Preserve V3 and V4 power limits.
+- See [assembly review](ASSEMBLY_REVIEW.md) for sensor processing, storage,
+  history and serialization changes, build comparisons and test limits.
+
 ## 4.4.11 / 40411 — 2026-11-28
 
 - Improve station and sensor onboarding, including bounded assisted discovery,

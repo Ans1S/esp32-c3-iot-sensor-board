@@ -22,10 +22,9 @@ struct CloudUploadJob {
   uint8_t mac[6]{};
   uint32_t channelId = 0;
   char writeKey[33]{};
-  int8_t stationRssi = 0;
   uint32_t sequence = 0;
+  alignas(4) lil::protocol::TelemetryPayload telemetry{};
   ThingSpeakFieldMapping fields{};
-  lil::protocol::TelemetryPayload telemetry{};
 };
 
 class ThingSpeakService {
@@ -33,10 +32,10 @@ class ThingSpeakService {
   bool begin(SensorRegistry& registry);
   bool queue(const SensorConfig& config,
              const lil::protocol::TelemetryPayload& telemetry,
-             int8_t stationRssi, uint32_t sequence, uint32_t receivedAt,
+             uint32_t sequence, uint32_t receivedAt,
              bool sharedChannel = false, uint32_t generation = 0);
   ThingSpeakApiResult executeAccount(const ThingSpeakAccountJob::Request& request);
-  uint32_t startAccountJob(ThingSpeakAccountJob::Request request, const char* owner);
+  uint32_t startAccountJob(ThingSpeakAccountJob::Request&& request, const char* owner);
   template <typename Result>
   ThingSpeakAccountJob::Poll collectAccountJob(uint32_t ticket, const char* account,
                                               const char* owner, Result& result) {
@@ -48,9 +47,8 @@ class ThingSpeakService {
   }
   bool takeMutation(ThingSpeakAccountJob::Request& request, ThingSpeakApiResult& result);
   bool mutationReady() const { return mutationReady_.load(std::memory_order_acquire); }
-  void finishMutation(ThingSpeakMutationResult result);
+  void finishMutation(ThingSpeakMutationResult&& result);
   bool mutationPending();
-  static String urlEncode(const String& value);
   int lastHttpStatus() const;
   int lastEntryId() const;
   bool lastUploadFailed() const;
@@ -69,9 +67,8 @@ class ThingSpeakService {
   bool ensureTask();
   void taskLoop();
   bool upload(const CloudUploadJob& job);
-  ThingSpeakApiResult accountRequest(const char* method, const String& url,
-                                     const String& userApiKey,
-                                     const String& encodedSettings = "");
+  ThingSpeakApiResult accountRequest(const char* method, String&& url,
+                                     String& body);
 
   Scheduler* scheduler_ = nullptr;
   ThingSpeakAccountJob accountJob_;

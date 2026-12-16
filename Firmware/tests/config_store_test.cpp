@@ -43,11 +43,14 @@ int main() {
   std::memset(settings.wifiPassword, 'P', sizeof(settings.wifiPassword));
   std::memset(settings.thingSpeakChannels[0].name, 'N', sizeof(settings.thingSpeakChannels[0].name));
   assert(clean.saveStationConfig(settings));
-  auto loadedSettings = clean.loadStationConfig();
+  station::StationConfig loadedSettings{};
+  clean.loadStationConfig(loadedSettings);
   assert(loadedSettings.wifiSsid[32] == 0 && loadedSettings.wifiPassword[64] == 0);
   assert(loadedSettings.thingSpeakChannels[0].name[24] == 0);
   testPreferencesShortRead = true;
-  assert(clean.loadStationConfig().wifiSsid[0] == 0);
+  auto afterLayout = loadedSettings;
+  clean.loadStationConfig(afterLayout);
+  assert(afterLayout.wifiSsid[0] == 0);
   testPreferencesShortRead = false;
 
   station::SensorConfig corrupted{}; corrupted.occupied = true;
@@ -67,19 +70,27 @@ int main() {
   assert(isfinite(sensor.temperatureOffsetC) && sensor.batteryCalibrationFactor == 1);
   assert(sensor.pendingFlags == (station::kSensorCommandFlags | station::kAwaitingProvisioningAck));
   assert(sensor.thingSpeakFields.temperature == 1 && sensor.thingSpeakFields.humidity == 0 && sensor.thingSpeakFields.pressure == 0);
-  station::DashboardLayout layout{};
-  assert(clean.loadDashboardLayout().count == 0);
+  station::DashboardLayout layout{}, restored{};
+  clean.loadDashboardLayout(restored);
+  assert(restored.count == 0);
   layout.columns = 2; layout.count = 1; layout.entries[0].mac[0] = 2;
   layout.entries[0].hidden = 1;
   assert(clean.saveDashboardLayout(layout));
-  const auto restored = clean.loadDashboardLayout();
+  clean.loadDashboardLayout(restored);
   assert(restored.columns == 2 && restored.count == 1 && restored.entries[0].hidden == 1);
-  const auto afterLayout = clean.loadStationConfig();
+  clean.loadStationConfig(afterLayout);
   assert(!memcmp(&afterLayout, &loadedSettings, sizeof(loadedSettings)));
   assert(clean.loadSensorConfigs(&sensor, 1) && sensor.occupied);
+  for (size_t i = 1; i < station::kMaxSensors; ++i) {
+    const std::string key = "node" + std::to_string(i);
+    assert(clean.saveSensorConfig(i, sensor) && testPreferences.count(key));
+    assert(clean.deleteSensorConfig(i) && !testPreferences.count(key));
+  }
+  assert(!clean.loadSensorConfigs(&sensor, station::kMaxSensors + 1));
   layout.columns = 4; assert(!clean.saveDashboardLayout(layout));
   testPreferences["dashboard1"].back() ^= 1;
-  assert(clean.loadDashboardLayout().count == 0);
+  clean.loadDashboardLayout(restored);
+  assert(restored.count == 0);
   // Compact SID2 identity storage keeps NVS blob size small and remains
   // backward-compatible with legacy fixed-array identity blobs.
   station::SensorIdentity identities[station::kMaxSensorIdentities]{};

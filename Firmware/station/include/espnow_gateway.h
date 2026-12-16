@@ -34,18 +34,18 @@ struct EspNowRxEvent {
   uint8_t sourceMac[6]{};
   int8_t rssi = 0;
   uint16_t length = 0;
-  uint8_t data[kStationReceiveCapacity]{};
+  uint8_t data[kStationReceiveCapacity];  // Only the first length bytes belong to the frame.
 };
 
 struct EspNowPersistenceEvent {
   uint32_t receivedAt = 0;
   uint32_t generation = 0;
-  uint8_t sourceMac[6]{};
   uint32_t sequence = 0;
+  uint8_t sourceMac[6]{};
   int8_t rssi = 0;
-  lil::protocol::TelemetryPayload telemetry{};
-  SensorConfig responseConfig{};
   bool queueCloudUpload = false;
+  SensorConfig responseConfig{};
+  lil::protocol::TelemetryPayload telemetry{};
 };
 struct EspNowArchiveEvent {
   uint8_t sourceMac[6]{};
@@ -85,9 +85,10 @@ class EspNowGateway {
   void persist(const EspNowPersistenceEvent& event);
   void persistArchive(const EspNowArchiveEvent& event);
   void sendResponse(const uint8_t mac[6], const void* packet, size_t size);
+  bool pruneObsoletePeers();
   bool ensurePeer(const uint8_t mac[6]);
 
-  static EspNowGateway* instance_;
+  static std::atomic<EspNowGateway*> instance_;
   SensorRegistry* registry_ = nullptr;
   ThingSpeakService* thingSpeak_ = nullptr;
   WifiService* wifi_ = nullptr;
@@ -106,7 +107,7 @@ class EspNowGateway {
   std::atomic<uint32_t> invalidPackets_{0};
   std::atomic<uint32_t> droppedPackets_{0};
   std::atomic<bool> pausedForReset_{false};
-  uint64_t peerCache_[20]{};
+  uint64_t peerCache_[ESP_NOW_MAX_TOTAL_PEER_NUM]{};
   size_t peerCacheCount_ = 0;
   std::unique_ptr<uint8_t[]> otaWireBuffer_;
 };

@@ -1,5 +1,42 @@
 # Power management
 
+## Battery conversion and scheduling
+
+The dashboard computes the [charge estimate](station/README.md) from existing
+telemetry. It adds no sampling or radio traffic. On both ESP32-C3 targets,
+the trimmed sum of twelve 16-bit ADC readings fits in 20 bits. Shifting it
+left by 12 before RV32 MULHU extracts the Q20 product directly. Both divider
+numerators fit the 32-bit gain product at maximum calibration. Integer division
+after the shift preserves the previous nearest-millivolt rounding.
+
+For a positive sleep interval, ceiling division uses one plus the quotient
+of the interval minus one. This avoids overflow at the timer limit and uses
+32-bit division for normal BSEC and reporting deadlines.
+
+## Wake and acquisition costs
+
+- A paired precision node checks identity at boot and initializes the driver
+  in the acquisition task. This skips a discarded LSM6DSOX startup window
+  (100 ms settling and 25 ms FIFO fill) or TMP117 reset wait (5 ms).
+  MAX30102 discovery reads the part ID without starting the LEDs.
+- LSM6DSOX acceleration uses 16 integer and eight fractional root steps.
+  MAX30102 checks signal energy before computing lag correlations. Optical
+  timestamps share one snapshot time and include processing time once.
+- BME280 and BMP280 skip the forced conversion on repeated calibration
+  blocks. BME680 and BME688 can advance the retained calibration clock
+  without allocating a temporary driver before deep sleep.
+- AS7341 reuses oscillator startup from initialization for the first capture.
+  VL53L1X polls at 10 ms while ranging, allowing timer Light-sleep when
+  permitted. CCS811 recovery reuses the 200 ms power-up wait.
+- A failed Wi-Fi start releases transport resources. Live idle sleep requires
+  both the SW2 and timer wake sources. Failed setup returns to polling so
+  battery checks and button handling continue.
+
+These are changes to software work and requested waits. Measure current
+and elapsed time on each board before estimating battery life. Include a
+discovery wake, a normal report, a retry, an idle maintenance wake and
+a manual recording where supported.
+
 ## Default behavior
 
 | Mode | Measurement and radio behavior | Between measurements |

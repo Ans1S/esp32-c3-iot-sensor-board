@@ -2,6 +2,7 @@
 #error "Regression assertions must be enabled"
 #endif
 #include "ota_service.h"
+#include "identity_text.h"
 #include "protocol_counter.h"
 #include <mbedtls/sha256.h>
 #include <cassert>
@@ -9,9 +10,10 @@
 #include <new>
 #include <vector>
 
-bool failCacheAllocation = false, signatureAccepted = true;
+bool failCacheAllocation = false, failVerifyAllocation = false, signatureAccepted = true;
 size_t cacheAllocations = 0, signatureChecks = 0;
 void* operator new[](size_t size, const std::nothrow_t&) noexcept {
+  if (size == 8192 && failVerifyAllocation) return nullptr;
   if (size == 8 * lil::ota::kBlockSize) {
     ++cacheAllocations;
     if (failCacheAllocation) return nullptr;
@@ -40,9 +42,13 @@ Packet send(station::OtaService& service, Packet request, bool success = true, b
                                 length - sizeof(lil::protocol::PacketHeader));
   Packet decoded{};
   assert(decodeRequest(reinterpret_cast<const uint8_t*>(&request), length, decoded));
-  Packet response{};
+  Packet response; memset(&response, 0xA5, sizeof(response));
   assert(service.respond(mac, decoded, response) == success);
-  if (success) assert(lil::protocol::validate(response, sizeof(response), kMessageType));
+  if (success) {
+    assert(lil::protocol::validate(response, sizeof(response), kMessageType));
+    assert(response.payload.state == State::Waiting && response.payload.size <= kBlockSize);
+    for (size_t i = response.payload.size; i < kBlockSize; ++i) assert(!response.payload.data[i]);
+  }
   return response;
 }
 void stage(station::OtaService& service, const std::vector<uint8_t>& image, uint32_t release,
@@ -70,10 +76,28 @@ void checkData(const Packet& response, const std::vector<uint8_t>& image, size_t
 }
 }
 int main() {
+  const uint8_t fingerprint[32] = {0, 1, 0x7f, 0x80, 0x90, 0xab, 0xcd, 0xff, 0xee};
+  char prefix[17];
+  station::formatBuildPrefix(fingerprint, prefix);
+  assert(!strcmp(prefix, "00017f8090abcdff"));
   using namespace lil::ota;
   stationOtaPreferences.clear();
   station::OtaService service;
-  assert(service.begin()); send(service, hello(91));
+  assert(service.begin());
+  failNextOtaPreferenceWrite = true;
+  send(service, hello(91), false);
+  send(service, hello(91));
+  JsonDocument snapshot;
+  service.json(snapshot.to<JsonObject>());
+  const auto node = snapshot["nodes"][0];
+  assert(node["version"].as<JsonString>().size() == strlen(kVersion));
+  assert(node["version"] == kVersion && node["release"] == kRelease);
+  String error;
+  assert(service.startUpload(mac, error));
+  assert(service.upload(nullptr, 0));
+  assert(!service.upload(nullptr, 1));
+  assert(!service.upload(mac, sizeof(mac)));
+  assert(!service.finishUpload(error));
   std::vector<uint8_t> image(70000);
   for (size_t i = 0; i < image.size(); ++i) image[i] = uint8_t(i * 17 + 3);
   stage(service, image, kRelease + 1);
@@ -106,6 +130,8 @@ int main() {
   checkData(send(service, request), image, 30000);
   Packet status{}; status.payload.nonce = 91; status.payload.op = Op::Status; status.payload.state = State::Paused;
   status.payload.offset = 16384;
+  failNextOtaPreferenceWrite = true;
+  send(service, status, false);
   send(service, status);
   // The durable offset is the last word of the station's saved job record.
   const auto& savedJob = stationOtaPreferences.at("job");
@@ -124,6 +150,10 @@ int main() {
   failNextOtaPreferenceWrite = true;
   assert(!service.cancel()); checkData(send(service, request), image, 60000);
   assert(service.cancel());
+  assert(!service.startUpload(nullptr, error));
+  failNextOtaPreferenceWrite = true;
+  assert(!service.startUpload(mac, error));
+  assert(!service.upload(mac, sizeof(mac)));
   for (auto& byte : image) byte ^= 0x7A;
   stage(service, image, kRelease + 2);
   // Stale reads carrying the previous session's nonce must be rejected until a
@@ -145,7 +175,13 @@ int main() {
   assert(reboot.cancel());
   signatureAccepted = false; stage(reboot, image, kRelease + 3, false);
   signatureAccepted = true; assert(send(reboot, hello(104)).payload.op == Op::Idle);
+  failShaStart = true;
+  stage(reboot, image, kRelease + 3, false);
+  failShaStart = false;
+  assert(send(reboot, hello(104)).payload.op == Op::Idle);
+  failVerifyAllocation = true;
   stage(reboot, image, kRelease + 3, false, true);
+  failVerifyAllocation = false;
   assert(send(reboot, hello(105)).payload.op == Op::Idle);
   image.resize(kSlotSize);
   for (size_t i = 0; i < image.size(); ++i) image[i] = uint8_t(i * 23 + 11);
@@ -174,7 +210,9 @@ int main() {
                                 largeReq.header.sequence, kCompactReadPayloadSize);
   Packet decodedLargeReq{};
   assert(decodeRequest(reinterpret_cast<const uint8_t*>(&largeReq), kCompactReadPacketSize, decodedLargeReq));
-  LargePacket largeWire{};
+  LargePacket largeWire;
+  memset(&largeWire, 0xA5, sizeof(largeWire));
+  assert(!reboot.respondWire(mac, decodedLargeReq, nullptr, sizeof(largeWire)));
   const size_t wireLen = reboot.respondWire(mac, decodedLargeReq,
                                             reinterpret_cast<uint8_t*>(&largeWire), sizeof(largeWire));
   assert(wireLen == sizeof(LargePacket));
@@ -185,5 +223,21 @@ int main() {
                                        wireLen - sizeof(lil::protocol::PacketHeader)));
   assert(largeWire.payload.op == Op::Data && largeWire.payload.size == kLargeBlockSize);
   assert(!memcmp(largeWire.payload.data, image.data(), kLargeBlockSize));
+  assert(largeWire.payload.state == State::Waiting);
+  decodedLargeReq.payload.offset = image.size() - 7;
+  memset(&largeWire, 0xA5, sizeof(largeWire));
+  const size_t tail = reboot.respondWire(mac, decodedLargeReq,
+      reinterpret_cast<uint8_t*>(&largeWire), sizeof(largeWire));
+  assert(tail == sizeof(lil::protocol::PacketHeader) + offsetof(LargePayload, data) + 7);
+  assert(lil::protocol::validatePacket(&largeWire, tail, kMessageType,
+                                       tail - sizeof(lil::protocol::PacketHeader)));
+  assert(!memcmp(largeWire.payload.data, image.data() + image.size() - 7, 7));
+  failNextOtaPreferenceWrite = true;
+  assert(!reboot.forget(mac));
+  assert(reboot.forget(mac));
+  station::OtaService cleared;
+  assert(cleared.begin());
+  assert(!cleared.startUpload(mac, error));
+  assert(send(cleared, hello(107)).payload.op == Op::Idle);
   puts("Station OTA: exact blocks/CRCs, tail/retry/resume, job replacement, nonce, busy lock, read/allocation fallbacks, durable cancel and signature/digest guards passed");
 }

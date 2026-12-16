@@ -8,9 +8,9 @@ namespace sensor {
 
 struct EnvironmentalReading {
   lil::protocol::MotionReading motion{};
-  lil::protocol::MotionFeedback motionFeedback{};
   lil::protocol::PulseReading pulse{};
   lil::protocol::LiveReading live{};
+  lil::protocol::MotionFeedback motionFeedback{};
   lil::protocol::ExtendedReading extended{};
   bool valid = false;
   bool bme680RawFallback = false;

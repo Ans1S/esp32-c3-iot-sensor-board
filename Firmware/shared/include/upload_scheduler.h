@@ -22,11 +22,17 @@ class UploadScheduler {
   };
 
   void push(const Job& job, uint32_t now) {
-    Entry entry{};
+    static_assert(Capacity > 0);
+    if (count_ == Capacity) {
+      erase(0);
+      ++dropped_;
+    }
+    Entry& entry = entries_[count_++];
     entry.job = job;
     entry.order = ++order_;
     entry.bornMs = now;
-    insert(entry);
+    entry.retryStartedMs = 0;
+    entry.attempts = 0;
   }
 
   void expire(uint32_t now) {
@@ -67,34 +73,23 @@ class UploadScheduler {
     return false;
   }
 
-  void complete(Entry entry, uint32_t now, bool success, bool retryable,
+  void complete(const Entry& entry, uint32_t now, bool success, bool retryable,
                 bool recordChannelRate = true) {
     pruneRates(now);
     if (recordChannelRate && entry.job.channelId != 0) {
-      size_t slot = Capacity;
-      for (size_t i = 0; i < Capacity; ++i) {
-        if (rates_[i].channel == entry.job.channelId) { slot = i; break; }
-      }
-      if (slot == Capacity) {
-        for (size_t i = 0; i < Capacity; ++i) {
-          if (rates_[i].channel == 0 || now - rates_[i].finishedMs >= kIntervalMs) {
-            slot = i;
-            break;
-          }
-        }
-      }
+      size_t slot = 0;
+      while (slot < rateCount_ && rates_[slot].channel != entry.job.channelId) ++slot;
       // take() reserves an eligible channel; only one request may be in flight.
       if (slot == Capacity) { ++dropped_; return; }
+      if (slot == rateCount_) ++rateCount_;
       rates_[slot] = Rate{entry.job.channelId, now};
     }
     if (success) return;
-    ++entry.attempts;
-    if (!retryable || entry.attempts >= 3 || now - entry.bornMs >= kLifetimeMs) {
+    if (!retryable || entry.attempts >= 2 || now - entry.bornMs >= kLifetimeMs) {
       if (recordChannelRate) ++dropped_;
       return;
     }
-    entry.retryStartedMs = now;
-    insert(entry);
+    insertRetry(entry, now);
   }
 
   uint32_t dropped() const { return dropped_; }
@@ -103,11 +98,11 @@ class UploadScheduler {
  private:
   struct Rate { uint32_t channel = 0; uint32_t finishedMs = 0; };
   void pruneRates(uint32_t now) {
-    for (auto& rate : rates_) {
-      if (rate.channel != 0 && now - rate.finishedMs >= kIntervalMs) {
-        rate.channel = 0;
-        rate.finishedMs = 0;
-      }
+    // Keep active channels dense. Rate slots have no ordering requirement.
+    size_t i = 0;
+    while (i < rateCount_) {
+      if (now - rates_[i].finishedMs >= kIntervalMs) rates_[i] = rates_[--rateCount_];
+      else ++i;
     }
   }
   static uint32_t remaining(uint32_t elapsed, uint32_t duration) {
@@ -115,34 +110,40 @@ class UploadScheduler {
   }
   uint32_t channelWait(uint32_t channel, uint32_t now) const {
     if (channel == 0) return 0;
+    // expire() pruned expired rates at this same timestamp.
     uint32_t slotWait = kIntervalMs;
-    for (const auto& rate : rates_) {
-      const uint32_t wait = rate.channel == 0 ? 0U : remaining(now - rate.finishedMs, kIntervalMs);
+    for (size_t i = 0; i < rateCount_; ++i) {
+      const auto& rate = rates_[i];
+      const uint32_t wait = kIntervalMs - (now - rate.finishedMs);
       if (rate.channel == channel) return wait;
-      slotWait = std::min(slotWait, wait);
+      if (rateCount_ == Capacity) slotWait = std::min(slotWait, wait);
     }
-    return slotWait;
+    return rateCount_ == Capacity ? slotWait : 0;
   }
   void erase(size_t index) {
-    for (size_t i = index + 1; i < count_; ++i) entries_[i - 1] = entries_[i];
+    std::copy(entries_ + index + 1, entries_ + count_, entries_ + index);
     --count_;
   }
-  void insert(const Entry& entry) {
+  void insertRetry(const Entry& entry, uint32_t now) {
+    size_t i = count_;
+    while (i && entries_[i - 1].order > entry.order) --i;
     if (count_ == Capacity) {
       ++dropped_;
-      if (entry.order < entries_[0].order) return;
-      erase(0);
-    }
-    size_t i = count_++;
-    while (i > 0 && entries_[i - 1].order > entry.order) {
-      entries_[i] = entries_[i - 1];
+      if (!i) return;
+      // Evict the oldest and shift only the prefix preceding this retry.
+      std::copy(entries_ + 1, entries_ + i, entries_);
       --i;
+    } else {
+      std::copy_backward(entries_ + i, entries_ + count_, entries_ + count_ + 1);
+      ++count_;
     }
     entries_[i] = entry;
+    ++entries_[i].attempts;
+    entries_[i].retryStartedMs = now;
   }
   Entry entries_[Capacity]{};
   Rate rates_[Capacity]{};
-  size_t count_ = 0;
+  size_t count_ = 0, rateCount_ = 0;
   uint64_t order_ = 0;
   uint32_t dropped_ = 0;
 };

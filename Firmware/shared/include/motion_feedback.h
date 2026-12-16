@@ -21,8 +21,8 @@ class MotionFeedbackTracker {
   void observeQ16(int32_t magnitudeQ16) {
     if (sinceLastPeak_ < 65535) ++sinceLastPeak_;
     // 0.01 ~= 655 / 65536, 0.25 = >> 2, 0.05 ~= 3277 / 65536.
-    gravityQ16_ += static_cast<int32_t>(
-        (int64_t(magnitudeQ16 - gravityQ16_) * 655) >> 16);
+    // |magnitudeQ16 - gravityQ16_| <= 32 * 65536 = 2^21, so * 655 fits in int32_t.
+    gravityQ16_ += ((magnitudeQ16 - gravityQ16_) * 655) >> 16;
     const int32_t highPass = magnitudeQ16 - gravityQ16_;
     filteredQ16_ += (highPass - filteredQ16_) >> 2;
     const int32_t absFiltered = filteredQ16_ < 0 ? -filteredQ16_ : filteredQ16_;

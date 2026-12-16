@@ -53,6 +53,8 @@ def main():
                               "shared/src/lil_protocol.cpp"],
         "paged_history": ["tests/paged_history_test.cpp", "station/src/paged_history.cpp",
                           "station/src/filesystem_guard.cpp", "shared/src/lil_protocol.cpp"],
+        "history_cache": ["tests/history_cache_test.cpp", "station/src/filesystem_guard.cpp",
+                          "shared/src/lil_protocol.cpp"],
         "history_flush": ["tests/history_flush_test.cpp", "station/src/paged_history.cpp",
                           "station/src/filesystem_guard.cpp", "shared/src/lil_protocol.cpp"],
         "history_json": ["tests/history_json_test.cpp"],
@@ -97,7 +99,7 @@ def main():
                 includes.insert(0, ROOT / "tests/sensor_config_stubs")
             if name == "config_store":
                 includes.insert(0, ROOT / "tests/station_stubs")
-            if name in {"registry", "paged_history", "history_flush"}:
+            if name in {"registry", "paged_history", "history_cache", "history_flush"}:
                 includes.insert(0, ROOT / "tests/history_stubs")
             if name == "bme280":
                 includes.insert(0, ROOT / "tests/bme280_stubs")
@@ -120,6 +122,8 @@ def main():
                 includes.insert(0, ROOT / "tests/ota_stubs")
             if name in {"ota_station", "gateway"}:
                 includes.insert(0, ROOT / "tests/ota_station_stubs")
+            if name == "ota_station":
+                includes.insert(0, ROOT / "station/.pio/libdeps/station_s3/ArduinoJson/src")
             if name == "gateway":
                 includes.insert(0, ROOT / "tests/gateway_stubs")
             compile_command = command + ["-std=c++17", "-O2", "-UNDEBUG", "-Wall", "-Wextra"]
@@ -128,7 +132,7 @@ def main():
                                     "-fno-sanitize-recover=all"]
             if name == "imu_peak":
                 compile_command += ["-include", str(ROOT / "tests/math_counter.h")]
-            if name in {"recording_archive", "paged_history", "history_flush"}:
+            if name in {"recording_archive", "paged_history", "history_cache", "history_flush"}:
                 compile_command += ["-include", str(ROOT / "tests/file_seek_counter.h")]
             if name == "environmental_sensor":
                 compile_command += ["-DPCB_VERSION=4"]
@@ -137,7 +141,7 @@ def main():
                 archive_path = Path(output) / "archive"
                 archive_path.mkdir()
                 compile_command += [f'-DRECORDING_MOUNT_PATH="{archive_path.as_posix()}"']
-            if name in {"recording_archive", "registry", "paged_history", "history_flush"}:
+            if name in {"recording_archive", "registry", "paged_history", "history_cache", "history_flush"}:
                 history_path = Path(output) / (name + "-history")
                 history_path.mkdir()
                 compile_command += [f'-DNORMAL_HISTORY_MOUNT_PATH="{history_path.as_posix()}"']

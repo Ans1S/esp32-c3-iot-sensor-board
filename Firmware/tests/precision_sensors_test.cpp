@@ -2,12 +2,38 @@
 #include <Wire.h>
 #include <cassert>
 #include "precision_sensors.h"
+#include "i2c_bytes.h"
 void testRadioTick() { ++testMillis; }
 int main() {
   using Type = lil::protocol::EnvironmentalSensorType;
+  for (unsigned i = 1; i <= 3; ++i) {
+    Wire.failWriteAt = i;
+    sensor::PrecisionSensors tmp;
+    assert(!tmp.begin(Type::kTmp117, 0x48));
+    assert(Wire.stops == 1 && !Wire.requests && Wire.tx.size() == i - 1);
+    Wire = PrecisionWire{};
+  }
+  {
+    static PrecisionWire bus;
+    uint8_t out[2] = {23, 42};
+    bus.failWriteAt = 1;
+    assert(!sensor::readRegister8<bus>(0x48, 15, out, 2));
+    assert(bus.stops == 1 && !bus.requests && out[0] == 23 && out[1] == 42);
+    assert(!sensor::writeRegister8<bus>(0x48, 9, 3));
+    assert(bus.stops == 2 && bus.tx.empty());
+    bus.failWriteAt = 2;
+    assert(!sensor::writeRegister8<bus>(0x48, 9, 3));
+    assert(bus.stops == 3 && bus.registers[9] == 0);
+    bus.failWriteAt = 0;
+    assert(sensor::writeRegister8<bus>(0x48, 9, 3) && bus.registers[9] == 3);
+    assert(sensor::readRegister8<bus>(0x48, 15, out, 2));
+    assert(bus.requests == 1 && out[0] == 1 && out[1] == 0x17);
+  }
   uint8_t address = 0;
   assert(sensor::PrecisionSensors::probe(Type::kTmp117,address) && address == 0x48);
   Wire.words[15] = 0x1116;
+  assert(!sensor::PrecisionSensors::probe(Type::kTmp117,address));
+  Wire.words[15] = 0x1217;
   assert(!sensor::PrecisionSensors::probe(Type::kTmp117,address));
   Wire.words[15] = 0x1117; // Revision bits do not change the part ID.
   assert(sensor::PrecisionSensors::probe(Type::kTmp117,address));
@@ -48,7 +74,19 @@ int main() {
   assert(sensor::PrecisionSensors::probe(Type::kMax30102,address) && address == 0x57);
   Wire.stuckReset = true;
   assert(!driver.begin(Type::kMax30102,address));
-  Wire.stuckReset = false; assert(driver.begin(Type::kMax30102,address));
+  Wire.stuckReset = false;
+  Wire.registers[6] = 4;
+  Wire.ignoredRegister = 6;
+  assert(!driver.begin(Type::kMax30102, address));
+  Wire.ignoredRegister = 0x0D;
+  assert(!driver.begin(Type::kMax30102, address));
+  Wire.ignoredRegister = 0xFF;
+  Wire.failWriteAt = 5;
+  assert(!driver.begin(Type::kMax30102, address));
+  Wire.failWriteAt = 0;
+  const unsigned requestsBefore = Wire.requests;
+  assert(driver.begin(Type::kMax30102, address));
+  assert(Wire.requests == requestsBefore + 7);  // Reset, five checked writes, status.
   assert(Wire.registers[10] == 0x27 && Wire.registers[8] == 0x40 && Wire.registers[2] == 0xA0);
   for (int i=0;i<200;++i) {
     testMillis+=40; Wire.sample(100000 + int(1000*sin(i*2*3.141592653589793/12.5)));

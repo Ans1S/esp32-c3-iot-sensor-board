@@ -21,7 +21,6 @@ class Journal {
   static constexpr size_t kPageBytes = 4096, kHeaderBytes = 64;
   bool begin(Flash& flash, uint64_t sessionFilter = 0, bool freshSession = false);
   bool replaceSession(uint64_t session) { return flash_ && begin(*flash_, session, session != 0); }
-  bool clear();
   bool append(const Record& record);
   bool peek(Record& record);
   bool acknowledge(const Record& record);
@@ -30,7 +29,11 @@ class Journal {
   uint32_t lastSampleMs() const { return lastSampleMs_; }
   size_t capacity(protocol::EnvironmentalSensorType type) const {
     const size_t width = size(type);
-    return width ? pageCount_ * ((kPageBytes - kHeaderBytes) / width) : 0;
+    constexpr size_t payload = kPageBytes - kHeaderBytes;
+    const size_t slots = width == 32 ? payload / 32 :
+                         width == 64 ? payload / 64 :
+                         width == 128 ? payload / 128 : 0;
+    return pageCount_ * slots;
   }
  private:
   struct Page {
@@ -49,11 +52,12 @@ class Journal {
   bool clearBit(size_t page, size_t field, uint8_t slot);
   bool readHeader(size_t page, Header& header);
   bool initialize(size_t page, size_t width);
+  bool readSlot(size_t page, uint8_t slot, Record& record);
   bool locate(size_t& page, uint8_t& slot, Header& header);
   bool reconcileAcknowledgement();
   Flash* flash_ = nullptr;
   std::unique_ptr<Page[]> pages_;
-  size_t pageCount_ = 0;
+  size_t pageCount_ = 0, appendPage_ = SIZE_MAX;
   uint32_t generation_ = 0, pending_ = 0;
   uint32_t lastSampleMs_ = 0;
   size_t ackOffset_ = 0;

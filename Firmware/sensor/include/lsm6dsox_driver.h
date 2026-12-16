@@ -26,8 +26,8 @@ class Lsm6dsoxDriver {
   int64_t rawSums_[2][3]{};
   uint32_t accelPeakRawSq_ = 0;
   uint32_t gyroPeakRawSq_ = 0;
-  float gyroPeakSquared_ = 0;
-  lil::protocol::MotionReading motion_{};
+  int16_t gyroPeakAxes_[3]{};
+  float gyroNearPeakSquared_ = 0;
   lil::MotionFeedbackTracker feedback_{};
 };
 }  // namespace sensor

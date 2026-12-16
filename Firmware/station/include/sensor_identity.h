@@ -17,8 +17,8 @@ struct SensorIdentity {
 };
 inline bool validMotionReference(const MotionReference& reference) {
   for (size_t axis = 0; axis < 3; ++axis) {
-    if (!isfinite(reference.accelerationG[axis]) || !isfinite(reference.angularRateDps[axis]) ||
-        fabsf(reference.accelerationG[axis]) > 4.0F || fabsf(reference.angularRateDps[axis]) > 5.0F) return false;
+    if (!(fabsf(reference.accelerationG[axis]) <= 4.0F &&
+          fabsf(reference.angularRateDps[axis]) <= 5.0F)) return false;
   }
   const float* a = reference.accelerationG;
   const float magnitude = sqrtf(a[0]*a[0] + a[1]*a[1] + a[2]*a[2]);

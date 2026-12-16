@@ -14,10 +14,10 @@ class ConfigStore {
  public:
   bool begin();
   bool storageAvailable() const { return storageAvailable_.load(std::memory_order_acquire); }
-  StationConfig loadStationConfig();
+  void loadStationConfig(StationConfig& config);
   bool saveStationConfig(const StationConfig& config);
-  DashboardLayout loadDashboardLayout();
-  bool saveDashboardLayout(DashboardLayout layout);
+  void loadDashboardLayout(DashboardLayout& layout);
+  bool saveDashboardLayout(DashboardLayout& layout);
   bool loadSensorConfigs(SensorConfig* configs, size_t count);
   bool saveSensorConfig(size_t index, const SensorConfig& config);
   bool deleteSensorConfig(size_t index);
@@ -27,7 +27,6 @@ class ConfigStore {
   bool loadHistory(size_t index, void* output, size_t length);
   bool loadHistoryRange(size_t index, size_t offset, void* output,
                         size_t length);
-  bool saveHistory(size_t index, const void* data, size_t length);
   bool saveHistoryParts(size_t index, const void* header,
                         size_t headerLength, const void* samples,
                         size_t samplesLength);
@@ -36,7 +35,7 @@ class ConfigStore {
                      size_t sampleOffset, const void* sample,
                      size_t sampleLength);
   bool deleteHistory(size_t index);
-  bool loadLatestTelemetry(size_t index, void* output, size_t length);
+  size_t readLatestTelemetry(size_t index, uint8_t* output, size_t capacity);
   bool saveLatestTelemetry(size_t index, const void* data, size_t length);
   bool deleteLatestTelemetry(size_t index);
   bool factoryReset();

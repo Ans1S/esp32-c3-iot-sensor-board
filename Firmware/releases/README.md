@@ -1,6 +1,12 @@
 # Firmware packages
 
-## Firmware 4.4.11 / 40411
+## Firmware 4.4.16 / 40416
+
+Install the station application over USB first (offset `0x10000`, preserving Wi-Fi, sensors, settings and history). In **Firmware updates**, choose the signed package matching each sensor PCB. This release includes the complete assembly-verified optimization pass across ESP32-S3 station and ESP32-C3 V3/V4 sensor firmware: zero-DOM streaming `/api/status`, smaller stack frames, eliminated software-FP and division hotspots, dead-code removal, and dashboard/OTA UI responsiveness fixes.
+
+[Complete bundle](w-charger-4.4.16.zip) · [Station application](station-4.4.16.bin) · [PCB V3](sensor-v3-4.4.16.ota) · [PCB V4](sensor-v4-4.4.16.ota) · [Installation](INSTALL-4.4.16.txt) · [Checksums](SHA256SUMS-4.4.16.txt) · [Release notes](RELEASE-NOTES-4.4.16.txt)
+
+## Previous full release 4.4.11 / 40411
 
 Install the station application over USB first. In **Firmware updates**, choose the signed package matching each sensor PCB. This version adds assisted discovery, durable reset acknowledgement and recovery from interrupted setup.
 

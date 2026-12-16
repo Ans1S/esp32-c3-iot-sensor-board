@@ -25,12 +25,15 @@ struct SimBus {
   std::vector<uint8_t> rx;
   size_t rxPos = 0;
   uint32_t clockHz = 100000;
+  unsigned configWrites = 0;
+  bool failClear = false, failGain = false, failStop = false, missingByte = false;
+  unsigned gpioReads = 0, pendingPolls = 0, failWriteAt = 0, stops = 0;
 
   // Device register maps
   uint8_t bmpRegs[256]{};
   uint8_t asRegs[256]{};
   uint8_t asSmux[20]{};
-  bool asSatOnce = false;
+  bool asSatOnce = false, ignoreGain = false;
   bool asClipDigitalOnce = false;
   uint8_t asPassCount = 0;
 
@@ -112,9 +115,13 @@ void TwoWire::end() {}
 void TwoWire::setClock(uint32_t freq) { bus.clockHz = freq; }
 void TwoWire::setTimeOut(uint16_t) {}
 void TwoWire::beginTransmission(uint8_t address) { bus.addr = address; bus.tx.clear(); }
-size_t TwoWire::write(uint8_t data) { bus.tx.push_back(data); return 1; }
+size_t TwoWire::write(uint8_t data) {
+  if (bus.failWriteAt == bus.tx.size() + 1) return 0;
+  bus.tx.push_back(data);
+  return 1;
+}
 uint8_t TwoWire::endTransmission(bool stop) {
-  (void)stop;
+  if (stop) ++bus.stops;
   if (bus.addr == 0x76) {
     if (bus.tx.size() >= 2) {
       const uint8_t reg = bus.tx[0], val = bus.tx[1];
@@ -131,6 +138,8 @@ uint8_t TwoWire::endTransmission(bool stop) {
   if (bus.addr == 0x39) {
     if (bus.tx.size() >= 2) {
       const uint8_t reg = bus.tx[0];
+      if (reg == 0xAA && bus.failGain) return 2;
+      if (reg == 0xAA && bus.ignoreGain) return 0;
       if (reg == 0x00 && bus.tx.size() == 21) {
         memcpy(bus.asSmux, &bus.tx[1], 20);
       } else {
@@ -164,8 +173,14 @@ uint8_t TwoWire::endTransmission(bool stop) {
       const uint16_t reg = (uint16_t(bus.tx[0]) << 8) | bus.tx[1];
       for (size_t i = 2; i < bus.tx.size(); ++i) {
         const uint16_t r = static_cast<uint16_t>(reg + i - 2);
+        if (r == 0x002D) {
+          assert(bus.tx.size() == 93);
+          ++bus.configWrites;
+        }
+        if (reg == 0x0086 && bus.failClear) return 2;
+        if (r == 0x0087 && bus.tx[i] == 0 && bus.failStop) return 2;
         bus.vlRegs[r] = bus.tx[i];
-        if (r == 0x0087 && bus.tx[i] == 0x40) bus.vlRegs[0x0031] = 0x01;  // Data ready
+        if (r == 0x0087 && bus.tx[i] == 0x40) bus.vlRegs[0x0031] = !(bus.vlRegs[0x0030] & 0x10);
       }
     }
     return 0;
@@ -202,7 +217,14 @@ uint8_t TwoWire::requestFrom(uint8_t address, uint8_t quantity) {
     for (uint8_t i = 0; i < quantity; ++i) bus.rx.push_back(bus.asRegs[reg + i]);
   } else if (address == 0x29 && bus.tx.size() >= 2) {
     const uint16_t reg = (uint16_t(bus.tx[0]) << 8) | bus.tx[1];
-    if (reg == 0x0089 && quantity == 17) {
+    if (reg == 0x0030 || reg == 0x0031) {
+      ++bus.gpioReads;
+      assert(quantity == 0x0032 - reg);
+      if (reg == 0x0030) bus.rx.push_back(bus.vlRegs[0x0030]);
+      const uint8_t ready = bus.vlRegs[0x0031];
+      bus.rx.push_back(bus.pendingPolls ? !ready : ready);
+      if (bus.pendingPolls) --bus.pendingPolls;
+    } else if (reg == 0x0089 && quantity == 17) {
       // Exact ST VL53L1X ULD result block layout starting at 0x0089:
       // [0]=status, [3..4]=SPADs (non-zero sentinel to catch offset regressions),
       // [5..6]=peak signal, [7..8]=ambient, [13..14]=distance, [15..16]=crosstalk-corrected signal.
@@ -263,7 +285,7 @@ size_t TwoWire::requestFrom(uint8_t address, size_t quantity) {
   return requestFrom(address, static_cast<uint8_t>(quantity));
 }
 int TwoWire::available() { return static_cast<int>(bus.rx.size() - bus.rxPos); }
-int TwoWire::read() { return bus.rxPos < bus.rx.size() ? bus.rx[bus.rxPos++] : -1; }
+int TwoWire::read() { if (bus.missingByte) return -1; return bus.rxPos < bus.rx.size() ? bus.rx[bus.rxPos++] : -1; }
 
 namespace sensor {
 uint64_t logicalTimeUs() { return uint64_t(testMillis) * 1000; }
@@ -316,12 +338,37 @@ int main() {
   assert(clipReading.valid && clipReading.extended.spectral.gainCode == 2);
   assert((clipReading.extended.spectral.status & 3U) == 2U);  // Gain adjusted, no longer clipped
   bus.asClipDigitalOnce = false;
+  bus.asPassCount = 0;
+  bus.asSatOnce = true;
+  bus.failGain = true;
+  assert(!ext.read().valid && bus.asRegs[0x80] == 0);
+  bus.failGain = false;
+  bus.asPassCount = 0;
+  assert(ext.begin(Type::kAs7341, 0x39));
+  bus.ignoreGain = true;
+  assert(!ext.read().valid && bus.asRegs[0x80] == 0);
+  bus.ignoreGain = false;
 
   // 3. TOF400C-VL53L1X 4m ToF sensor
   bus.initVl53l1x();
+  for (unsigned i = 1; i <= 3; ++i) {
+    bus.failWriteAt = i;
+    const unsigned stops = bus.stops;
+    assert(!ext.begin(Type::kVl53l1x, 0x29));
+    assert(bus.stops == stops + 1 && bus.tx.size() == i - 1);
+  }
+  bus.failWriteAt = 0;
   assert(sensor::ExtendedSensors::probe(Type::kVl53l1x, addr) && addr == 0x29);
+  bus.failClear = true;
+  assert(!ext.begin(Type::kVl53l1x, addr) && bus.vlRegs[0x0087] == 0);
+  bus.failClear = false;
   assert(ext.begin(Type::kVl53l1x, addr));
+  assert(bus.configWrites == 2);
+  bus.gpioReads = 0;
+  bus.pendingPolls = 3;
+  const uint32_t rangeStart = millis();
   auto tofReading = ext.read();
+  assert(millis() - rangeStart == 30 && bus.gpioReads == 4);
   assert(tofReading.valid);
   assert(tofReading.sensorType == Type::kVl53l1x);
   assert(tofReading.capabilities == lil::protocol::kDistance);
@@ -334,12 +381,28 @@ int main() {
   // Close reflective target count rate (>8191 raw) saturates cleanly at UINT16_MAX instead of wrapping.
   bus.vlRawSignal = 10000;
   bus.vlRawAmbient = 9000;
+  bus.gpioReads = 0;
+  bus.vlRegs[0x0030] = 0x10;  // Active low, immediately ready.
   auto highRateTof = ext.read();
+  assert(bus.gpioReads == 1);
+  bus.vlRegs[0x0030] = 0;
   assert(highRateTof.valid);
   assert(highRateTof.extended.distance.signalRateKcps == UINT16_MAX);
   assert(highRateTof.extended.distance.ambientRateKcps == UINT16_MAX);
   bus.vlRawSignal = 50;
   bus.vlRawAmbient = 5;
+
+  bus.failStop = true;
+  assert(!ext.read().valid);
+  bus.failStop = false;
+  assert(ext.begin(Type::kVl53l1x, addr));
+  bus.pendingPolls = 100;
+  const uint32_t timeoutStart = millis();
+  assert(!ext.read().valid && millis() - timeoutStart == 300 && bus.vlRegs[0x0087] == 0);
+  bus.pendingPolls = 0;
+  bus.missingByte = true;
+  assert(!sensor::ExtendedSensors::probe(Type::kVl53l1x, addr));
+  bus.missingByte = false;
 
   // Reject invalid range status
   bus.vlRawStatus = 4;  // Signal fail -> LUT[4] == 2

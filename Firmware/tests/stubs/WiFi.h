@@ -8,7 +8,13 @@ struct TestWifi {
   void persistent(bool) {}
   void disconnect(bool, bool) {}
   void setSleep(bool) {}
-  void mode(int mode) { currentMode = mode; if (mode == WIFI_OFF) ++shutdowns; }
+  bool failStation = false;
+  bool mode(int mode) {
+    if (mode == WIFI_STA && failStation) return false;
+    currentMode = mode;
+    if (mode == WIFI_OFF) ++shutdowns;
+    return true;
+  }
   int getMode() const { return currentMode; }
 };
 inline TestWifi WiFi;

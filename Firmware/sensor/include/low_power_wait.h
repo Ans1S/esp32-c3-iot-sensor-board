@@ -23,6 +23,13 @@ inline void popLowPowerWaitInhibit() {}
 inline bool lowPowerWaitAllowed() { return true; }
 #endif
 
+struct AwakeGuard {
+  AwakeGuard() { pushLowPowerWaitInhibit(); }
+  ~AwakeGuard() { popLowPowerWaitInhibit(); }
+  AwakeGuard(const AwakeGuard&) = delete;
+  AwakeGuard& operator=(const AwakeGuard&) = delete;
+};
+
 }  // namespace sensor
 
 extern "C" void wchargerBsecLowPowerWait(uint32_t periodUs);

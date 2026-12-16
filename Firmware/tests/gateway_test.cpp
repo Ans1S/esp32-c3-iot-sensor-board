@@ -72,9 +72,10 @@ bool WifiService::networkScanInProgress() const { return false; }
 uint8_t WifiService::channel() const { return 6; }
 const uint8_t* WifiService::stationMac() const { return ::stationMac; }
 SensorRegistry::~SensorRegistry() {}
-bool SensorRegistry::findConfig(const uint8_t* mac, SensorConfig& config, uint32_t*) const {
-  config.provisioned = memcmp(mac, source, 6) == 0;
-  return config.provisioned;
+bool SensorRegistry::contains(const uint8_t* mac) const { return memcmp(mac, source, 6) == 0; }
+bool SensorRegistry::provisioned(const uint8_t* mac, uint32_t* generation) const {
+  if (generation) *generation = 1;
+  return contains(mac);
 }
 bool SensorRegistry::registerTelemetry(const uint8_t*, uint32_t sequence,
     const lil::protocol::TelemetryPayload&, int8_t, SensorConfig&, int8_t&, bool& duplicate,
@@ -98,7 +99,7 @@ void PagedHistory::flushDue() {}
 void PagedHistory::flushAll() {}
 SemaphoreHandle_t filesystemMutex() { return nullptr; }
 bool ThingSpeakService::queue(const SensorConfig&, const lil::protocol::TelemetryPayload&,
-    int8_t, uint32_t, uint32_t, bool, uint32_t) { return true; }
+    uint32_t, uint32_t, bool, uint32_t) { return true; }
 }
 
 int main() {
@@ -107,6 +108,19 @@ int main() {
   station::ThingSpeakService cloud;
   station::EspNowGateway gateway;
   assert(gateway.begin(registry, cloud, wifi));
+  testPeerExists = false;
+  assert(gateway.ensurePeer(source));
+  assert(testPeerAdds == 1 && testPeerFetches == 0);
+  assert(gateway.ensurePeer(source) && testPeerAdds == 1);
+  testPeerFull = true;
+  const uint8_t nextPeer[6] = {6};
+  assert(gateway.ensurePeer(nextPeer));
+  assert(testPeerAdds == 3 && testPeerFetches == 2 && testPeerDeletes == 1);
+  testPeerExists = true;
+  assert(gateway.ensurePeer(source) && gateway.peerCacheCount_ == 2);
+  assert(gateway.ensurePeer(source) && !memcmp(&gateway.peerCache_[0], source, 6));
+  assert(gateway.ensurePeer(nextPeer) && !memcmp(&gateway.peerCache_[0], nextPeer, 6));
+  assert(testPeerAdds == 3 && gateway.peerCacheCount_ == 2);
   auto receive = [&](uint32_t sequence, size_t length = sizeof(lil::protocol::TelemetryPacket)) {
     lil::protocol::TelemetryPacket packet{};
     packet.payload.sensorType = lil::protocol::EnvironmentalSensorType::kBme280;
@@ -217,6 +231,60 @@ int main() {
   assert(otaWireRequests == 2 && gateway.otaWireBuffer_.get() == firstBuf);
   driverBusy = false;
   testSendCallback(nullptr, ESP_NOW_SEND_SUCCESS);
+  station::EspNowArchiveEvent archive{};
+  memcpy(archive.sourceMac, source, sizeof(source));
+  archive.sequence = 99;
+  lil::protocol::TelemetryPayload sample{};
+  sample.sensorType = lil::protocol::EnvironmentalSensorType::kTmp117;
+  archive.recording.record = lil::recording::encode(0x12345678abcdef01ULL, 98765, sample);
+  gateway.persistArchive(archive);
+  assert(gateway.receiveQueue_->data.empty());  // Old generation.
+  archive.generation = 1;
+  gateway.persistArchive(archive);
+  station::EspNowRxEvent reply{};
+  assert(xQueueReceive(gateway.receiveQueue_, &reply, 0) && reply.archiveReply);
+  lil::recording::AckPacket ack{};
+  memcpy(&ack, reply.data, sizeof(ack));
+  assert(lil::protocol::validate(ack, reply.length, lil::recording::kAckMessage));
+  assert(ack.payload.session == archive.recording.record.session && ack.payload.sampleMs == 98765);
+  assert(ack.payload.recordCrc == lil::recording::checksum(archive.recording.record));
+  assert(!ack.payload.stored && !ack.payload.stationEpochMs && ack.header.sequence == 99);
+  const auto sendsBeforeArchive = sends;
+  upload.payload = archive.recording;
+  lil::protocol::finalize(upload, lil::recording::kRecordMessage, archive.sequence);
+  auto event = queueControl(upload, sizeof(upload));
+  event.data[sizeof(upload) - 1] ^= 1;
+  gateway.handle(event);
+  assert(gateway.archiveQueue_->data.empty());
+  gateway.handle(queueControl(upload, sizeof(upload)));
+  station::EspNowArchiveEvent queued{};
+  assert(xQueueReceive(gateway.archiveQueue_, &queued, 0));
+  assert(queued.generation == 1 && queued.sequence == archive.sequence);
+  assert(!memcmp(&queued.recording, &archive.recording, sizeof(queued.recording)));
+  assert(sends == sendsBeforeArchive);
+  reply.generation = 0;
+  gateway.handle(reply);
+  assert(sends == sendsBeforeArchive);
+  reply.generation = 1;
+  gateway.handle(reply);
+  assert(sends == sendsBeforeArchive + 1);
+  driverBusy = false;
+  testSendCallback(nullptr, ESP_NOW_SEND_SUCCESS);
+  status.payload.type = sample.sensorType;
+  status.payload.session = archive.recording.record.session;
+  lil::protocol::finalize(status, lil::recording::kStatusMessage, 50);
+  gateway.handle(queueControl(status, sizeof(status)));
+  assert(sends == sendsBeforeArchive + 2);
+  driverBusy = false;
+  testSendCallback(nullptr, ESP_NOW_SEND_SUCCESS);
+  const auto lateReceive = testReceiveCallback;
+  const auto lateSend = testSendCallback;
+  const auto beforePause = notifications;
+  const auto beforeInvalid = gateway.invalidPackets();
+  gateway.pauseForReset();
+  lateReceive(nullptr, nullptr, 0);
+  lateSend(nullptr, ESP_NOW_SEND_SUCCESS);
+  assert(notifications == beforePause && gateway.invalidPackets() == beforeInvalid);
   vQueueDelete(gateway.receiveQueue_);
   vQueueDelete(gateway.persistenceQueue_);
   vQueueDelete(gateway.archiveQueue_);

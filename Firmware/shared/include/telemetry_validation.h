@@ -1,9 +1,18 @@
 #pragma once
 
-#include <math.h>
+#include <limits>
 #include "lil_protocol.h"
 
 namespace lil::protocol {
+// Packed V5 fields may be unaligned. Only the two upper bytes of a
+// little-endian binary32 are needed to reject the all-ones exponent.
+inline bool finiteWireFloat(const void* field) {
+  static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+  static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__);
+  const auto* bytes = static_cast<const unsigned char*>(field);
+  return (bytes[3] & 0x7f) != 0x7f || !(bytes[2] & 0x80);
+}
+
 inline bool validTelemetryValues(const TelemetryPayload& telemetry) {
   const auto type = telemetry.sensorType;
   if (!isValidSensorType(type))
@@ -15,20 +24,20 @@ inline bool validTelemetryValues(const TelemetryPayload& telemetry) {
   // Consumers honor their failure flags instead of treating them as readings.
   if (telemetry.flags & kSensorReadFailed) return true;
   const uint16_t capabilities = telemetry.capabilities;
-  if ((capabilities & kTemperature) && !isfinite(telemetry.temperatureC)) return false;
-  if ((capabilities & kHumidity) && !isfinite(telemetry.humidityPercent)) return false;
-  if ((capabilities & kPressure) && !isfinite(telemetry.pressureHpa)) return false;
+  if ((capabilities & kTemperature) && !finiteWireFloat(&telemetry.temperatureC)) return false;
+  if ((capabilities & kHumidity) && !finiteWireFloat(&telemetry.humidityPercent)) return false;
+  if ((capabilities & kPressure) && !finiteWireFloat(&telemetry.pressureHpa)) return false;
   if ((capabilities & kIaq) && (!(telemetry.flags & kBme680RawFallback)) &&
-      (!isfinite(telemetry.iaq) || telemetry.iaqAccuracy > 3)) return false;
-  if ((capabilities & kGasResistance) && !isfinite(telemetry.gasResistanceOhms)) return false;
+      (!finiteWireFloat(&telemetry.iaq) || telemetry.iaqAccuracy > 3)) return false;
+  if ((capabilities & kGasResistance) && !finiteWireFloat(&telemetry.gasResistanceOhms)) return false;
   if (capabilities & kMotion) {
     for (size_t i = 0; i < 3; ++i)
-      if (!isfinite(telemetry.motion.accelerationG[i]) ||
-          !isfinite(telemetry.motion.angularRateDps[i])) return false;
-    if (!isfinite(telemetry.motion.peakAccelerationG) ||
-        !isfinite(telemetry.motion.peakAngularRateDps)) return false;
+      if (!finiteWireFloat(&telemetry.motion.accelerationG[i]) ||
+          !finiteWireFloat(&telemetry.motion.angularRateDps[i])) return false;
+    if (!finiteWireFloat(&telemetry.motion.peakAccelerationG) ||
+        !finiteWireFloat(&telemetry.motion.peakAngularRateDps)) return false;
   }
-  if ((capabilities & kHeartRate) && !isfinite(telemetry.pulse.beatsPerMinute)) return false;
+  if ((capabilities & kHeartRate) && !finiteWireFloat(&telemetry.pulse.beatsPerMinute)) return false;
   return true;
 }
 }  // namespace lil::protocol

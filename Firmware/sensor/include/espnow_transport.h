@@ -31,7 +31,8 @@ class EspNowTransport {
   ExchangeResult exchange(const lil::protocol::TelemetryPacket& packet,
                           const SensorRuntimeConfig& config,
                           bool trialBoot = false,
-                          bool liveStream = false, bool slowDiscovery = false);
+                          bool liveStream = false, bool slowDiscovery = false,
+                          uint8_t liveFailures = 0);
   ExchangeResult acknowledgeReset(const lil::protocol::TelemetryPacket& receipt,
                                   const lil::protocol::ConfigResponsePayload& request);
   ExchangeResult exchangeLpChannel(
@@ -59,28 +60,30 @@ class EspNowTransport {
     uint8_t payload[sizeof(lil::protocol::TelemetryPayload)];
   };
   struct PreparedTelemetry {
-    explicit PreparedTelemetry(uint32_t now) : startedMs(now) {}
-    TelemetryFrame frame;
-    uint32_t startedMs;
-    size_t size = 0;
+    void prepare(const lil::protocol::TelemetryPacket& packet);
+    TelemetryFrame frame{};
+    uint32_t startedMs = 0;
+    uint16_t payloadSize = 0;
+    bool refreshAge = false;
+    bool ready = false;
   };
   bool tryChannel(uint8_t channel, const uint8_t destination[6],
                    const lil::protocol::TelemetryPacket& packet,
-                   PreparedTelemetry& prepared,
                    ExchangeResult& result, int8_t baseTxPowerQuarterDbm,
                    uint8_t attempts, bool forceMaximumPower = false,
-                   uint32_t maxResponseWaitMs = 0);
+                   uint32_t maxResponseWaitMs = 0, uint8_t priorFailures = 0);
   void waitForTelemetrySend(ExchangeResult& result, const uint8_t destination[6]);
   bool waitForAuxiliarySend(uint32_t maxWaitMs, bool relativeToSendStart);
   // Release/acquire publishes completion without racing the Wi-Fi task.
+  // Pending send modes occupy the upper range so pending checks use one compare.
   enum class SendState : uint8_t {
     kIdle,
+    kSuccess,
+    kFailure,
     kTelemetry,
     kOta,
     kRecording,
     kAuxiliary,
-    kSuccess,
-    kFailure,
   };
   bool sendFrame(const uint8_t destination[6], const void* data, size_t size,
                  SendState mode = SendState::kAuxiliary);
@@ -90,23 +93,30 @@ class EspNowTransport {
   void setTxPowerCached(int8_t txPowerQuarterDbm);
   void setPeerRate(const uint8_t mac[6], bool highRate);
 
-  static EspNowTransport* instance_;
+  static std::atomic<EspNowTransport*> instance_;
+  // The callback fills every field and FreeRTOS copies the entire event.
   struct ResponseEvent {
-    lil::protocol::ConfigResponsePacket packet{};
-    uint8_t sourceMac[6]{};
-    int8_t rssi = 0;
-    bool completion = false;
+    lil::protocol::ConfigResponsePacket packet;
+    uint8_t sourceMac[6];
+    int8_t rssi;
+    bool completion;
   };
   bool receiveResponse(ExchangeResult& result, const uint8_t destination[6],
                        TickType_t waitTicks);
   void preferEnrollmentReply(ExchangeResult& result);
   void discover(const lil::protocol::TelemetryPacket& packet, const SensorRuntimeConfig& config,
-                PreparedTelemetry& prepared, ExchangeResult& result, bool slowDiscovery);
+                ExchangeResult& result, bool slowDiscovery);
   QueueHandle_t responses_ = nullptr;
-  struct OtaEvent { uint8_t mac[6]{}; lil::ota::Packet packet{}; bool completion = false; };
+  struct alignas(4) OtaEvent { lil::ota::Packet packet; uint8_t mac[6]; bool completion; };
   // Publish lazy queues only after initialization; Wi-Fi callbacks acquire them.
   std::atomic<QueueHandle_t> otaResponses_{nullptr};
-  struct RecordingEvent { uint8_t mac[6]{}; lil::recording::AckPacket packet{}; bool completion = false; };
+  // Keep the packed sequence and ACK identity word-aligned in the local queue.
+  struct alignas(4) RecordingEvent {
+    lil::recording::AckPacket packet{};
+    uint8_t mac[6]{};
+    bool completion = false;
+  };
+  static_assert(sizeof(RecordingEvent) == 48);
   std::atomic<QueueHandle_t> recordingResponses_{nullptr};
   std::atomic<SendState> sendState_{SendState::kIdle};
 #ifdef ESP_PLATFORM
@@ -128,12 +138,11 @@ class EspNowTransport {
   int8_t baseTxPower_ = 52;
   int8_t otaTxPower_ = 0;
   uint8_t recordingFailures_ = 0;
-#ifdef ESP_PLATFORM
   bool peerHighRate_ = false;
   bool otaLowRate_ = false;
   bool recordingLowRate_ = false;
   uint8_t ratedPeerMac_[6]{};
-#endif
+  PreparedTelemetry prepared_{};
 
 };
 

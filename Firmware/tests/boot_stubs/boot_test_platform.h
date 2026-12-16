@@ -27,13 +27,16 @@ constexpr int INPUT_PULLUP = 1, HIGH = 1, LOW = 0;
 inline uint32_t buttonPressMs = 0, buttonReleaseMs = 0;
 inline int digitalRead(int) { return testMillis >= buttonPressMs && testMillis < buttonReleaseMs ? LOW : HIGH; }
 inline void pinMode(int, int) {}
+constexpr int ESP_OK = 0;
 constexpr int ESP_SLEEP_WAKEUP_GPIO = 1, ESP_SLEEP_WAKEUP_TIMER = 2;
 inline int gpio_wakeup_enable(int, int) { return 0; }
 inline int gpio_wakeup_disable(int) { return 0; }
 inline int esp_sleep_enable_gpio_wakeup() { return 0; }
-inline int esp_sleep_enable_timer_wakeup(uint64_t) { return 0; }
+inline bool failWakeTimer = false;
+inline unsigned timerAttempts = 0, lightSleeps = 0;
+inline int esp_sleep_enable_timer_wakeup(uint64_t) { ++timerAttempts; return failWakeTimer ? -1 : 0; }
 inline int esp_sleep_disable_wakeup_source(int) { return 0; }
-inline int esp_light_sleep_start() { testMillis += 100; return 0; }
+inline int esp_light_sleep_start() { ++lightSleeps; testMillis += 100; return 0; }
 #define SENSOR_LOG_PRINTLN(...) ((void)0)
 
 namespace sensor {
@@ -82,7 +85,8 @@ class SensorConfigStore {
 };
 class EnvironmentalSensor {
  public:
-  bool begin(PowerController&, lil::protocol::EnvironmentalSensorType, float) { ++sensorStarts; powerOff = !sensorStartSucceeded; return sensorStartSucceeded; }
+  enum class StartMode : uint8_t { Acquire, Discovery, PairedWake };
+  bool begin(PowerController&, lil::protocol::EnvironmentalSensorType, float, StartMode = StartMode::Acquire) { ++sensorStarts; powerOff = !sensorStartSucceeded; return sensorStartSucceeded; }
   EnvironmentalReading readForReport(float) { return read(); }
   bool setCcs811Interval(uint32_t) { return !powerOff; }
   EnvironmentalReading readContinuous() { assert(!powerOff); ++ccsPoweredReports; return read(); }
@@ -110,7 +114,7 @@ class EspNowTransport {
  public:
   bool begin() { ++radioStarts; return radioAvailable; }
   void end() {}
-  ExchangeResult exchange(const lil::protocol::TelemetryPacket& packet, const SensorRuntimeConfig&, bool, bool = false, bool = false) {
+  ExchangeResult exchange(const lil::protocol::TelemetryPacket& packet, const SensorRuntimeConfig&, bool, bool = false, bool = false, uint8_t = 0) {
     lastReportVoltage = packet.payload.batteryMillivolts;
     if (packet.payload.flags & lil::protocol::kDiscoveryBeacon) lastBroadcastRevision = packet.payload.appliedConfigRevision;
     ++normalExchanges;
@@ -148,6 +152,7 @@ class SleepController {
 class RecordingStore {
  public:
   bool begin(lil::protocol::EnvironmentalSensorType) { return true; }
+  bool pendingSync() const { return false; }
   bool recording() { return false; }
   bool start() { return true; }
   void stop() {}
