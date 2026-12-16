@@ -23,6 +23,7 @@ build/
 !Firmware/releases/station-4.4.5.bin
 !Firmware/releases/station-4.4.10.bin
 !Firmware/releases/station-4.4.11.bin
+!Firmware/releases/station-4.4.16.bin
 *.elf
 *.map
 *.hex
