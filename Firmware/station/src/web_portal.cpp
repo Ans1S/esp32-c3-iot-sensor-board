@@ -2,7 +2,6 @@
 #include "filesystem_guard.h"
 #include "recording_json.h"
 #include "ota_service.h"
-#include "ota_page.h"
 #include "recording_archive.h"
 #include "sensor_timing.h"
 #include <memory>
@@ -26,7 +25,6 @@
 #include "dashboard_gzip.h"
 #include "setup_gzip.h"
 #include "login_gzip.h"
-#include "ota_gzip.h"
 
 namespace station {
 
@@ -499,7 +497,7 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
   });
   server_.on("/updates", HTTP_GET, [this]() {
     if (!requireAuthentication(true)) return;
-    sendPage(server_, kOtaPage, kOtaPlainSize, kOtaGzip, sizeof(kOtaGzip), kOtaEtag);
+    sendPage(server_, kDashboardPage, kDashboardPlainSize, kDashboardGzip, sizeof(kDashboardGzip), kDashboardEtag);
   });
   server_.on("/api/ota/cancel", HTTP_POST, [this]() {
     if (!requireAuthentication() || !verifyCsrf()) return;

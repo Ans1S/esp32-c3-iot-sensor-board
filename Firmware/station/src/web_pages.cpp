@@ -668,6 +668,91 @@ html[data-theme=dark] .restartOverlay{background:#0e1613ee}
 .restartBox{width:min(440px,100%);text-align:center;background:var(--card);border:1px solid var(--line);padding:28px;border-radius:20px}
 .restartSpinner{width:46px;height:46px;margin:0 auto 16px;border:4px solid var(--brand2);border-top-color:var(--brand);border-radius:50%;animation:turn 1s linear infinite}
 @keyframes turn{to{transform:rotate(360deg)}}
+#updates .otaHero{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin:0 0 22px}
+#updates .otaHeroBadge{display:inline-flex;align-items:center;gap:7px;padding:9px 13px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--muted);white-space:nowrap;font-size:13px;font-weight:600}
+#updates .otaHeroBadge i{width:8px;height:8px;border-radius:50%;background:#2fb46e}
+#updates .otaLayout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:stretch}
+#updates .otaLayout:has(#otaJob[hidden])>.otaUploadCard{grid-column:1/-1}
+#updates .otaWide{grid-column:1/-1}
+#updates .otaCardHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+#updates .otaCardDescription{color:var(--muted);font-size:13px}
+#updates .otaSlotGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#updates .otaSlotCard{display:flex;flex-direction:column;gap:10px;padding:15px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+#updates .otaSlotHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#updates .otaSlotMeta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+#updates .otaChip{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:var(--brand2);color:var(--brand);font-size:12px;font-weight:700}
+#updates .otaChip.mutedChip{background:var(--card);border:1px solid var(--line);color:var(--muted);font-weight:600}
+#updates .otaChip.warn{background:var(--warnbg);color:var(--warn)}
+#updates .otaSlotActions{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto}
+#otaUpload label{display:block;margin:16px 0 6px;color:var(--muted);font-size:14px;font-weight:650}
+#otaUpload label:first-child{margin-top:0}
+#otaFile{border:1px dashed var(--brand);padding:14px;font-size:14px;transition:background .15s,border-color .15s}
+#otaFile.dropReady{background:var(--brand2)}
+#otaFile::file-selector-button{padding:10px 12px;border:0;border-radius:8px;background:var(--brand2);color:var(--brand);font-weight:650;margin-right:12px;cursor:pointer}
+#updates .otaHint{margin-top:6px;font-size:12px;color:var(--muted)}
+#updates .otaBtnSm{margin-top:0;min-height:38px;padding:6px 12px;font-size:13px}
+#otaSubmit{width:100%;margin-top:16px}
+#updates .otaPreflight{display:flex;flex-direction:column;gap:10px;margin-block:18px}
+#updates .otaPreflight>div{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+#updates .otaPreflight>div>*{margin:0;font-size:14px}
+#updates .otaPreflight span{color:var(--muted)}
+#updates .otaPreflight b{text-align:right;overflow-wrap:anywhere}
+#updates .otaMessage{display:none;align-items:flex-start;gap:11px;margin-top:14px;padding:13px 15px;border-radius:13px}
+#updates .otaMessage.on{display:flex}
+#updates .otaMessage.info{background:var(--brand2);color:var(--brand)}
+#updates .otaMessage.warn{background:var(--warnbg);color:var(--warn)}
+#updates .otaMessage.bad{background:#fff0ee;color:var(--danger)}
+html[data-theme=dark] #updates .otaMessage.bad{background:#3d1e1c;color:#ffaca0}
+#updates .otaMessageIcon{font-size:17px;line-height:1.3}
+#updates .otaMessage b,#updates .otaMessage small{display:block}
+#updates .otaMessage small{margin-top:2px;color:var(--ink)}
+#otaJob{display:flex;flex-direction:column}
+#otaJobTitle{overflow-wrap:anywhere}
+#updates .otaProgressTop{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:9px}
+#updates .otaProgressTrack{height:12px;overflow:hidden;border-radius:999px;background:var(--line)}
+#updates .otaProgressTrack i{display:block;width:0;height:100%;border-radius:inherit;background:var(--brand);transition:width .25s ease-out}
+#updates .otaStages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:18px 0 14px}
+#updates .otaStage{position:relative;padding:12px 2px 0;color:var(--muted);font-size:11px;text-align:center}
+#updates .otaStage:before{content:"";position:absolute;top:0;left:0;width:100%;height:5px;border-radius:999px;background:var(--line)}
+#updates .otaStage.done:before,#updates .otaStage.active:before{background:var(--brand)}
+#updates .otaStage.active{color:var(--brand);font-weight:800}
+#updates .otaStage.failed{color:var(--danger)}
+#updates .otaStage.failed:before{background:var(--danger)}
+#updates .otaStateBadge{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border-radius:999px;background:var(--brand2);color:var(--brand);font-size:12px;font-weight:750;white-space:nowrap}
+#updates .otaStateBadge:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+#updates .otaStateBadge.warn{background:var(--warnbg);color:var(--warn)}
+#updates .otaStateBadge.bad{background:#fff0ee;color:var(--danger)}
+html[data-theme=dark] #updates .otaStateBadge.bad{background:#3d1e1c;color:#ffaca0}
+#updates .otaStateBadge.idle{background:var(--surface);border:1px solid var(--line);color:var(--muted)}
+#updates .otaReason{margin:12px 0 20px;padding:13px;border-radius:12px;background:var(--surface);color:var(--muted);font-size:14px;line-height:1.5}
+#otaCancel{margin-top:auto;align-self:flex-start}
+#updates .otaScroll{overflow:auto}
+#updates table{width:100%;border-collapse:collapse}
+#updates th,#updates td{padding:12px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+#updates th{color:var(--muted);font-size:12px;font-weight:700}
+#updates tbody tr:last-child td{border-bottom:0}
+#updates .otaSensorName{font-weight:750}
+#updates .otaSensorMac{color:var(--muted);font:11px ui-monospace,SFMono-Regular,Consolas,monospace}
+#updates .otaVersionBadge{display:inline-flex;padding:4px 8px;border-radius:999px;background:var(--brand2);color:var(--brand);font-size:12px;font-weight:800}
+#updates .otaVersionBadge.legacy{background:var(--surface);color:var(--muted)}
+#updates .otaActionGroup{display:inline-flex;gap:6px;align-items:center}
+#updates .otaPickNode,#updates .otaRetryNode{min-height:40px;padding:0 13px;border:0;border-radius:9px;background:var(--brand2);color:var(--brand);font-size:13px;font-weight:650;cursor:pointer}
+#updates .otaRetryNode{background:var(--warnbg);color:var(--warn)}
+#updates .otaPickNode:enabled:hover,#updates .otaRetryNode:enabled:hover{box-shadow:inset 0 0 0 2px var(--brand)}
+#updates .otaEmpty{padding:24px;text-align:center;color:var(--muted)}
+@media(max-width:860px){#updates .otaLayout,#updates .otaSlotGrid{grid-template-columns:minmax(0,1fr)}#otaJob{order:-1}}
+@media(max-width:760px){#updates .otaHero{align-items:flex-start;flex-direction:column;gap:10px}}
+@media(max-width:620px){
+  #updates .otaScroll table,#updates tbody{display:block;width:100%;min-width:0}
+  #updates thead{display:none}
+  #updates tbody tr{display:grid;grid-template-columns:1fr auto;gap:2px 10px;border-top:1px solid var(--line);padding:12px 0;align-items:center}
+  #updates tbody td{border:none;padding:3px 0;white-space:normal;overflow-wrap:anywhere}
+  #updates td:nth-child(2),#updates td:nth-child(3),#updates td:nth-child(4){grid-column:1}
+  #updates td:nth-child(3):before{content:"FW ";color:var(--muted)}
+  #updates td:last-child{grid-row:1/5;grid-column:2;align-self:center}
+  #updates .otaStages{gap:4px}
+  #updates .otaStage{font-size:10px;overflow-wrap:anywhere}
+}
 @media(prefers-reduced-motion:no-preference){
   @keyframes showPanel{from{opacity:.55}}
   .wizardStep.on,#dashboardLayout:not([hidden]),.pendingPanel.on,#settings.on .settingsCard:not([hidden]),#settings.on .dangerCard:not([hidden]){animation:showPanel .15s ease-out}
@@ -745,7 +830,7 @@ html[data-theme=dark] .restartOverlay{background:#0e1613ee}
 @media(max-width:420px){#dashboardLayout .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#dashboardLayout select{padding-inline:5px}}
 @media(max-width:390px){.sensorSummary .values{gap:6px}.detailGrid .values{gap:6px}.toast{left:12px;right:12px;max-width:none}}
 @media(pointer:coarse){.sensorOpen,.dashboardTools .btn,.chartNavigation .btn,.chartCursorActions .btn{min-height:44px}.chartCursorActions .btn{min-width:44px}.sensorSummary .value{min-height:76px}}
-</style></head><body><header class="top"><div class="logo" id="homeLogo" role="button" tabindex="0" aria-label="Open overview"><div class="mark">⚡</div><div><b>W-Charger</b><small>Station</small></div></div><nav class="nav" aria-label="Main navigation"><button class="on" data-view="overview" aria-label="Overview"><span>Overview</span></button><button data-view="settings" aria-label="Settings"><span>Settings</span></button><button id="logoutLink" class="navLink" type="button" style="display:none" aria-label="Sign out" onclick="signOut()"><span>Sign out</span></button><label class="themeControl" for="dashboardTheme"><select id="dashboardTheme" class="themeMode" aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></nav></header><main>
+</style></head><body><header class="top"><div class="logo" id="homeLogo" role="button" tabindex="0" aria-label="Open overview"><div class="mark">⚡</div><div><b>W-Charger</b><small>Station</small></div></div><nav class="nav" aria-label="Main navigation"><button class="on" data-view="overview" aria-current="page" aria-label="Overview"><span>Overview</span></button><button data-view="settings" aria-label="Settings"><span>Settings</span></button><button data-view="updates" aria-label="Firmware updates"><span>Updates</span></button><button id="logoutLink" class="navLink" type="button" style="display:none" aria-label="Sign out" onclick="signOut()"><span>Sign out</span></button><label class="themeControl" for="dashboardTheme"><select id="dashboardTheme" class="themeMode" aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></nav></header><main>
 <section id="overview" class="view on"><span id="sensorCount" hidden>0</span><span id="onlineCount" hidden>0</span><span id="pendingCount" hidden>0</span><span id="cloudState" hidden>–</span><div id="storageMessage" class="cloudMessage bad" role="status" style="display:none"></div><div id="securityBanner" style="display:none"></div><div id="cloudMessage" style="display:none"></div><div id="pendingPanel" class="card pendingPanel"><div class="sectionHead" style="margin:0 0 10px"><div><h2>Add sensor</h2><div class="muted">Detected nearby devices ready to configure.</div></div><button class="btn secondary" id="closePending">Close</button></div><div id="pendingList" class="pendingList"></div></div><div class="overviewTop"><div id="dashboardTools" class="dashboardTools"><div class="dashboardToolsLead"><h2 id="dashboardTitle">Your sensors</h2><span id="visibleSensorCount" class="muted"></span></div><div class="actionRow"><button class="btn secondary" onclick="openDashboardLayout()">Arrange</button><button id="toggleHiddenBtn" class="btn secondary" hidden onclick="showHiddenSensors=!showHiddenSensors;renderSensors(statusData.sensors.filter(n=>n.provisioned))">Show hidden</button><button class="btn" id="addSensorButton">+ Find sensors</button></div></div><div id="sensorDetailBack" hidden><button class="btn secondary" onclick="closeSensorDetail()">← All sensors</button></div><div id="connection" class="badge"><i></i><span>Checking connection</span></div></div><section id="dashboardLayout" class="card dashboardLayout" hidden></section><div id="sensorGrid" class="sensorGrid"></div></section>
 <section id="settings" class="view">
 <div class="settingsHero"><h1>Settings</h1></div><div id="notice" class="notice"></div>
@@ -755,6 +840,14 @@ html[data-theme=dark] .restartOverlay{background:#0e1613ee}
 <details class="card" style="margin-top:12px"><summary class="channelTitle"><div><h3>Create new cloud channel</h3><div class="muted" style="font-size:12px">Name, description and up to eight fields.</div></div><span class="fieldBadge">+</span></summary><form id="cloudCreateForm" class="remoteForm"><label>Name</label><input name="name" maxlength="80" required placeholder="e.g. Home climate"><label>Description</label><input name="description" maxlength="255" placeholder="Optional"><div class="fieldNames"><div><label>Field 1</label><input name="field1" maxlength="80" placeholder="Temperature"></div><div><label>Field 2</label><input name="field2" maxlength="80" placeholder="Humidity"></div><div><label>Field 3</label><input name="field3" maxlength="80"></div><div><label>Field 4</label><input name="field4" maxlength="80"></div><div><label>Field 5</label><input name="field5" maxlength="80"></div><div><label>Field 6</label><input name="field6" maxlength="80"></div><div><label>Field 7</label><input name="field7" maxlength="80"></div><div><label>Field 8</label><input name="field8" maxlength="80"></div></div><div class="row"><div><label>Tags</label><input name="tags" maxlength="160" placeholder="home, climate"></div><div><label>External URL</label><input name="url" maxlength="200" placeholder="https://..."></div></div><div class="fieldNames"><div><label>Latitude</label><input name="latitude" type="number" min="-90" max="90" step="any" placeholder="Optional"></div><div><label>Longitude</label><input name="longitude" type="number" min="-180" max="180" step="any" placeholder="Optional"></div><div><label>Elevation (m)</label><input name="elevation" type="number" min="-10000" max="100000" step="any" placeholder="Optional"></div></div><label>Metadata</label><input name="metadata" maxlength="512" placeholder="Optional"><label class="checkLine"><input name="publicFlag" type="checkbox"> Show channel publicly</label><button class="btn" style="margin-top:12px" type="submit">Create channel</button></form></details>
 <div class="sectionHead"><div><h2>Local channel profiles</h2><div class="muted" style="font-size:12px">Up to six reusable channel assignments.</div></div></div><div id="channelGrid" class="channelGrid"></div>
 <div class="card dangerCard" style="margin-top:16px"><div class="settingsCardHead"><div class="cardIcon">⚠️</div><div><h2>Factory reset</h2><div class="settingsDescription">Clears local Wi-Fi, password, sensors and stored history. ThingSpeak channels are untouched.</div></div></div><form data-api="/api/factory-reset"><label>Enter RESET to confirm</label><input name="confirm" autocomplete="off"><button class="btn danger" style="margin-top:12px" type="submit">Reset W-Charger</button></form></div></section>
+<section id="updates" class="view">
+<div class="otaHero"><div><h1>Firmware updates</h1><div class="muted">Stage signed PCB V3 and PCB V4 packages together. Matching sensors update automatically on their next contact.</div></div><div class="otaHeroBadge"><i></i><span id="otaReady">Checking update service</span></div></div>
+<div class="otaLayout">
+<section id="otaSlotsCard" class="card otaWide" hidden><div class="otaCardHead"><div><h2>Staged firmware slots</h2><div class="otaCardDescription">Both PCB V3 and PCB V4 packages stay compressed in station flash and roll out automatically one node at a time.</div></div></div><div id="otaSlotsGrid" class="otaSlotGrid"></div></section>
+<section class="card otaUploadCard"><div class="otaCardHead"><div><h2>Stage firmware</h2><div class="otaCardDescription">Select one or both signed .ota files (PCB V3 and/or PCB V4) and verify compatibility before staging.</div></div></div><form id="otaUpload"><label for="otaTarget">1. Update target</label><select id="otaTarget" required></select><label for="otaFile">2. Select signed .ota package(s)</label><input id="otaFile" type="file" accept=".ota" multiple required><div class="otaHint">Tip: You can pick or drop both V3 and V4 .ota packages at once in automatic fleet mode.</div><div class="otaPreflight"><div><span>Installed</span><b id="otaInstalledValue">—</b></div><div><span>Package</span><b id="otaPackageValue">Select a file</b></div><div><span>Compatibility</span><b id="otaCompatibilityValue">Not checked</b></div></div><div id="otaPreflightMessage" class="otaMessage" role="status"></div><button id="otaSubmit" class="btn" type="submit">Upload and stage</button></form><div id="otaUploadMessage" class="otaMessage" role="alert"></div><div id="otaStatusMessage" class="otaMessage" role="status" aria-live="polite"></div></section>
+<section id="otaJob" class="card" hidden><div class="otaCardHead"><div><h2 id="otaJobTitle">Update progress</h2><div class="otaCardDescription">Live transfer status reported by the sensor</div></div></div><div class="otaProgressTop"><span id="otaStateBadge" class="otaStateBadge">Waiting</span><b id="otaPercent">0%</b></div><div class="otaProgressTrack" role="progressbar" aria-label="Firmware transfer progress" aria-valuemin="0" aria-valuemax="100"><i id="otaProgress"></i></div><div class="otaStages"><div class="otaStage" data-stage="0">Queued</div><div class="otaStage" data-stage="1">Transfer</div><div class="otaStage" data-stage="2">Verify</div><div class="otaStage" data-stage="3">Restart</div><div class="otaStage" data-stage="4">Confirmed</div></div><div id="otaBytes" class="muted"></div><div id="otaJobReason" class="otaReason"></div><button id="otaCancel" class="btn danger" type="button">Cancel pending update</button></section>
+<section class="card otaWide"><div class="otaCardHead"><div><h2>Sensor fleet</h2><div class="otaCardDescription">Installed versions and automatic rollout state reported by each sensor.</div></div></div><div class="otaScroll"><table><thead><tr><th>Sensor</th><th>Board</th><th>Software</th><th>Rollout status</th><th>Action</th></tr></thead><tbody id="otaNodes"></tbody></table></div></section>
+</div></section>
 </main>
 <div id="sensorModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="wizardTitle"><div class="modalCard"><div class="modalHead"><div><h2 id="wizardTitle">Configure sensor</h2><div id="wizardSubtitle" class="muted" style="font-size:12px"></div></div><button type="button" class="close" id="closeWizard" aria-label="Close">×</button></div><div id="wizardProgress" class="wizardProgress"></div><form id="sensorWizardForm"><input id="wizardMac" name="mac" type="hidden"><input name="channelId" type="hidden" value="0"><input name="writeKey" type="hidden" value="">
 <div class="wizardStep"><label for="wizardName">Name</label><input id="wizardName" name="name" maxlength="24"><label for="wizardSensorType">Sensor board</label><select id="wizardSensorType" name="sensorType"><option value="1">BME280 · temperature, humidity, pressure</option><option value="2">BME680 · climate + IAQ</option><option value="6">BMP280 · temperature, pressure</option><option value="7">BME688 · climate + IAQ (BSEC2)</option><option value="8">CCS811 · eCO₂ and TVOC</option><option value="9">TOF400C-VL53L1X · laser distance (up to 4 m)</option><option value="10">AS7341 · 10-channel optical spectrum</option><option value="3">LSM6DSOX · acceleration &amp; angular rate</option><option value="4">TMP117 · precision temperature</option><option value="5">MAX30102 · heart rate &amp; optical</option><option value="0">Auto detect</option><option value="255">Battery only (no I²C sensor)</option></select><div id="sensorProfileChips" class="sensorProfileChips"></div><div id="sensorTypeHint" class="helper"></div><div id="wizardIntervalGroup"><label id="wizardIntervalLabel">Measurement interval</label><div id="wizardInterval" class="intervalControl"></div></div><details class="calibrationBox"><summary id="wizardCalibrationSummary">Calibration &amp; correction</summary><div id="wizardTempOffsetGroup" class="calSection"><label for="wizardTemperatureOffset">BME680/BME688 temperature offset (°C)</label><input id="wizardTemperatureOffset" name="temperatureOffsetC" type="number" min="-10" max="10" step="0.1" value="0.466"></div><div id="iaqCalibrationGuide" class="calSection"><b id="iaqCalibrationTitle">IAQ learning state (BSEC ULP · 5 min)</b><div id="iaqCalibrationState" class="helper"></div><button id="resetIaqCalibration" class="btn secondary" type="button" style="margin-top:8px">Restart IAQ learning state</button></div><div id="wizardMotionCalGroup" class="calSection" style="display:none"><b>Motion resting reference</b><div id="wizardMotionCalState" class="helper"></div><div class="actionRow" style="margin-top:8px"><button id="wizardZeroMotion" class="btn secondary" type="button">Zero axes here</button><button id="wizardClearMotion" class="btn secondary" type="button">Clear reference</button></div></div><div class="calSection"><b>Battery voltage calibration</b><div id="batteryCalibrationState" class="helper"></div><label for="batteryReferenceVoltage">Multimeter reference voltage (V)</label><input id="batteryReferenceVoltage" name="batteryReferenceVoltage" type="number" min="2" max="5" step="0.001" placeholder="e.g. 3.842"><label class="checkLine"><input id="resetBatteryCalibration" name="resetBatteryCalibration" type="checkbox"> Reset calibration to default</label></div></details></div>
@@ -762,7 +855,37 @@ html[data-theme=dark] .restartOverlay{background:#0e1613ee}
 <div class="wizardStep"><h3>ThingSpeak field mapping</h3><p class="muted" style="font-size:12.5px;margin:4px 0 10px">Only fields supported by this sensor are shown.</p><div class="fieldGrid"><div class="fieldRow" data-ts-field="temperature"><label>Temperature</label><select id="wizardTemperature" name="temperatureField"></select></div><div class="fieldRow" data-ts-field="humidity"><label>Humidity</label><select id="wizardHumidity" name="humidityField"></select></div><div class="fieldRow" data-ts-field="pressure"><label>Pressure</label><select id="wizardPressure" name="pressureField"></select></div><div class="fieldRow" data-ts-field="iaq"><label>IAQ</label><select id="wizardIaq" name="iaqField"></select></div><div class="fieldRow" data-ts-field="gas"><label>Gas resistance</label><select id="wizardGasResistance" name="gasResistanceField"></select></div><div class="fieldRow" data-ts-field="battery"><label>Battery</label><select id="wizardBattery" name="batteryField"></select></div></div></div><div class="wizardNav"><details class="maintenance" id="maintenance"><summary>Reset or delete</summary><button id="deleteSensor" type="button" class="btn danger">Delete sensor</button><button id="resetSensor" type="button" class="btn danger">Reset sensor</button></details><button id="wizardBack" type="button" class="btn secondary">Back</button><button id="wizardNext" type="button" class="btn">Next</button></div></form></div></div><div id="toast" class="toast" role="status"></div>
 <script>
 let csrf='',config={},statusData={sensors:[],cloud:{}},remoteChannels=[],wizardStep=0,currentSensor=null,wizardGeneration=0,sensorSaveActive=false,chartMetrics={},chartWindows={},stationHistory={},historyRevisions={},historyBuckets={},statusRequestActive=false,statusRequestStartedAt=0,statusFailureCount=0,sensorRenderSignature='';const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),intervalPresets=[1,2,5,10,30,60,300,600,900,1800,3600];async function requestJson(url,timeout=8000){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);try{const response=await fetch(url,{cache:'no-store',signal:controller.signal});if(response.status===401){location.replace('/login');throw new Error('Authentication required')}if(!response.ok)throw new Error(`HTTP ${response.status}`);return await response.json()}finally{clearTimeout(timer)}}document.body.insertAdjacentHTML('beforeend','<div id="restartOverlay" class="restartOverlay"><div class="restartBox"><div class="restartSpinner"></div><h2>W-Charger is restarting</h2><p id="restartStatus" class="muted">Applying settings. The station will be detected automatically.</p><button id="retryRestart" class="btn secondary" style="display:none" type="button">Try again</button></div></div>');wchargerTheme.bind();
-document.querySelectorAll('.nav button[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='overview'){openDashboardHome();return}history.replaceState(null,'','#settings');showView('settings')});let sensorsRenderDirty=false;function showView(id){if(!$(id).classList.contains('on'))window.scrollTo(0,0);document.querySelectorAll('.nav button[data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===id));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===id));if(id==='overview'&&sensorsRenderDirty){sensorsRenderDirty=false;renderSensors((statusData.sensors||[]).filter(n=>n.provisioned))}}if(location.hash==='#settings')showView('settings');addEventListener('hashchange',()=>showView(location.hash==='#settings'?'settings':'overview'));
+let sensorsRenderDirty=false,otaRenderDirty=true,otaRenderedOnce=false,lastStatusLoadedAt=0;
+function initialRouteView(){if(location.pathname==='/updates'||location.hash==='#updates')return'updates';if(location.hash==='#settings')return'settings';return'overview'}
+function showView(id){
+  const el=$(id);if(!el)return;
+  const changed=!el.classList.contains('on');
+  if(changed&&window.scrollY>0)window.scrollTo({top:0,behavior:'instant'});
+  document.querySelectorAll('.nav button[data-view]').forEach(b=>{const on=b.dataset.view===id;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===id));
+  document.title=id==='settings'?'Settings · W-Charger':id==='updates'?'Firmware updates · W-Charger':'W-Charger Dashboard';
+  if(id==='overview'){
+    if(sensorsRenderDirty){sensorsRenderDirty=false;renderSensors((statusData.sensors||[]).filter(n=>n.provisioned))}
+    window._stopOtaPoll?.();
+    if(changed&&lastStatusLoadedAt&&Date.now()-lastStatusLoadedAt>2000)loadStatus();
+  }else if(id==='updates'){
+    if(otaRenderDirty||!otaRenderedOnce)window._renderOtaView?.();
+    window._startOtaPoll?.();
+  }else{
+    window._stopOtaPoll?.();
+  }
+  if(changed)window._scheduleDashboardPoll?.();
+}
+document.querySelectorAll('.nav button[data-view]').forEach(b=>b.onclick=()=>{
+  const view=b.dataset.view;
+  if(view==='overview'){openDashboardHome();return}
+  if(view==='updates'){openUpdatesView();return}
+  const base=location.pathname==='/updates'?'/dashboard':location.pathname;
+  history.replaceState(null,'',base+'#settings');showView('settings');
+});
+const bootView=initialRouteView();if(bootView!=='overview')showView(bootView);
+addEventListener('hashchange',()=>showView(initialRouteView()));
+addEventListener('popstate',()=>showView(initialRouteView()));
 function age(ms){if(!ms&&ms!==0)return'–';if(ms<15000)return'just now';const m=Math.round(ms/60000);if(m<60)return`${m} min ago`;const h=Math.round(m/60);return h<48?`${h} h ago`:`${Math.round(h/24)} d ago`}function metric(v,d=1){return v!==null&&v!==''&&Number.isFinite(Number(v))?Number(v).toFixed(d):'–'}function fieldOptions(value){let html='<option value="0">Do not upload</option>';for(let i=1;i<=8;i++)html+=`<option value="${i}" ${Number(value)===i?'selected':''}>Field ${i}</option>`;return html}function fieldName(v){return Number(v)?`Field ${v}`:'Do not upload'}
 function sensorTypeName(type){return({0:'Auto detect',1:'BME280',2:'BME680',3:'LSM6DSOX',4:'TMP117',5:'MAX30102',6:'BMP280',7:'BME688',8:'CCS811',9:'TOF400C-VL53L1X',10:'AS7341',255:'No environmental sensor'})[Number(type)]||'Unknown'}function iaqAccuracyText(value){return['0 · learning','1 · low','2 · medium','3 · high'][Number(value)]||'unknown'}function iaqBand(value){const v=Number(value);if(!Number.isFinite(v))return null;if(v<=50)return{range:'0–50',category:'Excellent',advice:'Indoor air quality is excellent.',color:'#169bd5'};if(v<=100)return{range:'51–100',category:'Good',advice:'Indoor air quality is good.',color:'#2db84d'};if(v<=150)return{range:'101–150',category:'Lightly polluted',advice:'Consider ventilating the room.',color:'#f1df16',ink:'#172019'};if(v<=200)return{range:'151–200',category:'Moderately polluted',advice:'Ventilation is recommended.',color:'#ff6b16'};if(v<=250)return{range:'201–250',category:'Heavily polluted',advice:'Ventilate the room and check for pollutant sources.',color:'#9b1464'};if(v<=350)return{range:'251–350',category:'Severely polluted',advice:'Ventilate thoroughly and reduce pollutant sources.',color:'#df101b'};return{range:'351–500',category:'Extremely polluted',advice:'Ventilate immediately and investigate pollutant sources.',color:'#8b0000'}}function iaqCalibrationText(n){if(![2,7].includes(Number(n?.sensorType)))return'No BME680/BME688 reading available yet.';const accuracy=Number(n.iaqAccuracy||0),elapsed=Number(n.iaqCalibrationElapsedMinutes||0),normalOperation=Number(n.iaqCalibrationPhase||0)>=3,flags=Number(n.telemetryFlags||0),rawFallback=Boolean(flags&32),elapsedText=elapsed===1?'1 minute':`${elapsed} minutes`,source=rawFallback?'Direct Bosch raw reading; the last valid BSEC IAQ is retained when available':'Bosch BSEC Static IAQ',state=rawFallback?'No fresh IAQ was available in this cycle; BSEC retries at the next 5-minute measurement':!normalOperation?`Learning has run for ${elapsedText} and ends automatically when BSEC accuracy first reaches 1; its duration depends on changing air conditions`:'Normal IAQ operation is active; BSEC continues refining the baseline in the background',radio=Math.max(1,Math.round(Number(n.sleepSeconds||300)/60));return `Accuracy ${iaqAccuracyText(accuracy)} · ${state}. Source: ${source}. Internal ULP measurement every 5 min; radio and ThingSpeak strictly every ${radio} min.`}
 function sensorModeInfo(n){const mode=Number(n?.operatingMode),type=Number(n?.sensorType);if(mode===6)return{label:'Battery protection',css:'energy',detail:'Sensors off; deep sleep with battery report once every 24 hours'};if(mode===5&&type===8)return{label:'Continuous gas sensing',css:'energy',detail:'The CCS811 stays powered between reports.'};if(mode===5)return{label:'Live precision measurement',css:'recovery',detail:type===5?'Active optical recording (25 Hz waveform / 1 s pulse); sensor and CPU stay powered':'Active temperature recording (1 s cycle); sensor and CPU stay powered'};if(mode===4)return{label:'Continuous motion',css:'recovery',detail:'Active 104 Hz FIFO recording; sensor and CPU stay powered'};if(mode===1)return{label:'Setup mode',css:'setup',detail:'Broadcast discovery on all 13 channels'};if(mode===2&&type===5)return{label:'Standby (light sleep)',css:'energy',detail:'Sensor rail off; light sleep with GPIO9 (SW2) wake and 5-second station check-in'};if(mode===2&&[3,4].includes(type))return{label:'Interval measurement',css:'energy',detail:'Sensor rail off between intervals; light sleep with GPIO9 (SW2) wake'};if(mode===2)return{label:'Energy-saving mode',css:'energy',detail:'Sensor rail off, ESP32-C3 deep sleep and unicast on the saved channel'};if(mode===3)return{label:'Channel recovery',css:'recovery',detail:'Saved channel failed; searching for the station'};return{label:'Mode unknown',css:'unknown',detail:'Waiting for a current sensor report'}}function sensorModeBadge(n){const mode=sensorModeInfo(n);return `<span class="modeBadge ${mode.css}" title="${mode.detail}">${mode.label}</span>`}
@@ -816,7 +939,7 @@ async function copyRemoteUrl(url){try{await navigator.clipboard.writeText(url);n
 async function deleteProfile(slot){if(!confirm('Remove this channel profile? Assigned sensor uploads will be disabled.'))return;try{const j=await apiPost('/api/delete-channel-profile',new URLSearchParams({slot:String(slot)}));notify(j.message);await loadConfig();await loadStatus()}catch(e){notify(e.message,true)}}
 async function syncLegacyHistories(sensors,serial=historyLoadSerial){await Promise.all(sensors.map(async n=>{const revision=Number(n.live?n.liveRevision:n.historyRevision||0);if(n.live){if(n.recording?.session&&feedbackSessions[n.mac]!==n.recording.session){feedbackSessions[n.mac]=n.recording.session;stationHistory[n.mac]=[];delete historyRevisions[n.mac];delete recoveryMeasurements[n.mac]}if(historyRevisions[n.mac]===revision&&stationHistory[n.mac]){stationHistory[n.mac]=stationHistory[n.mac].filter(p=>p.receivedT>=Date.now()-60000);return}try{const cutoff=Date.now()-60000,previous=(stationHistory[n.mac]||[]).filter(p=>(p.sensorType==null||p.sensorType===n.sensorType)&&p.receivedT>=cutoff),last=previous.at(-1),url='/api/history?mac='+encodeURIComponent(n.mac)+'&source=live';let data=await requestJson(url+(last?.id!=null?'&afterMs='+last.id:'')),now=Date.now(),base=previous;if(last?.id!=null&&!(data.points||[]).length&&(n.recording?.state===2||[4,5].includes(Number(n.operatingMode)))&&Number(n.ageMs)<5000){data=await requestJson(url);now=Date.now();base=[];}if(serial!==historyLoadSerial||selectedSensorMac!==n.mac)return;stationHistory[n.mac]=[...base,...(data.points||[]).map(p=>({...p,t:now-Number(p.measurementAgeMs??p.ageMs),receivedT:now-Number(p.ageMs),estimateT:now-Number(p.estimateAgeMs??p.ageMs),wave:(p.wave||[]).map(w=>({...w,t:now-Number(w.ageMs)}))}))].filter(p=>p.receivedT>=now-60000).slice(-1201);historyBuckets[n.mac]=Number(data.bucketSeconds);historyRevisions[n.mac]=revision}catch(e){if(!stationHistory[n.mac])stationHistory[n.mac]=[]}return;}if(stationHistory[n.mac]&&historyRevisions[n.mac]===revision)return;try{const previous=stationHistory[n.mac]||[],incremental=Number(n.sleepSeconds)<60&&historyBuckets[n.mac]===Number(n.sleepSeconds)&&previous.length&&revision>=Number(historyRevisions[n.mac]||0),since=incremental?Math.floor(previous[previous.length-1].t/1000):0,data=await requestJson('/api/history?mac='+encodeURIComponent(n.mac)+'&since='+since);if(serial!==historyLoadSerial||selectedSensorMac!==n.mac)return;stationHistory[n.mac]=incremental?[...new Map([...previous,...(data.points||[])].map(p=>[p.t,p])).values()].sort((a,b)=>a.t-b.t).slice(-900):data.points||[];historyBuckets[n.mac]=Number(data.bucketSeconds||n.sleepSeconds||1800);historyRevisions[n.mac]=revision}catch(e){if(!stationHistory[n.mac])stationHistory[n.mac]=[]}}))}
 let dashboardRefreshSeconds=1,selectUpdateDeferred=false;function setDashboardRefresh(value){dashboardRefreshSeconds=Number(value);window._scheduleDashboardPoll?.()}
-async function loadStatus(initialStatus=null){if(statusRequestActive&&Date.now()-statusRequestStartedAt<15000)return;if(recordingTransfers)return;statusRequestActive=true;statusRequestStartedAt=Date.now();try{const s=initialStatus?await initialStatus:await requestJson('/api/status?ts='+Date.now());statusFailureCount=0;if(!csrf||Number(s.uptimeMs)<Number(statusData.uptimeMs)){if(Number(s.uptimeMs)<Number(statusData.uptimeMs)){stationHistory={};historyRevisions={};historyBuckets={};for(const mac of Object.keys(historyPartial)){delete historyPartial[mac];delete historyRanges[mac]}}loadConfig().catch(()=>{})}for(const n of s.sensors||[]){const old=(statusData.sensors||[]).find(x=>x.mac===n.mac);if(old&&(Number(old.sensorType)!==Number(n.sensorType)||Number(old.configuredSensorType)!==Number(n.configuredSensorType))){delete stationHistory[n.mac];delete historyRevisions[n.mac];delete historyBuckets[n.mac];delete historyPartial[n.mac];delete historyRanges[n.mac];delete chartMetrics[n.mac];delete chartEnds[n.mac];delete feedbackSessions[n.mac];delete recoveryMeasurements[n.mac];const v=recordingViews[n.mac];if(v){v.controller?.abort();v.request=(v.request||0)+1;v.selected='';v.points=[];v.busy=false;v.error='';v.listChecked=0;}}}statusData=s;const refresh=$('dashboardRefresh');if(refresh){const live=(s.sensors||[]).some(n=>n.live&&n.provisioned);refresh.disabled=live;if(live){refresh.innerHTML=`<option>Automatic · ${livePollMs()} ms</option>`}else if(refresh.options.length===1){const selectedRefresh=dashboardDraft?.refresh??dashboardRefreshSeconds;refresh.innerHTML=[1,2,5,10].map(v=>`<option value="${v}" ${v===selectedRefresh?'selected':''}>${v} second${v===1?'':'s'}</option>`).join('')}}await syncHistories(s.sensors||[]);$('connection').classList.toggle('ok',s.wifi.connected);$('connection').querySelector('span').textContent=s.wifi.connected?`Wi-Fi connected · ${s.wifi.ip}`:(s.wifi.apActive?'Setup Wi-Fi active':'Wi-Fi offline');$('currentWifi').textContent=s.wifi.connected?`Connected to ${s.wifi.ssid} · ${s.wifi.ip} · radio channel ${s.wifi.channel}`:`Not connected · saved: ${config.wifiSsid||'no home Wi-Fi'}`;const configured=(s.sensors||[]).filter(n=>n.provisioned),pending=(s.sensors||[]).filter(n=>!n.provisioned);$('sensorCount').textContent=configured.length;$('onlineCount').textContent=configured.filter(n=>n.online).length;$('pendingCount').textContent=pending.length;renderStorageStatus(s.storageAvailable);renderCloud(s.cloud||{});renderPending(pending);syncRecordingLists(configured.filter(n=>n.mac===selectedSensorMac));const renderSignature=JSON.stringify(configured.map(n=>[n.mac,n.name,n.pcbVersion,n.sensorType,n.configuredSensorType,n.configPending,n.motionReference,n.online,n.revision,n.appliedRevision,n.temperature,n.humidity,n.pressure,n.iaq,n.iaqAccuracy,n.gasResistanceOhms,n.batteryMv,n.telemetryFlags,n.operatingMode,n.sleepSeconds,n.reportIntervalMs,n.historyRevision,n.history?.points,n.history?.pendingPoints,n.ax,n.ay,n.az,n.gx,n.gy,n.gz,n.peakAcceleration,n.peakAngularRate,n.motionOverrun,n.liveRevision,n.heartRate,n.pulseStatus,n.pulseQuality,n.eco2,n.tvoc,n.ccsStatus,n.ccsError,n.distanceMm,n.signalRateKcps,n.ambientRateKcps,n.rangeStatus,n.spectral,n.spectralGain,n.spectralStatus,n.recording,n.seen?(n.live?Math.floor(Date.now()/Math.max(1000,livePollMs())):age(n.ageMs)):0]));if(renderSignature!==sensorRenderSignature){sensorRenderSignature=renderSignature;if(!$('sensorModal').classList.contains('on')&&$('overview').classList.contains('on')){sensorsRenderDirty=false;renderSensors(configured)}else{sensorsRenderDirty=true}}}catch(e){statusFailureCount++;$('connection').classList.remove('ok');$('connection').querySelector('span').textContent='Station unreachable';$('currentWifi').textContent='Connection status could not be loaded.';$('cloudMessage').style.display='flex';$('cloudMessage').className='cloudMessage bad';$('cloudMessage').innerHTML='<div>!</div><div><b>Station unreachable</b><small>Status could not be loaded. Retrying automatically.</small></div>'}finally{statusRequestActive=false;statusRequestStartedAt=0}}
+async function loadStatus(initialStatus=null){if(statusRequestActive&&Date.now()-statusRequestStartedAt<15000)return;if(recordingTransfers)return;statusRequestActive=true;statusRequestStartedAt=Date.now();try{const s=initialStatus?await initialStatus:await requestJson('/api/status?ts='+Date.now());statusFailureCount=0;if(!csrf||Number(s.uptimeMs)<Number(statusData.uptimeMs)){if(Number(s.uptimeMs)<Number(statusData.uptimeMs)){stationHistory={};historyRevisions={};historyBuckets={};for(const mac of Object.keys(historyPartial)){delete historyPartial[mac];delete historyRanges[mac]}}loadConfig().catch(()=>{})}for(const n of s.sensors||[]){const old=(statusData.sensors||[]).find(x=>x.mac===n.mac);if(old&&(Number(old.sensorType)!==Number(n.sensorType)||Number(old.configuredSensorType)!==Number(n.configuredSensorType))){delete stationHistory[n.mac];delete historyRevisions[n.mac];delete historyBuckets[n.mac];delete historyPartial[n.mac];delete historyRanges[n.mac];delete chartMetrics[n.mac];delete chartEnds[n.mac];delete feedbackSessions[n.mac];delete recoveryMeasurements[n.mac];const v=recordingViews[n.mac];if(v){v.controller?.abort();v.request=(v.request||0)+1;v.selected='';v.points=[];v.busy=false;v.error='';v.listChecked=0;}}}statusData=s;const refresh=$('dashboardRefresh');if(refresh){const live=(s.sensors||[]).some(n=>n.live&&n.provisioned);refresh.disabled=live;if(live){refresh.innerHTML=`<option>Automatic · ${livePollMs()} ms</option>`}else if(refresh.options.length===1){const selectedRefresh=dashboardDraft?.refresh??dashboardRefreshSeconds;refresh.innerHTML=[1,2,5,10].map(v=>`<option value="${v}" ${v===selectedRefresh?'selected':''}>${v} second${v===1?'':'s'}</option>`).join('')}}await syncHistories(s.sensors||[]);$('connection').classList.toggle('ok',s.wifi.connected);$('connection').querySelector('span').textContent=s.wifi.connected?`Wi-Fi connected · ${s.wifi.ip}`:(s.wifi.apActive?'Setup Wi-Fi active':'Wi-Fi offline');$('currentWifi').textContent=s.wifi.connected?`Connected to ${s.wifi.ssid} · ${s.wifi.ip} · radio channel ${s.wifi.channel}`:`Not connected · saved: ${config.wifiSsid||'no home Wi-Fi'}`;const configured=(s.sensors||[]).filter(n=>n.provisioned),pending=(s.sensors||[]).filter(n=>!n.provisioned);$('sensorCount').textContent=configured.length;$('onlineCount').textContent=configured.filter(n=>n.online).length;$('pendingCount').textContent=pending.length;renderStorageStatus(s.storageAvailable);renderCloud(s.cloud||{});renderPending(pending);syncRecordingLists(configured.filter(n=>n.mac===selectedSensorMac));const renderSignature=JSON.stringify(configured.map(n=>[n.mac,n.name,n.pcbVersion,n.sensorType,n.configuredSensorType,n.configPending,n.motionReference,n.online,n.revision,n.appliedRevision,n.temperature,n.humidity,n.pressure,n.iaq,n.iaqAccuracy,n.gasResistanceOhms,n.batteryMv,n.telemetryFlags,n.operatingMode,n.sleepSeconds,n.reportIntervalMs,n.historyRevision,n.history?.points,n.history?.pendingPoints,n.ax,n.ay,n.az,n.gx,n.gy,n.gz,n.peakAcceleration,n.peakAngularRate,n.motionOverrun,n.liveRevision,n.heartRate,n.pulseStatus,n.pulseQuality,n.eco2,n.tvoc,n.ccsStatus,n.ccsError,n.distanceMm,n.signalRateKcps,n.ambientRateKcps,n.rangeStatus,n.spectral,n.spectralGain,n.spectralStatus,n.recording,n.seen?(n.live?Math.floor(Date.now()/Math.max(1000,livePollMs())):age(n.ageMs)):0]));if(renderSignature!==sensorRenderSignature){sensorRenderSignature=renderSignature;if(!$('sensorModal').classList.contains('on')&&$('overview').classList.contains('on')){sensorsRenderDirty=false;renderSensors(configured)}else{sensorsRenderDirty=true}}lastStatusLoadedAt=Date.now();otaRenderDirty=true;if($('updates').classList.contains('on'))window._renderOtaView?.()}catch(e){statusFailureCount++;$('connection').classList.remove('ok');$('connection').querySelector('span').textContent='Station unreachable';$('currentWifi').textContent='Connection status could not be loaded.';$('cloudMessage').style.display='flex';$('cloudMessage').className='cloudMessage bad';$('cloudMessage').innerHTML='<div>!</div><div><b>Station unreachable</b><small>Status could not be loaded. Retrying automatically.</small></div>'}finally{statusRequestActive=false;statusRequestStartedAt=0}}
 function renderStorageStatus(available){for(const id of ['storageMessage','settingsStorageMessage']){const box=$(id);box.style.display=available===false?'flex':'none';if(available===false)box.innerHTML='<div>!</div><div><b>Local storage unavailable</b><small>Existing files were preserved. New recordings and persistent history cannot be saved. Settings and live measurements remain available. Export accessible data and check the station storage before resetting it.</small></div>'}}
 function renderCloud(c){
   const box=$('cloudMessage'),nodes=(statusData.sensors||[]).filter(n=>n.provisioned);
@@ -892,7 +1015,7 @@ const rssiText=n.seen&&n.rssi!=null&&Number.isFinite(Number(n.rssi))?` · RSSI $
 const deviceSummary=`${n.mac} · PCB V${n.pcbVersion||4}${rssiText} · ${firmwareLabel(n.mac)} · ${sensorModeInfo(n).detail}`;
 const valuesHtml=`${n.sensorType===3?motionTiles(n):n.sensorType===5?pulseTiles(n):n.sensorType===8?ccs811Tiles(n):n.sensorType===9?tofTiles(n):n.sensorType===10?spectralTiles(n):''}${valueTile(n,'Temperature',metric(n.temperature,n.sensorType===4?3:1),'°C','temperatureField')}${valueTile(n,'Humidity',metric(n.humidity),'%','humidityField')}${valueTile(n,'Pressure',metric(n.pressure,0),'hPa','pressureField')}${isBoschGas?iaqTile(n,iaqValue):''}${isBoschGas?valueTile(n,'Gas resistance',gas,'kΩ','gasResistanceField'):''}${batteryTile(n)}`;
 const storageHtml=n.normalHistory||!n.live?historyStorageInfoHtml(n,history):'';
-return `<article data-ui-key="${esc(n.mac)}" class="card sensor ${[3,4,5].includes(Number(n.sensorType))?'motion':''}"><div class="sensorTop"><div><h3>${esc(n.name)}</h3><div class="sensorIdentity"><code class="detailTechId">${esc(n.mac)} · PCB V${n.pcbVersion} · </code><span class="detailSensorType">${sensorTypeName(n.sensorType)}</span>${modeBadge}${accuracy}<small class="detailFirmware" data-firmware="${esc(n.mac)}">${esc(firmwareLabel(n.mac))}</small></div></div><div class="sensorActions"><a class="btn secondary" href="/updates?mac=${esc(n.mac)}">Firmware</a><button type="button" class="btn secondary" onclick="openSensorWizard('${esc(n.mac)}')">Sensor settings</button><i class="${n.online?'fresh':'fresh stale'}" title="${n.online?'Online':'Offline / sleeping'}"></i></div></div><div class="detailMetaBar"><span>${esc(contactState)} · ${esc(intervalMeta)}</span><span class="detailRssi">${n.seen&&n.rssi!=null&&Number.isFinite(Number(n.rssi))?`RSSI ${n.rssi} dBm`:'RSSI –'}</span></div>${n.detectedSensorType!=null?`<div class="helper" role="status">Selected: ${sensorTypeName(n.sensorType)} · last detected: ${sensorTypeName(n.detectedSensorType)}. ${n.configPending?'Waiting for the node to stop the previous driver and initialize the selected sensor at its next contact.':'The selected sensor did not respond. Check its connection and power.'}</div>`:n.configPending?'<div class="helper" role="status">Settings queued · will apply at next sensor contact.</div>':''}${health}${n.sensorType===3?motionReferenceControls(n):''}${n.motionOverrun?'<div class="helper">FIFO overflow: this interval contains a recording gap.</div>':''}<div class="sensorFoot">${chartPanel(n,history)}</div><details class="currentReadings" data-ui-key="current-readings"${(readingsExpanded[n.mac]??true)?' open':''}><summary>Current readings</summary><div class="values">${valuesHtml}</div></details>${n.sensorType===10?spectralSpectrumCard(n):''}<details class="deviceInformation" data-ui-key="device-information"${deviceExpanded[n.mac]?' open':''}><summary>Device details</summary><div class="deviceContent"><div class="muted" style="font-size:12px">${esc(deviceSummary)}</div>${n.live&&!n.sensorInitializing?liveTiming(n):''}${storageHtml}${n.uploadEnabled&&cloud?`<div data-ui-key="cloud-tag"><b>ThingSpeak</b> ${cloud}</div>`:''}</div></details></article>`
+return `<article data-ui-key="${esc(n.mac)}" class="card sensor ${[3,4,5].includes(Number(n.sensorType))?'motion':''}"><div class="sensorTop"><div><h3>${esc(n.name)}</h3><div class="sensorIdentity"><code class="detailTechId">${esc(n.mac)} · PCB V${n.pcbVersion} · </code><span class="detailSensorType">${sensorTypeName(n.sensorType)}</span>${modeBadge}${accuracy}<small class="detailFirmware" data-firmware="${esc(n.mac)}">${esc(firmwareLabel(n.mac))}</small></div></div><div class="sensorActions"><a class="btn secondary" href="/updates?mac=${esc(n.mac)}" onclick="return openUpdatesView('${esc(n.mac)}',event)">Firmware</a><button type="button" class="btn secondary" onclick="openSensorWizard('${esc(n.mac)}')">Sensor settings</button><i class="${n.online?'fresh':'fresh stale'}" title="${n.online?'Online':'Offline / sleeping'}"></i></div></div><div class="detailMetaBar"><span>${esc(contactState)} · ${esc(intervalMeta)}</span><span class="detailRssi">${n.seen&&n.rssi!=null&&Number.isFinite(Number(n.rssi))?`RSSI ${n.rssi} dBm`:'RSSI –'}</span></div>${n.detectedSensorType!=null?`<div class="helper" role="status">Selected: ${sensorTypeName(n.sensorType)} · last detected: ${sensorTypeName(n.detectedSensorType)}. ${n.configPending?'Waiting for the node to stop the previous driver and initialize the selected sensor at its next contact.':'The selected sensor did not respond. Check its connection and power.'}</div>`:n.configPending?'<div class="helper" role="status">Settings queued · will apply at next sensor contact.</div>':''}${health}${n.sensorType===3?motionReferenceControls(n):''}${n.motionOverrun?'<div class="helper">FIFO overflow: this interval contains a recording gap.</div>':''}<div class="sensorFoot">${chartPanel(n,history)}</div><details class="currentReadings" data-ui-key="current-readings"${(readingsExpanded[n.mac]??true)?' open':''}><summary>Current readings</summary><div class="values">${valuesHtml}</div></details>${n.sensorType===10?spectralSpectrumCard(n):''}<details class="deviceInformation" data-ui-key="device-information"${deviceExpanded[n.mac]?' open':''}><summary>Device details</summary><div class="deviceContent"><div class="muted" style="font-size:12px">${esc(deviceSummary)}</div>${n.live&&!n.sensorInitializing?liveTiming(n):''}${storageHtml}${n.uploadEnabled&&cloud?`<div data-ui-key="cloud-tag"><b>ThingSpeak</b> ${cloud}</div>`:''}</div></details></article>`
 }).join('');updateSensorGrid(html)}
 // Approximate resting voltage at 5% steps. Only the low tail is board-specific.
 const lipoMv=[3610,3690,3710,3730,3750,3770,3790,3800,3820,3840,3850,3870,3910,3950,3980,4020,4080,4110,4150,4200];
@@ -1493,12 +1616,257 @@ async function signOut(){const button=$('logoutLink');button.disabled=true;try{a
 function bindForms(){document.querySelectorAll('form[data-api]').forEach(f=>{if(f.dataset.bound)return;f.addEventListener('submit',submitApi);f.dataset.bound='1'})}async function submitApi(e){e.preventDefault();const f=e.currentTarget,b=e.submitter||f.querySelector('[type=submit]');if(f.dataset.api==='/api/factory-reset'&&!confirm('Delete all local W-Charger settings? ThingSpeak channels remain unchanged.'))return;if(f.id==='settingsForm'){const password=$('newAdminPassword').value,confirmation=$('confirmAdminPasswordSettings').value,remove=$('removeAdminPassword').checked;if(remove&&password){chooseGroup(2);notify('Choose either a new password or removal, not both.',true);return}if(password&&password.length<8){notify('The website password must contain at least 8 characters.',true);return}if(password!==confirmation){chooseGroup(2);notify('The new website passwords do not match.',true);return}}if(b)b.disabled=true;try{const body=new URLSearchParams(new FormData(f));if(e.submitter?.dataset.restart==='1')body.set('restartNow','1');const j=await apiPost(f.dataset.api,body);if(f===prefsForm){changeLabel.textContent='Station settings';changeLabel.className=''}notify(j.message);if(j.restart){reconnectDashboard(f.dataset.api==='/api/factory-reset'?'/':'/dashboard');return}if(j.authenticationChanged){location.replace('/login');return}await loadConfig();await loadStatus();if(f.dataset.api==='/api/station'&&config.userApiKey)await loadRemoteChannels(false)}catch(err){notify(err.message,true)}if(b)b.disabled=false}
 async function scanSettingsWifi(){$('wifiScanButton').disabled=true;$('wifiScanButton').textContent='Scanning …';try{let data=await requestJson('/api/wifi-scan?refresh=1');for(let attempt=0;data.scanning&&attempt<20;attempt++){await wait(400);data=await requestJson('/api/wifi-scan')}setSsidOptions(data.networks||[],config.wifiSsid)}catch(e){notify('Wi-Fi scan failed.',true)}$('wifiScanButton').disabled=false;$('wifiScanButton').textContent='Search networks again'}function setSsidOptions(list,current){const names=[...new Set([current,...list.map(x=>x.ssid)].filter(Boolean))];$('settingsSsid').innerHTML=names.map(s=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`).join('')||'<option value="">No networks found</option>'}
 $('addSensorButton').onclick=()=>{$('pendingPanel').classList.add('on');apiPost('/api/enrollment',new URLSearchParams()).catch(()=>notify('Quick enrollment unavailable. Ordinary discovery continues.',true))};$('closePending').onclick=()=>$('pendingPanel').classList.remove('on');$('wifiScanButton').onclick=scanSettingsWifi;$('loadCloudChannels').onclick=()=>loadRemoteChannels(false);$('cloudCreateForm').onsubmit=createRemoteChannel;$('retryRestart').onclick=()=>reconnectDashboard($('retryRestart').dataset.target||'/dashboard');$('closeWizard').onclick=closeWizard;$('resetSensor').onclick=resetCurrentSensor;$('resetIaqCalibration').onclick=resetCurrentIaqCalibration;if($('wizardZeroMotion'))$('wizardZeroMotion').onclick=async()=>{if(!currentSensor)return;await setMotionZero(currentSensor.mac,false);currentSensor=statusData.sensors.find(n=>n.mac===currentSensor.mac)||currentSensor;updateSensorTypeHint()};if($('wizardClearMotion'))$('wizardClearMotion').onclick=async()=>{if(!currentSensor)return;await setMotionZero(currentSensor.mac,true);currentSensor=statusData.sensors.find(n=>n.mac===currentSensor.mac)||currentSensor;updateSensorTypeHint()};$('deleteSensor').onclick=deleteCurrentSensor;$('wizardBack').onclick=()=>moveWizard(-1);$('wizardNext').onclick=()=>moveWizard(1);$('wizardProfile').onchange=()=>{updateProfileHint();drawWizard()};$('wizardUpload').onchange=drawWizard;$('wizardSensorType').onchange=updateSensorTypeHint;$('showQuickChannel').onclick=()=>$('quickChannel').classList.toggle('on');$('saveQuickChannel').onclick=saveQuickChannel;$('autoCreateChannel').onclick=autoCreateChannel;$('removeAdminPassword').onchange=()=>{const remove=$('removeAdminPassword').checked;$('newAdminPassword').disabled=remove;$('confirmAdminPasswordSettings').disabled=remove;if(remove){$('newAdminPassword').value='';$('confirmAdminPasswordSettings').value=''}};$('sensorModal').onclick=e=>{if(e.target===$('sensorModal'))closeWizard()};const goHome=openDashboardHome;$('homeLogo').onclick=goHome;$('homeLogo').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();goHome()}};
-let firmwareVersions=[];function firmwareLabel(mac){const n=firmwareVersions.find(n=>n.mac===mac);return n?`Software ${n.version} · build ${n.build}`:'Software not reported / OTA base image required'}
+let firmwareVersions=[],otaData={nodes:[]},otaLastFetchedAt=0,otaBusy=false,otaCancelActive=false,otaSelection=new URLSearchParams(location.search).get('mac')||'',otaSelectedPackages=[],otaSelectedFiles=[],otaPackageRequest=0,otaTargetSig='',otaNodesSig='',otaSlotsSig='',otaPollTimer=0;
+function firmwareLabel(mac){const n=firmwareVersions.find(n=>n.mac===mac);return n?`Software ${n.version} · build ${n.build}`:'Software not reported / OTA base image required'}
 let selectedSensorMac=null,dashboardDraft=null,showHiddenSensors=false,historyLoadController=null,historyLoadSerial=0,historyPrefetch=null;
-let firmwareRequestActive=false;async function loadFirmwareVersions(){if(recordingTransfers||firmwareRequestActive||statusRequestActive||historyLoadController)return;firmwareRequestActive=true;try{const o=await requestJson('/api/ota');firmwareVersions=o.nodes||[];const byMac=new Map(firmwareVersions.map(n=>[n.mac,n]));for(const el of document.querySelectorAll('[data-firmware]')){const n=byMac.get(el.dataset.firmware),text=n?`Software ${n.version} · build ${n.build}`:'Software not reported / OTA base image required';if(el.textContent!==text)el.textContent=text}}catch(e){}finally{firmwareRequestActive=false}}
-document.getElementById('logoutLink').insertAdjacentHTML('beforebegin','<a class="navLink" href="/updates" aria-label="Firmware updates"><span>Updates</span></a>');
-loadFirmwareVersions();
-setInterval(()=>{if(!document.hidden)loadFirmwareVersions()},15000);
+const otaFmtKb=b=>b>=1024?(b/1024).toFixed(0)+' KB':b+' B';
+function otaMessage(id,type,title,detail){const el=$(id);if(!el)return;if(!title){el.className='otaMessage';el.innerHTML='';return}el.className='otaMessage on '+type;el.innerHTML=`<div class="otaMessageIcon">${type==='bad'?'✕':type==='warn'?'⚠':'✓'}</div><div><b>${esc(title)}</b><small>${esc(detail||'')}</small></div>`}
+function otaSelectedNode(){return (otaData.nodes||[]).find(n=>n.mac===$('otaTarget').value)}
+function otaParsePackage(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error('The selected file could not be read.'));reader.onload=()=>{const b=new Uint8Array(reader.result),v=new DataView(b.buffer);if(b.length<160||v.getUint32(0,true)!==0x3141544f||v.getUint16(4,true)!==1)return reject(Error('This is not a W-Charger .ota package.'));const zero=b.indexOf(0,16),version=new TextDecoder().decode(b.slice(16,zero<16||zero>39?40:zero));resolve({pcb:v.getUint8(6),protocol:v.getUint8(7),size:v.getUint32(8,true),release:v.getUint32(12,true),version,total:file.size})};reader.readAsArrayBuffer(file.slice(0,160))})}
+function otaFilesMatchSelection(){const cur=Array.from($('otaFile').files||[]);return cur.length===otaSelectedFiles.length&&cur.every((f,i)=>f===otaSelectedFiles[i])}
+function otaStateDetails(state){const states={'Waiting for next contact':[0,'The package is staged on the station. The sensor is sleeping and will pull it automatically at its next scheduled contact.',''],'Transferring':[1,'The sensor is awake and receiving firmware blocks into its inactive OTA partition.',''],'Interrupted; waiting for contact':[1,'The radio session paused. Verified progress is checkpointed on the sensor and resumes at the next contact.','warn'],'Battery too low':[1,'The sensor postponed the update to protect flash writes from low battery voltage. Charge or replace its battery.','warn'],'Verifying':[2,'All blocks arrived. The sensor is verifying the signed SHA-256 image before selecting it.',''],'Waiting for boot confirmation':[3,'The sensor restarted into the new image. Success is recorded only after its self-test and station check-in.',''],'Successful':[4,'The sensor reported the target version after a confirmed trial boot.',''],'Rejected':[2,'The sensor rejected the package during its own compatibility or integrity check.','bad'],'Previous firmware restored':[4,'The new image did not complete its trial boot. The bootloader restored the previous working firmware.','bad'],'Cancelled':[0,'The update was cancelled. No further blocks will be sent unless staged again or retried.','warn']};return states[state]||[0,'Waiting for a current status from the sensor.','warn']}
+function otaUpdatePreflight(){
+  const target=$('otaTarget').value,isFleet=target==='fleet',nodes=otaData.nodes||[];
+  const validSel=otaSelectedPackages.length>0&&otaFilesMatchSelection();
+  if(!validSel&&otaSelectedPackages.length){otaSelectedPackages=[];otaSelectedFiles=[]}
+  otaMessage('otaPreflightMessage','','','');
+  $('otaCompatibilityValue').textContent='Not checked';
+  let okay=Boolean(validSel&&otaData.available);
+  if(isFleet){
+    const v3=nodes.filter(n=>n.pcb===3),v4=nodes.filter(n=>n.pcb===4),parts=[];
+    if(v3.length)parts.push(`${v3.length} V3 (${[...new Set(v3.map(n=>n.version))].join('/')})`);
+    if(v4.length)parts.push(`${v4.length} V4 (${[...new Set(v4.map(n=>n.version))].join('/')})`);
+    $('otaInstalledValue').textContent=parts.length?parts.join(' · '):'No OTA sensors reported yet';
+    $('otaPackageValue').textContent=validSel?otaSelectedPackages.map(p=>`${p.info.version} · PCB V${p.info.pcb}`).join(' + '):'Select V3 and/or V4 file(s)';
+    if(!validSel){okay=false}
+    else{
+      let totalEligible=0,details=[],blockedReason='';
+      for(const {info} of otaSelectedPackages){
+        if(info.protocol!==5){$('otaCompatibilityValue').textContent='Wrong protocol';otaMessage('otaPreflightMessage','bad','Incompatible package','The package uses an unsupported firmware protocol.');okay=false;blockedReason='proto';break}
+        if(info.pcb!==3&&info.pcb!==4){$('otaCompatibilityValue').textContent='Unsupported board';otaMessage('otaPreflightMessage','bad','Unsupported board',`PCB V${info.pcb} is not supported.`);okay=false;blockedReason='pcb';break}
+        const matching=nodes.filter(n=>n.pcb===info.pcb),eligible=matching.filter(n=>info.release>n.release);
+        totalEligible+=eligible.length;
+        if(matching.length>0&&eligible.length===0){$('otaCompatibilityValue').textContent='No newer version';otaMessage('otaPreflightMessage','warn','No newer version for PCB V'+info.pcb,`All reported PCB V${info.pcb} sensors already run ${matching[0].version} or newer (package: ${info.version}).`);okay=false;blockedReason='ver';break}
+        if(eligible.length>0)details.push(`${eligible.length} PCB V${info.pcb} sensor${eligible.length>1?'s':''} → ${info.version}`);
+        else details.push(`PCB V${info.pcb} (${info.version}) staged for future sensors`);
+      }
+      if(!blockedReason){
+        if(!otaData.dualSlot&&totalEligible===0){$('otaCompatibilityValue').textContent='Wrong board';otaMessage('otaPreflightMessage','bad','No matching sensor','No reported sensor matches this package.');okay=false}
+        else{$('otaCompatibilityValue').textContent='Compatible';otaMessage('otaPreflightMessage','info',otaSelectedPackages.length>1?'Ready to stage V3 + V4 fleet update':'Ready for automatic rollout',details.join(' · ')+'. Sensors pull blocks automatically at their next contact.')}
+      }
+    }
+  }else{
+    const node=otaSelectedNode();
+    $('otaInstalledValue').textContent=node?`${node.version} · PCB V${node.pcb}`:'—';
+    $('otaPackageValue').textContent=validSel?otaSelectedPackages.map(p=>`${p.info.version} · PCB V${p.info.pcb}`).join(' + '):'Select a file';
+    if(!node){$('otaCompatibilityValue').textContent='Sensor unavailable';okay=false}
+    else if(validSel){
+      if(otaSelectedPackages.length>1){$('otaCompatibilityValue').textContent='Multiple files';otaMessage('otaPreflightMessage','warn','Switch to automatic fleet mode','Select "All matching V3 & V4 sensors" to stage both PCB V3 and PCB V4 packages together.');okay=false}
+      else{
+        const pkg=otaSelectedPackages[0].info;
+        if(pkg.pcb!==node.pcb){$('otaCompatibilityValue').textContent='Wrong board';otaMessage('otaPreflightMessage','bad','Board mismatch',`This sensor is PCB V${node.pcb}; the package is for PCB V${pkg.pcb}.`);okay=false}
+        else if(pkg.protocol!==5){$('otaCompatibilityValue').textContent='Wrong protocol';otaMessage('otaPreflightMessage','bad','Incompatible package','The package uses an unsupported firmware protocol.');okay=false}
+        else if(pkg.release<=node.release){$('otaCompatibilityValue').textContent='No newer version';otaMessage('otaPreflightMessage','warn','This is not an update',`The sensor already runs ${node.version}. The selected package contains ${pkg.version}. Build and select a newer release.`);okay=false}
+        else{$('otaCompatibilityValue').textContent='Compatible';otaMessage('otaPreflightMessage','info','Ready to schedule',`The sensor will update from ${node.version} to ${pkg.version} at its next contact.`)}
+      }
+    }
+  }
+  $('otaSubmit').disabled=!okay||otaBusy;
+  $('otaSubmit').textContent=otaSelectedPackages.length>1?'Upload & stage V3 + V4 packages':(isFleet?'Upload & stage automatic update':'Upload and schedule');
+  $('otaTarget').disabled=otaBusy;$('otaFile').disabled=otaBusy;
+}
+function otaRenderSlots(ota){
+  const pkgs=ota.packages;
+  $('otaSlotsCard').hidden=!(Array.isArray(pkgs)&&pkgs.length);
+  if($('otaSlotsCard').hidden)return;
+  const sig=JSON.stringify([pkgs,(statusData.sensors||[]).map(s=>[s.mac,s.name])]);
+  if(sig===otaSlotsSig)return;
+  otaSlotsSig=sig;
+  $('otaSlotsGrid').innerHTML=pkgs.map(p=>{
+    if(!p.staged)return `<div class="otaSlotCard"><div class="otaSlotHead"><b>PCB V${esc(p.pcb)} slot</b><span class="otaChip mutedChip">Empty</span></div><div class="muted">No firmware staged. Slot capacity: ${otaFmtKb(p.slotCapacity||0)} compressed.</div></div>`;
+    const total=Number(p.eligible||0),done=Number(p.updated||0),pct=total?Math.min(100,Math.round(done*100/total)):0;
+    const saved=p.size&&p.compressedSize&&p.compressedSize<p.size?Math.round((1-p.compressedSize/p.size)*100):0;
+    const modeLabel=p.mode==='single'?('Single sensor · '+(statusData.sensors?.find(s=>s.mac===p.targetMac)?.name||p.targetMac)):'Auto fleet';
+    const statusChip=!p.active?'<span class="otaChip warn">Cancelled</span>':(p.transferring?'<span class="otaChip">Transferring</span>':(total>0&&done>=total?'<span class="otaChip">All updated</span>':'<span class="otaChip">Active</span>'));
+    return `<div class="otaSlotCard"><div class="otaSlotHead"><b>PCB V${esc(p.pcb)} · ${esc(p.version)}</b>${statusChip}</div><div class="otaSlotMeta"><span class="otaChip mutedChip">${esc(modeLabel)}</span><span>${otaFmtKb(p.compressedSize||p.size)} stored${saved>0?` (${saved}% smaller)`:''}</span></div><div class="otaProgressTrack" role="progressbar" aria-label="PCB V${esc(p.pcb)} rollout progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div><div class="otaSlotActions"><span class="muted">${total?`${done}/${total} updated${p.pending?` · ${p.pending} waiting`:''}${p.failed?` · ${p.failed} attention`:''}`:'Waiting for matching PCB V'+esc(p.pcb)+' sensors'}</span>${p.active?`<button class="btn danger otaBtnSm cancelSlot" type="button" data-pcb="${esc(p.pcb)}">Cancel V${esc(p.pcb)}</button>`:''}</div></div>`;
+  }).join('');
+}
+function otaRenderJob(ota){
+  $('otaJob').hidden=!ota.mac;
+  if(!ota.mac)return;
+  const pct=ota.total?Math.min(100,Math.round(ota.bytes*100/ota.total)):0,detail=otaStateDetails(ota.state);
+  const sensor=statusData.sensors?.find(n=>n.mac===ota.mac);
+  $('otaJobTitle').textContent=`${sensor?.name||ota.mac} → ${ota.targetVersion}`;
+  $('otaStateBadge').textContent=ota.state;$('otaStateBadge').className='otaStateBadge '+detail[2];
+  $('otaPercent').textContent=pct+'%';$('otaProgress').style.width=pct+'%';
+  $('otaProgress').parentElement.setAttribute('aria-valuenow',pct);
+  $('otaBytes').textContent=`${Number(ota.bytes||0).toLocaleString()} of ${Number(ota.total||0).toLocaleString()} bytes received`;
+  $('otaJobReason').textContent=ota.reason||detail[1];
+  if(ota.state==='Waiting for next contact'&&Number(sensor?.sleepSeconds)>0)$('otaJobReason').textContent+=` Configured report interval: ${sensor.sleepSeconds} seconds. A deep-sleeping sensor cannot be woken by the station over radio.`;
+  document.querySelectorAll('#updates .otaStage').forEach((el,i)=>{el.className='otaStage'+(i<detail[0]?' done':i===detail[0]?' active':'')});
+  if(detail[2]==='bad')document.querySelectorAll('#updates .otaStage')[detail[0]].className='otaStage failed';
+  const anyActive=Array.isArray(ota.packages)?ota.packages.some(p=>p.staged&&p.active):!['Successful','Cancelled','Previous firmware restored'].includes(ota.state);
+  $('otaCancel').hidden=!anyActive;
+  $('otaCancel').textContent=Array.isArray(ota.packages)&&ota.packages.filter(p=>p.staged&&p.active).length>1?'Cancel all staged updates':'Cancel pending update';
+}
+function renderOtaView(){
+  otaRenderDirty=false;otaRenderedOnce=true;
+  if(!otaLastFetchedAt)return;
+  const stagedCount=(otaData.packages||[]).filter(p=>p.staged&&p.active).length;
+  $('otaReady').textContent=!otaData.available?'Update storage unavailable':(stagedCount?`${stagedCount} slot${stagedCount>1?'s':''} active`:(otaData.dualSlot?'Dual V3 + V4 staging ready':'Update service ready'));
+  const configured=(statusData.sensors||[]).filter(n=>n.provisioned),byMac=new Map((otaData.nodes||[]).map(n=>[n.mac,n]));
+  const nextNodesSig=JSON.stringify(configured.map(n=>{const v=byMac.get(n.mac);return [n.mac,n.name,v?.pcb??n.pcbVersion,v?.version??'',v?.state??'',v?.bytes??0,v?.total??0,v?.retryable??false,v?.targetVersion??'']}));
+  if(nextNodesSig!==otaNodesSig){
+    otaNodesSig=nextNodesSig;
+    $('otaNodes').innerHTML=configured.length?configured.map(n=>{
+      const v=byMac.get(n.mac);
+      let statusHtml='<span class="otaStateBadge idle">Idle</span>';
+      if(!v)statusHtml='<span class="muted">USB base required</span>';
+      else if(v.state){const d=otaStateDetails(v.state),pct=v.total&&v.state==='Transferring'?` ${Math.min(100,Math.round(v.bytes*100/v.total))}%`:'';statusHtml=`<span class="otaStateBadge ${d[2]}">${esc(v.state)}${pct}</span>${v.targetVersion&&v.state!=='Successful'?`<div class="otaSensorMac">→ ${esc(v.targetVersion)}</div>`:''}`}
+      const actions=[];
+      if(v?.retryable)actions.push(`<button class="otaRetryNode" type="button" value="${esc(n.mac)}">Retry</button>`);
+      if(v)actions.push(`<button class="otaPickNode" type="button" value="${esc(n.mac)}">Select</button>`);
+      return `<tr><td><div class="otaSensorName">${esc(n.name)}</div><div class="otaSensorMac">${esc(n.mac)}</div></td><td>PCB V${esc(v?.pcb??n.pcbVersion)}</td><td><span class="otaVersionBadge ${v?'':'legacy'}">${esc(v?.version??'USB base required')}</span></td><td>${statusHtml}</td><td>${actions.length?'<div class="otaActionGroup">'+actions.join('')+'</div>':'USB only'}</td></tr>`;
+    }).join(''):'<tr><td colspan="5" class="otaEmpty">No configured sensors found.</td></tr>';
+  }
+  if(!otaBusy&&document.activeElement!==$('otaTarget')){
+    const currentVal=$('otaTarget').value;
+    if(currentVal&&!otaSelection)otaSelection=currentVal;
+    else if(!otaSelection&&otaData.dualSlot)otaSelection='fleet';
+    const capable=configured.filter(n=>byMac.has(n.mac));
+    const nextTargetSig=JSON.stringify([Boolean(otaData.dualSlot),otaSelection,capable.map(n=>[n.mac,n.name,byMac.get(n.mac).pcb,byMac.get(n.mac).version])]);
+    if(nextTargetSig!==otaTargetSig){
+      otaTargetSig=nextTargetSig;
+      const opts=[];
+      if(otaData.dualSlot)opts.push(`<option value="fleet" ${otaSelection==='fleet'?'selected':''}>All matching V3 &amp; V4 sensors (Automatic)</option>`);
+      for(const n of capable){const v=byMac.get(n.mac);opts.push(`<option value="${esc(n.mac)}" ${n.mac===otaSelection?'selected':''}>${esc(n.name)} · PCB V${v.pcb} · ${esc(v.version)}</option>`)}
+      $('otaTarget').innerHTML=opts.length?opts.join(''):'<option value="">No OTA-capable sensor available</option>';
+    }
+  }
+  otaRenderSlots(otaData);otaRenderJob(otaData);otaUpdatePreflight();
+  if(!otaData.available)otaMessage('otaUploadMessage','bad','Update storage unavailable','Install the new station base image by USB to add the OTA staging partition.');
+}
+window._renderOtaView=renderOtaView;
+let firmwareRequestActive=false;
+async function loadFirmwareVersions(force=false,initialOta=null){
+  if(recordingTransfers||firmwareRequestActive||otaBusy)return;
+  if(!force&&(statusRequestActive||historyLoadController))return;
+  firmwareRequestActive=true;
+  try{
+    const o=initialOta?await initialOta:await requestJson('/api/ota',6000);
+    otaData=o;otaLastFetchedAt=Date.now();firmwareVersions=o.nodes||[];
+    otaMessage('otaStatusMessage','','','');
+    const byMac=new Map(firmwareVersions.map(n=>[n.mac,n]));
+    for(const el of document.querySelectorAll('[data-firmware]')){const n=byMac.get(el.dataset.firmware),text=n?`Software ${n.version} · build ${n.build}`:'Software not reported / OTA base image required';if(el.textContent!==text)el.textContent=text}
+    otaRenderDirty=true;
+    if($('updates').classList.contains('on')||!otaRenderedOnce)renderOtaView();
+  }catch(e){
+    if($('updates').classList.contains('on'))otaMessage('otaStatusMessage','warn','Status temporarily unavailable','The last displayed progress may be stale. Retrying automatically; this does not mean the sensor update failed.');
+  }finally{firmwareRequestActive=false}
+}
+function stopOtaPoll(){clearInterval(otaPollTimer);otaPollTimer=0}
+function startOtaPoll(){
+  if(!otaLastFetchedAt||Date.now()-otaLastFetchedAt>3000)loadFirmwareVersions(true);
+  if(!otaPollTimer)otaPollTimer=setInterval(()=>{if(!document.hidden&&$('updates').classList.contains('on'))loadFirmwareVersions(true)},2500);
+}
+window._startOtaPoll=startOtaPoll;window._stopOtaPoll=stopOtaPoll;
+function openUpdatesView(mac='',event=null){
+  if(event&&(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0))return true;
+  event?.preventDefault();
+  if(mac){otaSelection=mac;otaTargetSig='';otaRenderDirty=true}
+  const base=location.pathname==='/updates'?'/dashboard':location.pathname;
+  history.replaceState(null,'',base+'#updates');
+  showView('updates');
+  return false;
+}
+async function otaHandleFileSelection(filesList){
+  const request=++otaPackageRequest,files=Array.from(filesList||[]);
+  otaSelectedPackages=[];otaSelectedFiles=[];otaUpdatePreflight();
+  if(!files.length)return;
+  if(files.length>2){otaMessage('otaPreflightMessage','bad','Too many files','Select at most two .ota files (one for PCB V3 and one for PCB V4).');return}
+  try{
+    const parsedList=await Promise.all(files.map(f=>otaParsePackage(f).then(info=>({file:f,info}))));
+    const current=Array.from($('otaFile').files||[]);
+    if(request!==otaPackageRequest||current.length!==files.length||current.some((f,i)=>f!==files[i]))return;
+    const seenPcb=new Set();
+    for(const {info} of parsedList){
+      if(!info.size||info.size>0x140000||info.total!==info.size+160)throw Error('The package is incomplete, too large, or contains unexpected data.');
+      if(seenPcb.has(info.pcb))throw Error(`Two PCB V${info.pcb} packages were selected. Choose at most one V3 and one V4 file.`);
+      seenPcb.add(info.pcb);
+    }
+    parsedList.sort((a,b)=>a.info.pcb-b.info.pcb);
+    otaSelectedPackages=parsedList;otaSelectedFiles=files;otaUpdatePreflight();
+  }catch(e){
+    const current=Array.from($('otaFile').files||[]);
+    if(request!==otaPackageRequest||current.length!==files.length||current.some((f,i)=>f!==files[i]))return;
+    otaSelectedPackages=[];otaSelectedFiles=[];otaUpdatePreflight();
+    otaMessage('otaPreflightMessage','bad','Package could not be checked',e.message);
+  }
+}
+async function otaCancelUpdate(pcb){
+  if(otaCancelActive||otaBusy)return;
+  otaCancelActive=true;$('otaCancel').disabled=true;
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+  try{
+    const params=new URLSearchParams({csrf});if(pcb)params.set('pcb',String(pcb));
+    const r=await fetch('/api/ota/cancel',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:params,signal:controller.signal});
+    if(r.status===401){location.replace('/login');return}
+    let j={};try{j=await r.json()}catch(_){}
+    if(!r.ok||!j.success)throw Error(j.message||('Cancellation failed (HTTP '+r.status+')'));
+    otaMessage('otaUploadMessage','warn',pcb?`PCB V${pcb} update cancelled`:'Update cancelled',j.message);
+    otaSlotsSig='';await loadFirmwareVersions(true);
+  }catch(e){
+    otaMessage('otaUploadMessage','bad','Could not cancel update',e.name==='AbortError'?'Cancellation timed out. Refresh status before retrying.':e.message);
+  }finally{clearTimeout(timer);otaCancelActive=false;$('otaCancel').disabled=false}
+}
+async function otaRetryNodeUpdate(mac){
+  if(otaBusy)return;
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+  try{
+    const r=await fetch('/api/ota/retry',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({csrf,mac}),signal:controller.signal});
+    if(r.status===401){location.replace('/login');return}
+    let j={};try{j=await r.json()}catch(_){}
+    if(!r.ok||!j.success)throw Error(j.message||('Retry failed (HTTP '+r.status+')'));
+    otaMessage('otaUploadMessage','info','Retry queued',j.message);
+    otaNodesSig='';otaSlotsSig='';await loadFirmwareVersions(true);
+  }catch(e){
+    otaMessage('otaUploadMessage','bad','Could not queue retry',e.message);
+  }finally{clearTimeout(timer)}
+}
+$('otaNodes').onclick=e=>{if(e.target.matches('.otaPickNode')){$('otaTarget').value=e.target.value;$('otaTarget').onchange();$('otaTarget').scrollIntoView({block:'center'});$('otaTarget').focus()}else if(e.target.matches('.otaRetryNode')){otaRetryNodeUpdate(e.target.value)}};
+$('otaSlotsGrid').onclick=e=>{if(e.target.matches('.cancelSlot'))otaCancelUpdate(Number(e.target.dataset.pcb)||0)};
+$('otaTarget').onchange=()=>{otaSelection=$('otaTarget').value;otaUpdatePreflight()};
+$('otaFile').onchange=()=>otaHandleFileSelection($('otaFile').files);
+['dragenter','dragover'].forEach(ev=>$('otaFile').addEventListener(ev,e=>{e.preventDefault();$('otaFile').classList.add('dropReady')}));
+['dragleave','drop'].forEach(ev=>$('otaFile').addEventListener(ev,e=>{$('otaFile').classList.remove('dropReady')}));
+$('otaFile').addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer?.files?.length){try{const dt=new DataTransfer();Array.from(e.dataTransfer.files).slice(0,2).forEach(f=>dt.items.add(f));$('otaFile').files=dt.files}catch(_){}otaHandleFileSelection($('otaFile').files)}});
+$('otaUpload').onsubmit=async e=>{
+  e.preventDefault();otaUpdatePreflight();if($('otaSubmit').disabled)return;
+  otaBusy=true;otaUpdatePreflight();
+  const list=otaSelectedPackages.slice(),target=$('otaTarget').value,uploaded=[];
+  try{
+    for(let i=0;i<list.length;++i){
+      const {file,info}=list[i];
+      otaMessage('otaUploadMessage','info',`Staging PCB V${info.pcb} (${i+1}/${list.length})`,`Compressing and verifying ${info.version} on the station. Keep this page open until confirmation.`);
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
+      try{
+        const data=new FormData();data.append('firmware',file);
+        const r=await fetch('/api/ota/upload?'+new URLSearchParams({csrf,mac:target}),{method:'POST',body:data,signal:controller.signal});
+        if(r.status===401){location.replace('/login');return}
+        let result={};try{result=await r.json()}catch(_){}
+        if(!r.ok||!result.success)throw Error(`PCB V${info.pcb}: `+(result.message||('Upload failed (HTTP '+r.status+')')));
+        uploaded.push(`PCB V${info.pcb} (${info.version})`);
+      }finally{clearTimeout(timer)}
+    }
+    otaMessage('otaUploadMessage','info',uploaded.length>1?'V3 + V4 firmware staged':'Update staged',`${uploaded.join(' and ')} verified in station flash. Matching sensors update automatically at next contact.`);
+    $('otaFile').value='';otaSelectedPackages=[];otaSelectedFiles=[];otaSlotsSig='';otaNodesSig='';
+  }catch(err){
+    const partial=uploaded.length?` Already staged: ${uploaded.join(', ')}.`:'';
+    otaMessage('otaUploadMessage','bad','Update was not fully staged',(err.name==='AbortError'?'The upload timed out before the station confirmed staging. Refresh status before retrying.':err.message)+partial);
+  }finally{otaBusy=false;await loadFirmwareVersions(true)}
+};
+$('otaCancel').onclick=()=>otaCancelUpdate(0);
+setInterval(()=>{if(!document.hidden&&!$('updates').classList.contains('on'))loadFirmwareVersions()},15000);
 const metricFocus={};
 const historyMetadata={},historyLoadErrors={},historySources={},historyPartial={},historyRanges={},historyLoading={},readingsExpanded={},deviceExpanded={},historyPayloads=new Map();let historyPayloadSequence=0;
 function dashboardPreferences(){return {order:[],hidden:[],columns:0,comfortable:false,...config.dashboard};}
@@ -1518,8 +1886,8 @@ function openSensorDetail(mac,metricKey){
   syncRecordingLists((statusData.sensors||[]).filter(n=>n.mac===mac&&n.provisioned));
   if(window.scrollY>80)window.scrollTo({top:0,behavior:'instant'});
 }
-function closeSensorDetail(){historyLoadController?.abort();historyLoadController=null;historyLoadSerial++;if(selectedSensorMac)delete historyLoading[selectedSensorMac];selectedSensorMac=null;renderSensors((statusData.sensors||[]).filter(n=>n.provisioned));if(window.scrollY>80)window.scrollTo({top:0,behavior:'instant'});}
-function openDashboardHome(){history.replaceState(null,'',location.pathname);showView('overview');cancelDashboardLayout();closeSensorDetail();}
+function closeSensorDetail(){if(!selectedSensorMac&&!historyLoadController)return;historyLoadController?.abort();historyLoadController=null;historyLoadSerial++;if(selectedSensorMac)delete historyLoading[selectedSensorMac];selectedSensorMac=null;renderSensors((statusData.sensors||[]).filter(n=>n.provisioned));if(window.scrollY>80)window.scrollTo({top:0,behavior:'instant'});}
+function openDashboardHome(){const base=location.pathname==='/updates'?'/dashboard':location.pathname;history.replaceState(null,'',base);showView('overview');cancelDashboardLayout();closeSensorDetail();}
 function sensorCardClick(event,mac){if(!event.target.closest('button,a,input,select,summary'))openSensorDetail(mac);}
 function openMetricChart(mac,key){openSensorDetail(mac,key);}
 function overviewSensor(source){
@@ -1835,7 +2203,7 @@ function layoutPreview(){
 }
 
 
-async function boot(){const configuration=loadConfig(),initialStatus=requestJson('/api/status?ts='+Date.now()).then(value=>({value}),error=>({error}));try{await configuration}catch(e){$('connection').classList.remove('ok');$('connection').querySelector('span').textContent='Station configuration unavailable · retrying';setTimeout(boot,2500);return}bindForms();await loadStatus(initialStatus.then(result=>{if(result.error)throw result.error;return result.value}));renderRemoteChannels();const nextPollMs=()=>statusFailureCount>0?Math.min(5000,Math.round(1500*Math.pow(1.5,Math.min(statusFailureCount-1,3)))):Math.max(100,livePollMs());const schedulePoll=()=>{clearTimeout(window._dashboardPollTimer);if(document.hidden)return;window._dashboardPollTimer=setTimeout(async()=>{if(!document.hidden){window.lastDashboardPoll=Date.now();await loadStatus();}schedulePoll();},nextPollMs());};window._scheduleDashboardPoll=schedulePoll;schedulePoll();const wakePoll=()=>{if(!document.hidden){statusFailureCount=0;loadStatus().finally(schedulePoll)}};document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakePoll();else clearTimeout(window._dashboardPollTimer)});window.addEventListener('online',wakePoll);window.addEventListener('focus',wakePoll)}boot();
+async function boot(){const startOnUpdates=$('updates').classList.contains('on'),configuration=loadConfig(),initialStatus=requestJson('/api/status?ts='+Date.now()).then(value=>({value}),error=>({error})),initialOta=startOnUpdates?requestJson('/api/ota',6000).then(value=>({value}),error=>({error})):null;try{await configuration}catch(e){$('connection').classList.remove('ok');$('connection').querySelector('span').textContent='Station configuration unavailable · retrying';setTimeout(boot,2500);return}bindForms();await loadStatus(initialStatus.then(result=>{if(result.error)throw result.error;return result.value}));renderRemoteChannels();if(initialOta){await loadFirmwareVersions(true,initialOta.then(result=>{if(result.error)throw result.error;return result.value}));startOtaPoll()}else{loadFirmwareVersions(true)}const nextPollMs=()=>{if(statusFailureCount>0)return Math.min(5000,Math.round(1500*Math.pow(1.5,Math.min(statusFailureCount-1,3))));const live=(statusData.sensors||[]).some(n=>n.live&&n.provisioned);if(!$('overview').classList.contains('on')&&!live)return Math.max(5000,dashboardRefreshSeconds*1000);return Math.max(100,livePollMs())};const schedulePoll=()=>{clearTimeout(window._dashboardPollTimer);if(document.hidden)return;window._dashboardPollTimer=setTimeout(async()=>{if(!document.hidden){window.lastDashboardPoll=Date.now();await loadStatus();}schedulePoll();},nextPollMs());};window._scheduleDashboardPoll=schedulePoll;schedulePoll();const wakePoll=()=>{if(!document.hidden){statusFailureCount=0;loadStatus().finally(schedulePoll);if($('updates').classList.contains('on'))loadFirmwareVersions(true)}};document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakePoll();else clearTimeout(window._dashboardPollTimer)});window.addEventListener('online',wakePoll);window.addEventListener('focus',wakePoll)}boot();
 </script></body></html>
 )WCH";
 #endif

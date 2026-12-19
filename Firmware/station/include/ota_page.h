@@ -280,12 +280,15 @@ function renderJob(ota){
   $('cancel').textContent=Array.isArray(ota.packages)&&ota.packages.filter(p=>p.staged&&p.active).length>1?'Cancel all staged updates':'Cancel pending update';
 }
 
-async function refresh(){
+async function refresh(initialOta=null,initialStatus=null){
   if(busy||refreshActive||document.hidden)return;
   refreshActive=true;
   try{
-    otaData=await json('/api/ota');
-    if(!lastSensorStatus||Date.now()-lastSensorStatus>=15000){statusData=await json('/api/status');lastSensorStatus=Date.now()}
+    const needStatus=!lastSensorStatus||Date.now()-lastSensorStatus>=15000;
+    const otaPromise=initialOta?Promise.resolve(initialOta):json('/api/ota');
+    const statusPromise=needStatus?(initialStatus?Promise.resolve(initialStatus):json('/api/status')):null;
+    otaData=await otaPromise;
+    if(statusPromise){statusData=await statusPromise;lastSensorStatus=Date.now()}
     message('statusMessage','','','');
     const stagedCount=(otaData.packages||[]).filter(p=>p.staged&&p.active).length;
     $('otaReady').textContent=!otaData.available?'Update storage unavailable':(stagedCount?`${stagedCount} slot${stagedCount>1?'s':''} active`:(otaData.dualSlot?'Dual V3 + V4 staging ready':'Update service ready'));
@@ -441,9 +444,11 @@ $('logoutLink').onclick=async()=>{try{await fetch('/logout',{method:'POST',heade
 let pollTimer=0;
 async function initOtaPage(){
   try{
-    const config=await json('/api/config');csrf=config.csrfToken;$('logoutLink').hidden=!config.adminPasswordSet;
-    message('uploadMessage','','','');await refresh();
-    if(!pollTimer){pollTimer=setInterval(refresh,2500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})}
+    const configReq=json('/api/config'),otaReq=json('/api/ota').then(v=>({v}),e=>({e})),statusReq=json('/api/status').then(v=>({v}),e=>({e}));
+    const config=await configReq;csrf=config.csrfToken;$('logoutLink').hidden=!config.adminPasswordSet;
+    message('uploadMessage','','','');
+    await refresh(otaReq.then(r=>{if(r.e)throw r.e;return r.v}),statusReq.then(r=>{if(r.e)throw r.e;return r.v}));
+    if(!pollTimer){pollTimer=setInterval(()=>refresh(),2500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})}
   }catch(e){
     message('uploadMessage','bad','Firmware page could not start',e.message+' — retrying automatically');
     setTimeout(initOtaPage,3000);
