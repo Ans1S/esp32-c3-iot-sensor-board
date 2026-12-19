@@ -31,6 +31,17 @@ const assert = require('node:assert/strict');
     await page.goto('http://station.test/updates');
     await page.waitForFunction(()=>document.getElementById('jobReason').textContent.includes('300 seconds'));
     await page.evaluate(()=>message('uploadMessage','info','Update scheduled','Saved successfully'));
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({width, height: 900});
+      const boxes = await page.locator('.preflight > div').evaluateAll(rows =>
+        rows.map(row => row.getBoundingClientRect().toJSON()));
+      assert.equal(boxes.length, 3);
+      for (let i = 1; i < boxes.length; ++i) {
+        assert(boxes[i].top - boxes[i - 1].bottom >= 10, 'Separate firmware checks');
+        assert.equal(boxes[i].left, boxes[0].left);
+        assert.equal(boxes[i].right, boxes[0].right);
+      }
+    }
     const before=otaReads;
     await page.evaluate(()=>Promise.all([refresh(),refresh(),refresh()]));
     assert.equal(otaReads,before+1);assert.equal(sensorReads,1);

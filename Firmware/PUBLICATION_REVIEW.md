@@ -1,5 +1,31 @@
 # Publication and privacy review
 
+## Firmware 4.4.18 — 2026-12-19
+
+Prepared from verified `main` baseline `38e5d58` (`v4.4.17`). The release
+includes dual-slot compressed OTA staging, `WCH2` binary history streaming,
+4-slot batch recording pools, dashboard/OTA UI updates, dual-core concurrency
+and stack/power fixes, RISC-V/Xtensa assembly optimizations, and the expanded
+39-suite host/concurrency test coverage.
+
+- Verified the existing installation key (`.tools/ota/signing.key`) against
+  `Firmware/shared/include/ota_public_key.h` and prior trusted `4.4.17` OTA
+  packages without replacing any signing identity.
+- Verified both `sensor-v3-4.4.18.ota` and `sensor-v4-4.4.18.ota` signatures
+  and compared each payload byte-for-byte with its final compiled `firmware.bin`;
+  synchronized `station-4.4.18.bin` with its final `station_s3` build.
+- Retired superseded `4.4.16` release binaries from `Firmware/releases/`
+  (preserved in Git tag `v4.4.16` and GitHub Releases), keeping `4.4.18` and
+  previous full release `4.4.17`, and removed local ignored scratch/cache
+  directories while keeping `.tools/`, `AGENTS.md`, `.agents/` and
+  `ota_public_key.h` excluded from Git.
+- Scanned the worktree, staged blobs, final commit, firmware binaries and ZIP
+  archive members with `Firmware/tools/check_publication.py` (0 findings) and
+  ran `Firmware/tests/test_publication.py` (7/7 passing).
+- Earlier historical findings documented below remain separate; no Git history
+  rewrite or credential rotation was performed. No hardware board was flashed
+  or physically measured during release preparation.
+
 ## Firmware 4.4.11 - 2026-11-28
 
 The publication scope includes the onboarding changes, release notes, station application, both signed node packages and the update bundle. The onboarding browser test uses a generated session token and synthetic network data. Signing material and local agent instructions stay outside the public tree.

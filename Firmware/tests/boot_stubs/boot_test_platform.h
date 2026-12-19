@@ -65,6 +65,7 @@ class AdcReader {
  public:
   void begin(PowerController&) {}
   void startBatteryMeasurement() {}
+  void cancelBatteryMeasurement() {}
   BatteryReading readBattery(float) {
     ++batteryReads; assert(!batteries.empty());
     auto b = batteries.front(); batteries.pop_front(); return b;

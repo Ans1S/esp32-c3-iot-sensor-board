@@ -1,4 +1,5 @@
 #include "paged_history.h"
+#include "history_binary.h"
 #include "sensor_registry.h"
 #include "filesystem_guard.h"
 #include "telemetry_validation.h"
@@ -561,7 +562,6 @@ bool PagedHistory::flushNode(Node& n) {
   if (!fs) return false;
   const size_t capacity = rowsPerPageForWidth(kPageBytes - kHeaderBytes, n.width);
   n.writeFailed = true;
-  NormalHistoryPoint point{};
   while (n.pending) {
     size_t index = pageCount_;
     for (size_t i = pageCount_; i > 0; --i) {
@@ -617,11 +617,20 @@ bool PagedHistory::flushNode(Node& n) {
     ok = ok && fwrite(n.buffer, n.width, count, file) == count &&
          !fflush(file) && !fsync(fileno(file)) && !fseek(file, position, SEEK_SET);
     uint32_t firstTimestamp = 0;
+    uint32_t lastTimestamp = 0;
+    const size_t tsOffset = (n.kind == kEnvironment || n.kind == kExtended)
+                                ? 0U
+                                : offsetof(lil::recording::Record, sampleMs);
     PageRows rows(file, n.width, count);
     for (size_t i = 0; ok && i < count; ++i) {
       const auto* row = rows.next();
-      ok = row && !memcmp(row, n.buffer + i * n.width, n.width) && decode(row, n.kind, point);
-      if (ok && i == 0) firstTimestamp = point.timestamp;
+      ok = row && !memcmp(row, n.buffer + i * n.width, n.width);
+      if (ok && (i == 0 || i + 1 == count)) {
+        uint32_t ts = 0;
+        memcpy(&ts, row + tsOffset, sizeof(ts));
+        if (i == 0) firstTimestamp = ts;
+        if (i + 1 == count) lastTimestamp = ts;
+      }
     }
     ok = ok && !ferror(file);
     const bool closed = fclose(file) == 0;
@@ -641,7 +650,7 @@ bool PagedHistory::flushNode(Node& n) {
       page.first = firstTimestamp;
       noteFilesystemMutation();
     }
-    page.last = point.timestamp;
+    page.last = lastTimestamp;
     page.count += count;
 #ifdef ESP_PLATFORM
     if (create) {
@@ -943,5 +952,649 @@ size_t PagedHistory::read(const uint8_t mac[6], uint32_t after, uint32_t until,
     if (!accept(n.buffer + i * n.width, n.kind)) break;
   }
   return copied;
+}
+
+namespace {
+#if (defined(__GNUC__) || defined(__clang__)) && \
+    defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+using AliasedU32 = uint32_t __attribute__((may_alias, aligned(4)));
+using AliasedU16 = uint16_t __attribute__((may_alias, aligned(2)));
+#endif
+
+inline uint32_t readU32Unaligned(const uint8_t* p) {
+  return uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
+         (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+}
+inline uint32_t readU32Aligned(const uint8_t* p) {
+#if (defined(__GNUC__) || defined(__clang__)) && \
+    defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+  return *reinterpret_cast<const AliasedU32*>(__builtin_assume_aligned(p, 4));
+#else
+  uint32_t v;
+  memcpy(&v, p, sizeof(v));
+  return v;
+#endif
+}
+inline uint16_t readU16Aligned(const uint8_t* p) {
+#if (defined(__GNUC__) || defined(__clang__)) && \
+    defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+  return *reinterpret_cast<const AliasedU16*>(__builtin_assume_aligned(p, 2));
+#else
+  uint16_t v;
+  memcpy(&v, p, sizeof(v));
+  return v;
+#endif
+}
+inline void writeU32Aligned(uint8_t* p, uint32_t v) {
+#if (defined(__GNUC__) || defined(__clang__)) && \
+    defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+  *reinterpret_cast<AliasedU32*>(__builtin_assume_aligned(p, 4)) = v;
+#else
+  memcpy(p, &v, sizeof(v));
+#endif
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::optimize("O2")]]
+#endif
+inline uint32_t rawRowTimestamp(const uint8_t* row, uint8_t kind) {
+  const size_t offset = (kind == kEnvironment || kind == kExtended)
+                            ? 0U
+                            : offsetof(lil::recording::Record, sampleMs);
+  if ((reinterpret_cast<uintptr_t>(row) & 3U) == 0) {
+    return readU32Aligned(row + offset);
+  }
+  return readU32Unaligned(row + offset);
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::optimize("O2"), gnu::noinline]]
+#endif
+size_t findFirstRowAfter(const uint8_t* data, size_t count, uint16_t width,
+                         uint8_t kind, uint32_t after) {
+  const size_t tsOffset = (kind == kEnvironment || kind == kExtended)
+                              ? 0U
+                              : offsetof(lil::recording::Record, sampleMs);
+  const bool aligned = ((reinterpret_cast<uintptr_t>(data) | width) & 3U) == 0;
+  size_t lo = 0, hi = count;
+  if (aligned) {
+    const uint8_t* base = static_cast<const uint8_t*>(__builtin_assume_aligned(data, 4)) + tsOffset;
+    while (lo < hi) {
+      const size_t mid = (lo + hi) >> 1;
+      if (readU32Aligned(base + mid * width) <= after) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  while (lo < hi) {
+    const size_t mid = (lo + hi) >> 1;
+    if (readU32Unaligned(data + mid * width + tsOffset) <= after) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+struct WireBatchResult {
+  size_t nextRow;
+  size_t outOffset;
+  uint16_t rowsPacked;
+  uint32_t lastCursor;
+  bool bufferFull;
+  bool limitReached;
+  bool reachedUntil;
+};
+
+// Xtensa LX7 hardware-tuned batch packer: guarantees 4-byte aligned word
+// loads/stores (l32i.n / s32i.n), hoists kind dispatch outside the loop,
+// eliminates every per-row memcpy call, stack temp, canary, and FPU op.
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::optimize("O2"), gnu::noinline]]
+#endif
+WireBatchResult packVerifiedWireBatch(uint8_t kind, const uint8_t* data, size_t count,
+                                      uint16_t width, size_t row, uint32_t cursorAfter,
+                                      uint32_t effectiveUntil, uint32_t remainingLimit,
+                                      uint8_t* dstBuf, size_t outOffset, size_t dstCap) {
+  WireBatchResult res{row, outOffset, 0, cursorAfter, false, false, false};
+  if (((reinterpret_cast<uintptr_t>(data) | reinterpret_cast<uintptr_t>(dstBuf) |
+        outOffset | width) & 3U) != 0) {
+    return res;
+  }
+
+  if (kind == kEnvironment) {
+    static_assert(offsetof(HistorySample, timestamp) == 0);
+    static_assert(offsetof(HistorySample, capabilities) == 4);
+    static_assert(offsetof(HistorySample, temperatureCentiC) == 6);
+    static_assert(offsetof(HistorySample, humidityCentiPercent) == 8);
+    static_assert(offsetof(HistorySample, pressureDeciHpa) == 10);
+    static_assert(offsetof(HistorySample, iaqDeci) == 12);
+    static_assert(offsetof(HistorySample, gasResistanceOhms) == 14);
+    static_assert(offsetof(HistorySample, batteryMillivolts) == 18);
+    static_assert(offsetof(HistorySample, iaqAccuracy) == 20);
+    static_assert(offsetof(HistorySample, sensorType) == 21);
+    static_assert(offsetof(HistorySample, pcbVersion) == 22);
+    static_assert(offsetof(HistorySample, motionOverrun) == 39);
+    constexpr size_t kWire = sizeof(WireHistoryEnvRow);
+    const uint8_t* src = static_cast<const uint8_t*>(__builtin_assume_aligned(data + row * width, 4));
+    uint8_t* dst = static_cast<uint8_t*>(__builtin_assume_aligned(dstBuf + outOffset, 4));
+    uint8_t* const dstEnd = dstBuf + dstCap;
+    while (row < count) {
+      if (dst + kWire > dstEnd) { res.bufferFull = true; break; }
+      const uint32_t ts = readU32Aligned(src);
+      if (ts > effectiveUntil) { row = count; res.reachedUntil = true; break; }
+      if (ts > cursorAfter) {
+        const uint32_t w4 = readU32Aligned(src + 4);
+        const uint32_t w8 = readU32Aligned(src + 8);
+        const uint32_t w12 = readU32Aligned(src + 12);
+        const uint32_t w16 = readU32Aligned(src + 16);
+        const uint32_t w20 = readU32Aligned(src + 20);
+        writeU32Aligned(dst + 0, ts);
+        writeU32Aligned(dst + 4, w4);                                      // caps + tempCentiC
+        writeU32Aligned(dst + 8, w8);                                      // hum + press
+        writeU32Aligned(dst + 12, (w12 & 0xFFFFU) | (w16 & 0xFFFF0000U));  // iaqDeci + batteryMv
+        writeU32Aligned(dst + 16, (w12 >> 16) | (w16 << 16));              // gasResistanceOhms
+        writeU32Aligned(dst + 20, (w20 & 0x00FFFFFFU) | (src[39] ? 0x01000000U : 0U));
+        dst += kWire;
+        ++res.rowsPacked;
+        cursorAfter = ts;
+        if (remainingLimit && --remainingLimit == 0) {
+          res.limitReached = true;
+          ++row;
+          break;
+        }
+      }
+      ++row;
+      src += width;
+    }
+    res.nextRow = row;
+    res.outOffset = static_cast<size_t>(dst - dstBuf);
+    res.lastCursor = cursorAfter;
+    return res;
+  }
+
+  if (kind == kTemperature) {
+    constexpr size_t kWire = sizeof(WireHistoryTempRow);
+    constexpr size_t kTsOff = offsetof(lil::recording::Record, sampleMs);
+    constexpr size_t kTempOff = offsetof(lil::recording::Record, values);
+    constexpr size_t kCapsOff = offsetof(lil::recording::Record, capabilities);
+    constexpr size_t kBattOff = offsetof(lil::recording::Record, batteryMv);
+    constexpr size_t kTypeOff = offsetof(lil::recording::Record, type);
+    constexpr size_t kFlagsOff = offsetof(lil::recording::Record, flags);
+    static_assert((kTsOff & 3U) == 0 && (kTempOff & 1U) == 0 &&
+                  (kCapsOff & 1U) == 0 && (kBattOff & 1U) == 0);
+    const uint8_t* src = static_cast<const uint8_t*>(__builtin_assume_aligned(data + row * width, 4));
+    uint8_t* dst = static_cast<uint8_t*>(__builtin_assume_aligned(dstBuf + outOffset, 4));
+    uint8_t* const dstEnd = dstBuf + dstCap;
+    while (row < count) {
+      if (dst + kWire > dstEnd) { res.bufferFull = true; break; }
+      const uint32_t ts = readU32Aligned(src + kTsOff);
+      if (ts > effectiveUntil) { row = count; res.reachedUntil = true; break; }
+      if (ts > cursorAfter) {
+        writeU32Aligned(dst + 0, ts);
+        const uint32_t tempBits = uint32_t(readU16Aligned(src + kTempOff)) |
+                                  (uint32_t(readU16Aligned(src + kTempOff + 2)) << 16);
+        writeU32Aligned(dst + 4, tempBits);
+        const uint32_t capsBatt = uint32_t(readU16Aligned(src + kCapsOff)) |
+                                  (uint32_t(readU16Aligned(src + kBattOff)) << 16);
+        writeU32Aligned(dst + 8, capsBatt);
+        const uint32_t tail = uint32_t(src[kTypeOff]) |
+                              ((src[kFlagsOff] & lil::protocol::kLiveGap) ? 0x00010000UL : 0UL);
+        writeU32Aligned(dst + 12, tail);
+        dst += kWire;
+        ++res.rowsPacked;
+        cursorAfter = ts;
+        if (remainingLimit && --remainingLimit == 0) {
+          res.limitReached = true;
+          ++row;
+          break;
+        }
+      }
+      ++row;
+      src += width;
+    }
+    res.nextRow = row;
+    res.outOffset = static_cast<size_t>(dst - dstBuf);
+    res.lastCursor = cursorAfter;
+    return res;
+  }
+
+  if (kind == kMotion) {
+    constexpr size_t kWire = sizeof(WireHistoryMotionRow);
+    constexpr size_t kTsOff = offsetof(lil::recording::Record, sampleMs);
+    constexpr size_t kValOff = offsetof(lil::recording::Record, values);
+    constexpr size_t kCapsOff = offsetof(lil::recording::Record, capabilities);
+    constexpr size_t kBattOff = offsetof(lil::recording::Record, batteryMv);
+    constexpr size_t kTypeOff = offsetof(lil::recording::Record, type);
+    constexpr size_t kFlagsOff = offsetof(lil::recording::Record, flags);
+    constexpr size_t kOverrunOff = kValOff + offsetof(lil::protocol::MotionReading, fifoOverrun);
+    static_assert((kTsOff & 3U) == 0 && (kValOff & 3U) == 2 &&
+                  (kCapsOff & 1U) == 0 && (kBattOff & 1U) == 0);
+    const uint8_t* src = static_cast<const uint8_t*>(__builtin_assume_aligned(data + row * width, 4));
+    uint8_t* dst = static_cast<uint8_t*>(__builtin_assume_aligned(dstBuf + outOffset, 4));
+    uint8_t* const dstEnd = dstBuf + dstCap;
+    while (row < count) {
+      if (dst + kWire > dstEnd) { res.bufferFull = true; break; }
+      const uint32_t ts = readU32Aligned(src + kTsOff);
+      if (ts > effectiveUntil) { row = count; res.reachedUntil = true; break; }
+      if (ts > cursorAfter) {
+        const uint8_t recFlags = src[kFlagsOff];
+        const bool feedback = (recFlags & lil::protocol::kMotionFeedbackPresent) != 0;
+        const bool overrun = feedback ? ((recFlags & lil::protocol::kMotionStoredOverrun) != 0)
+                                      : (src[kOverrunOff] != 0);
+        writeU32Aligned(dst + 0, ts);
+        const uint32_t capsBatt = uint32_t(readU16Aligned(src + kCapsOff)) |
+                                  (uint32_t(readU16Aligned(src + kBattOff)) << 16);
+        writeU32Aligned(dst + 4, capsBatt);
+        const uint32_t tail = uint32_t(src[kTypeOff]) |
+                              (((recFlags & lil::protocol::kLiveGap) || overrun) ? 0x00010000UL : 0UL);
+        writeU32Aligned(dst + 8, tail);
+        // kValOff is 2-byte aligned (offset 22): funnel-shift 9 aligned 32-bit
+        // words into 8 aligned 32-bit float words with zero memcpy calls.
+        uint32_t prevWord = readU32Aligned(src + (kValOff - 2));
+        for (size_t w = 0; w < 8; ++w) {
+          const uint32_t nextWord = readU32Aligned(src + (kValOff + 2) + w * 4);
+          writeU32Aligned(dst + 12 + w * 4, (prevWord >> 16) | (nextWord << 16));
+          prevWord = nextWord;
+        }
+        dst += kWire;
+        ++res.rowsPacked;
+        cursorAfter = ts;
+        if (remainingLimit && --remainingLimit == 0) {
+          res.limitReached = true;
+          ++row;
+          break;
+        }
+      }
+      ++row;
+      src += width;
+    }
+    res.nextRow = row;
+    res.outOffset = static_cast<size_t>(dst - dstBuf);
+    res.lastCursor = cursorAfter;
+    return res;
+  }
+
+  if (kind == kExtended) {
+    constexpr size_t kWire = sizeof(WireHistoryExtendedRow);
+    constexpr size_t kCapsOff = offsetof(ExtendedRow, capabilities);
+    constexpr size_t kBattOff = offsetof(ExtendedRow, batteryMillivolts);
+    constexpr size_t kTypeOff = offsetof(ExtendedRow, sensorType);
+    constexpr size_t kPcbOff = offsetof(ExtendedRow, pcbVersion);
+    constexpr size_t kExtOff = offsetof(ExtendedRow, extended);
+    static_assert((kCapsOff & 1U) == 0 && (kBattOff & 1U) == 0 && (kExtOff & 3U) == 0);
+    const uint8_t* src = static_cast<const uint8_t*>(__builtin_assume_aligned(data + row * width, 4));
+    uint8_t* dst = static_cast<uint8_t*>(__builtin_assume_aligned(dstBuf + outOffset, 4));
+    uint8_t* const dstEnd = dstBuf + dstCap;
+    while (row < count) {
+      if (dst + kWire > dstEnd) { res.bufferFull = true; break; }
+      const uint32_t ts = readU32Aligned(src);
+      if (ts > effectiveUntil) { row = count; res.reachedUntil = true; break; }
+      if (ts > cursorAfter) {
+        writeU32Aligned(dst + 0, ts);
+        const uint32_t capsBatt = uint32_t(readU16Aligned(src + kCapsOff)) |
+                                  (uint32_t(readU16Aligned(src + kBattOff)) << 16);
+        writeU32Aligned(dst + 4, capsBatt);
+        const uint32_t tail = uint32_t(src[kTypeOff]) | (uint32_t(src[kPcbOff]) << 8);
+        writeU32Aligned(dst + 8, tail);
+        for (size_t w = 0; w < 6; ++w) {
+          writeU32Aligned(dst + 12 + w * 4, readU32Aligned(src + kExtOff + w * 4));
+        }
+        dst += kWire;
+        ++res.rowsPacked;
+        cursorAfter = ts;
+        if (remainingLimit && --remainingLimit == 0) {
+          res.limitReached = true;
+          ++row;
+          break;
+        }
+      }
+      ++row;
+      src += width;
+    }
+    res.nextRow = row;
+    res.outOffset = static_cast<size_t>(dst - dstBuf);
+    res.lastCursor = cursorAfter;
+    return res;
+  }
+
+  return res;
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+bool loadVerifiedColdPage(const uint8_t mac[6], uint32_t generation, uint16_t count,
+                          uint16_t width, uint8_t kind, uint8_t* buf, size_t totalBytes) {
+  FilesystemGuard fs;
+  if (!fs || !buf || totalBytes > PagedHistory::kPageBytes - PagedHistory::kHeaderBytes) {
+    return false;
+  }
+  char path[kHistoryPathCapacity];
+  pathFor(mac, generation, path);
+  FILE* file = fopen(path, "rb");
+  if (!file) return false;
+  const bool readOk = !fseek(file, PagedHistory::kHeaderBytes, SEEK_SET) &&
+                      fread(buf, 1, totalBytes, file) == totalBytes;
+  fclose(file);
+  if (!readOk) return false;
+  // Validate every row on a cold flash read before caching or sending.
+  NormalHistoryPoint checkPoint{};
+  uint32_t prevTs = 0;
+  for (size_t r = 0; r < count; ++r) {
+    if (!decode(buf + r * width, kind, checkPoint) || checkPoint.timestamp <= prevTs) {
+      return false;
+    }
+    prevTs = checkPoint.timestamp;
+  }
+  return true;
+}
+}  // namespace
+
+PagedHistory::BinaryStreamResult PagedHistory::streamBinary(
+    const uint8_t mac[6], uint32_t after, uint32_t until, uint32_t oldest,
+    uint32_t limit, uint8_t* scratchBuf, size_t scratchCap,
+    BinaryChunkEmitter emit, void* emitContext) {
+  BinaryStreamResult result{};
+  if (!mutex_ || !mac || !scratchBuf || !emit ||
+      ((reinterpret_cast<uintptr_t>(scratchBuf) & 3U) != 0) ||
+      scratchCap < sizeof(BinaryHistoryChunkHeader) + sizeof(WireHistoryMotionRow)) {
+    return result;
+  }
+
+  // Validate mount state, node existence and snapshot boundary before emitting.
+  uint32_t effectiveUntil = until;
+  uint32_t snapshotOldest = oldest;
+  {
+    Guard lock(mutex_);
+    if (!mounted_) {
+      result.readError = true;
+      return result;
+    }
+    const int index = nodeIndex(mac);
+    if (index < 0) {
+      result.ok = true;
+      return result;
+    }
+    const auto info = infoLocked(nodes_[index]);
+    if (snapshotOldest && (!info.oldest || info.oldest > snapshotOldest)) {
+      result.stale = true;
+      return result;
+    }
+    if (!effectiveUntil) effectiveUntil = info.newest;
+    if (!snapshotOldest) snapshotOldest = info.oldest;
+  }
+  if (after >= effectiveUntil) {
+    result.ok = true;
+    return result;
+  }
+
+  uint8_t* coldPageBuf = nullptr;
+#ifdef ESP_PLATFORM
+  auto ensureColdPageBuf = [&]() -> uint8_t* {
+    if (!coldPageBuf) {
+      coldPageBuf = static_cast<uint8_t*>(
+          heap_caps_malloc(kPageDataBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    }
+    return coldPageBuf;
+  };
+#else
+  std::unique_ptr<uint8_t[]> hostColdBuf;
+  auto ensureColdPageBuf = [&]() -> uint8_t* {
+    if (!hostColdBuf) hostColdBuf.reset(new (std::nothrow) uint8_t[kPageBytes - kHeaderBytes]);
+    coldPageBuf = hostColdBuf.get();
+    return coldPageBuf;
+  };
+#endif
+  struct ColdCleanup {
+    uint8_t*& ptr;
+    ~ColdCleanup() {
+#ifdef ESP_PLATFORM
+      if (ptr) heap_caps_free(ptr);
+#else
+      (void)ptr;
+#endif
+    }
+  } coldCleanup{coldPageBuf};
+
+  uint32_t cursorAfter = after;
+  uint32_t lastGeneration = 0;
+  size_t resumeRow = 0;
+  bool limitReached = false;
+  bool reachedUntil = false;
+  bool emitFailed = false;
+
+  // Stream durable pages (and if a background flush moves pending rows to disk
+  // mid-stream, resume pages seamlessly so no in-window row is ever skipped).
+  bool unresolvedFlush = false;
+  for (int pass = 0; pass < 6; ++pass) {
+    unresolvedFlush = false;
+    for (;;) {
+      uint8_t chunkKind = 0;
+      uint16_t chunkRows = 0;
+      size_t outOffset = sizeof(BinaryHistoryChunkHeader);
+      bool donePages = false;
+
+      {
+        Guard lock(mutex_);
+        if (!mounted_) {
+          result.readError = true;
+          break;
+        }
+        const int index = nodeIndex(mac);
+        if (index < 0) {
+          if (snapshotOldest) {
+            result.stale = true;
+            break;
+          }
+          donePages = true;
+        } else {
+          auto& node = nodes_[index];
+          if (snapshotOldest) {
+            const auto info = infoLocked(node);
+            if (!info.oldest || info.oldest > snapshotOldest) {
+              result.stale = true;
+              break;
+            }
+          }
+
+          // Pack one or more same-kind pages into scratchBuf before unlocking.
+          for (;;) {
+            size_t pageIdx = pageCount_;
+            for (size_t i = 0; i < pageCount_; ++i) {
+              const auto& p = pages_[i];
+              if (p.generation < lastGeneration) continue;
+              if (p.generation == lastGeneration && resumeRow == 0) continue;
+              if (p.last <= cursorAfter || p.first > effectiveUntil ||
+                  memcmp(p.mac, mac, 6) != 0) {
+                continue;
+              }
+              pageIdx = i;
+              break;
+            }
+            if (pageIdx == pageCount_) {
+              donePages = true;
+              break;
+            }
+
+            const Page page = pages_[pageIdx];
+            const size_t wireStride = wireHistoryRowSize(page.kind);
+            if (!wireStride) {
+              result.readError = true;
+              break;
+            }
+            // If this page has a different row kind than buffered rows, flush first.
+            if (chunkRows > 0 && page.kind != chunkKind) break;
+            if (outOffset + wireStride > scratchCap) break;
+            chunkKind = page.kind;
+
+            const uint8_t* data = nullptr;
+            bool verifiedPage = false;
+#ifdef ESP_PLATFORM
+            data = lookupPageCache(page);
+            verifiedPage = data != nullptr;
+#endif
+            const size_t totalBytes = size_t(page.count) * page.width;
+            if (!data) {
+              uint8_t* buf = ensureColdPageBuf();
+              if (!loadVerifiedColdPage(page.mac, page.generation, page.count,
+                                        page.width, page.kind, buf, totalBytes)) {
+#ifdef ESP_PLATFORM
+                invalidatePageCache(page.mac, page.generation);
+#endif
+                result.readError = true;
+                break;
+              }
+#ifdef ESP_PLATFORM
+              storePageCache(page, buf, totalBytes);
+#endif
+              data = buf;
+              verifiedPage = true;
+            }
+            (void)verifiedPage;
+
+            size_t row = (page.generation == lastGeneration) ? resumeRow : 0;
+            if (row == 0 && page.first <= cursorAfter) {
+              row = findFirstRowAfter(data, page.count, page.width, page.kind, cursorAfter);
+            }
+            const uint32_t remLimit = limit ? (limit - result.count) : 0;
+            const auto batch = packVerifiedWireBatch(
+                page.kind, data, page.count, page.width, row, cursorAfter,
+                effectiveUntil, remLimit, scratchBuf, outOffset, scratchCap);
+            outOffset = batch.outOffset;
+            chunkRows += batch.rowsPacked;
+            result.count += batch.rowsPacked;
+            cursorAfter = batch.lastCursor;
+            if (batch.limitReached) {
+              limitReached = true;
+              if (cursorAfter < effectiveUntil) result.nextAfter = cursorAfter;
+            }
+            if (batch.reachedUntil) {
+              reachedUntil = true;
+            }
+            lastGeneration = page.generation;
+            resumeRow = (batch.nextRow < page.count) ? batch.nextRow : 0;
+            if (limitReached || reachedUntil || batch.bufferFull) break;
+          }
+        }
+      }
+
+      if (chunkRows > 0) {
+        static_assert(sizeof(BinaryHistoryChunkHeader) == 4);
+        writeU32Aligned(scratchBuf, uint32_t(chunkKind) | (uint32_t(chunkRows) << 16));
+        if (!emit(scratchBuf, outOffset, emitContext)) {
+          emitFailed = true;
+          break;
+        }
+      }
+      if (result.stale || result.readError || limitReached || reachedUntil || donePages) break;
+    }
+    if (result.stale || result.readError || limitReached || reachedUntil || emitFailed) break;
+
+    // Stream any in-window pending RAM-buffered rows (already validated on append).
+    // Relocate by cursorAfter under mutex_ on every chunk so a concurrent partial
+    // flush shifting node.buffer cannot skip unemitted rows.
+    bool flushedMidStream = false;
+    for (;;) {
+      uint8_t chunkKind = 0;
+      uint16_t chunkRows = 0;
+      size_t outOffset = sizeof(BinaryHistoryChunkHeader);
+      bool donePending = false;
+      {
+        Guard lock(mutex_);
+        const int index = nodeIndex(mac);
+        if (!mounted_) {
+          result.readError = true;
+          break;
+        }
+        if (index < 0) {
+          if (snapshotOldest) {
+            result.stale = true;
+            break;
+          }
+          donePending = true;
+        } else {
+          auto& node = nodes_[index];
+          if (snapshotOldest) {
+            const auto info = infoLocked(node);
+            if (!info.oldest || info.oldest > snapshotOldest) {
+              result.stale = true;
+              break;
+            }
+          }
+          // Check if a concurrent flush created/extended a page past cursorAfter.
+          for (size_t i = 0; i < pageCount_; ++i) {
+            const auto& p = pages_[i];
+            if (p.last > cursorAfter && p.first <= effectiveUntil &&
+                memcmp(p.mac, mac, 6) == 0) {
+              flushedMidStream = true;
+              lastGeneration = p.generation;
+              resumeRow = 0;
+              break;
+            }
+          }
+          if (flushedMidStream) break;
+          if (!node.buffer || node.pending == 0) {
+            donePending = true;
+          } else {
+            const size_t wireStride = wireHistoryRowSize(node.kind);
+            if (!wireStride) {
+              result.readError = true;
+              break;
+            }
+            chunkKind = node.kind;
+            size_t startRow = 0;
+            if (rawRowTimestamp(node.buffer, node.kind) <= cursorAfter) {
+              startRow = findFirstRowAfter(
+                  node.buffer, node.pending, node.width, node.kind, cursorAfter);
+            }
+            if (startRow >= node.pending) {
+              donePending = true;
+            } else {
+              const uint32_t remLimit = limit ? (limit - result.count) : 0;
+              const auto batch = packVerifiedWireBatch(
+                  node.kind, node.buffer, node.pending, node.width, startRow,
+                  cursorAfter, effectiveUntil, remLimit, scratchBuf, outOffset, scratchCap);
+              outOffset = batch.outOffset;
+              chunkRows += batch.rowsPacked;
+              result.count += batch.rowsPacked;
+              cursorAfter = batch.lastCursor;
+              if (batch.limitReached) {
+                limitReached = true;
+                if (cursorAfter < effectiveUntil) result.nextAfter = cursorAfter;
+              }
+              if (batch.reachedUntil) {
+                reachedUntil = true;
+              }
+              if (batch.nextRow >= node.pending) donePending = true;
+            }
+          }
+        }
+      }
+      if (chunkRows > 0) {
+        static_assert(sizeof(BinaryHistoryChunkHeader) == 4);
+        writeU32Aligned(scratchBuf, uint32_t(chunkKind) | (uint32_t(chunkRows) << 16));
+        if (!emit(scratchBuf, outOffset, emitContext)) {
+          emitFailed = true;
+          break;
+        }
+      }
+      if (flushedMidStream || result.stale || result.readError || limitReached ||
+          reachedUntil || donePending) {
+        break;
+      }
+    }
+    if (!flushedMidStream || result.stale || result.readError || limitReached || emitFailed) {
+      break;
+    }
+    unresolvedFlush = true;
+    // Reset generation scan cleanly for any page created or appended by the concurrent flush.
+    lastGeneration = 0;
+    resumeRow = 0;
+  }
+  if (unresolvedFlush && !result.readError && !emitFailed) {
+    result.stale = true;
+  }
+
+  result.ok = !result.stale && !result.readError && !emitFailed;
+  return result;
 }
 }  // namespace station

@@ -364,10 +364,8 @@ bool validThingSpeakFields(const ThingSpeakFieldMapping& fields,
   return used || !requireOne;
 }
 
-void sendNoCache(WebServer& server) {
+void sendSecurityHeaders(WebServer& server) {
   static constexpr struct { const char* name; const char* value; } headers[] = {
-      {"Cache-Control", "no-store, no-cache, must-revalidate"},
-      {"Pragma", "no-cache"},
       {"X-Content-Type-Options", "nosniff"},
       {"X-Frame-Options", "DENY"},
       {"Referrer-Policy", "no-referrer"},
@@ -381,6 +379,28 @@ void sendNoCache(WebServer& server) {
       "form-action 'self'"},
   };
   for (const auto& header : headers) server.sendHeader(header.name, header.value);
+}
+
+void sendNoCache(WebServer& server) {
+  server.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  server.sendHeader("Pragma", "no-cache");
+  sendSecurityHeaders(server);
+}
+
+// Static HTML shells carry no user secrets or telemetry; allowing private
+// conditional revalidation lets browsers send If-None-Match for 0-byte 304
+// replies while still forcing server-side authentication on every navigation.
+void sendPageHeaders(WebServer& server) {
+  server.sendHeader("Cache-Control", "private, no-cache, must-revalidate");
+  sendSecurityHeaders(server);
+}
+
+bool etagMatches(const String& header, const char* expected) {
+  const char* h = header.c_str();
+  const char* e = expected;
+  if (h[0] == 'W' && h[1] == '/') h += 2;
+  if (e[0] == 'W' && e[1] == '/') e += 2;
+  return strcmp(h, e) == 0;
 }
 
 bool sendResultDocument(WebServer& server, const JsonDocument& document, int status) {
@@ -397,11 +417,12 @@ bool sendResultDocument(WebServer& server, const JsonDocument& document, int sta
   return true;
 }
 
-void sendPage(WebServer& server, const char* plain, const unsigned char* gzip, size_t length) {
-  static constexpr char kPageEtag[] = "\"wch-" WCH_FIRMWARE_VERSION "\"";
+void sendPage(WebServer& server, const char* plain, size_t plainSize, const unsigned char* gzip, size_t length,
+              const char* pageEtag) {
+  sendPageHeaders(server);
   server.sendHeader("Vary", "Accept-Encoding");
-  server.sendHeader("ETag", kPageEtag);
-  if (webHeader(server, "If-None-Match") == kPageEtag) {
+  server.sendHeader("ETag", pageEtag);
+  if (etagMatches(webHeader(server, "If-None-Match"), pageEtag)) {
     server.send(304, "text/plain", "");
     return;
   }
@@ -410,7 +431,7 @@ void sendPage(WebServer& server, const char* plain, const unsigned char* gzip, s
     server.send_P(200, "text/html; charset=utf-8",
                   reinterpret_cast<const char*>(gzip), length);
   } else {
-    server.send_P(200, "text/html; charset=utf-8", plain);
+    server.send_P(200, "text/html; charset=utf-8", plain, plainSize);
   }
 }
 }  // namespace
@@ -436,28 +457,26 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
     if (config_->wifiSsid[0] != '\0' && !requireAuthentication(true)) {
       return;
     }
-    sendNoCache(server_);
     if (config_->wifiSsid[0] == '\0') {
-      sendPage(server_, kSetupWizardPage, kSetupWizardGzip, sizeof(kSetupWizardGzip));
+      sendPage(server_, kSetupWizardPage, kSetupWizardPlainSize, kSetupWizardGzip, sizeof(kSetupWizardGzip), kSetupWizardEtag);
     } else {
-      sendPage(server_, kDashboardPage, kDashboardGzip, sizeof(kDashboardGzip));
+      sendPage(server_, kDashboardPage, kDashboardPlainSize, kDashboardGzip, sizeof(kDashboardGzip), kDashboardEtag);
     }
   });
   server_.on("/setup", HTTP_GET, [this]() {
-    sendNoCache(server_);
     if (config_->wifiSsid[0] != '\0') {
+      sendNoCache(server_);
       server_.sendHeader("Location", "/dashboard", true);
       server_.send(302, "text/plain", "");
       return;
     }
-    sendPage(server_, kSetupWizardPage, kSetupWizardGzip, sizeof(kSetupWizardGzip));
+    sendPage(server_, kSetupWizardPage, kSetupWizardPlainSize, kSetupWizardGzip, sizeof(kSetupWizardGzip), kSetupWizardEtag);
   });
   server_.on("/dashboard", HTTP_GET, [this]() {
     if (!requireAuthentication(true)) {
       return;
     }
-    sendNoCache(server_);
-    sendPage(server_, kDashboardPage, kDashboardGzip, sizeof(kDashboardGzip));
+    sendPage(server_, kDashboardPage, kDashboardPlainSize, kDashboardGzip, sizeof(kDashboardGzip), kDashboardEtag);
   });
   server_.on("/login", HTTP_GET, [this]() { handleLogin(); });
   server_.on("/login", HTTP_POST, [this]() { handleLogin(); });
@@ -480,26 +499,45 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
   });
   server_.on("/updates", HTTP_GET, [this]() {
     if (!requireAuthentication(true)) return;
-    sendNoCache(server_);
-    sendPage(server_, kOtaPage, kOtaGzip, sizeof(kOtaGzip));
+    sendPage(server_, kOtaPage, kOtaPlainSize, kOtaGzip, sizeof(kOtaGzip), kOtaEtag);
   });
   server_.on("/api/ota/cancel", HTTP_POST, [this]() {
     if (!requireAuthentication() || !verifyCsrf()) return;
-    const bool cancelled = otaService.cancel();
+    uint32_t pcb = 0;
+    if (!readUnsignedArgument(server_, "pcb", pcb, 0, 4, true) ||
+        (pcb != 0 && pcb != 3 && pcb != 4)) {
+      sendJsonResult(false, "Invalid PCB filter");
+      return;
+    }
+    const bool cancelled = otaService.cancel(static_cast<uint8_t>(pcb));
     sendJsonResult(cancelled, cancelled
                        ? "Update cancellation saved; a reboot already initiated cannot be cancelled"
-                       : "No pending update could be cancelled");
+                       : "No staged firmware update could be cancelled");
+  });
+  server_.on("/api/ota/retry", HTTP_POST, [this]() {
+    if (!requireAuthentication() || !verifyCsrf()) return;
+    uint8_t mac[6];
+    if (!SensorRegistry::parseMac(webArg(server_, "mac"), mac)) {
+      sendJsonResult(false, "Invalid node address");
+      return;
+    }
+    const bool queued = otaService.retryNode(mac);
+    sendJsonResult(queued, queued
+                       ? "Update retry queued for the next node contact"
+                       : "No staged firmware package matches this node");
   });
   server_.on("/api/ota/upload", HTTP_POST, [this]() {
     const bool seen = otaUploadSeen_;
     const bool authorized = otaUploadAuthorized_;
     bool ok = otaUploadOk_;
     const bool ended = otaUploadEnded_;
+    const bool fleetMode = otaUploadFleetMode_;
     String error = std::move(otaUploadError_);
     otaUploadSeen_ = false;
     otaUploadAuthorized_ = false;
     otaUploadOk_ = false;
     otaUploadEnded_ = false;
+    otaUploadFleetMode_ = false;
     otaUploadError_ = "";
     if (!seen) {
       if (!requireAuthentication() || !verifyCsrf()) return;
@@ -514,7 +552,10 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
       ok = false;
       error = "Upload incomplete";
     }
-    sendJsonResult(ok, ok ? "Update queued for the next node contact" : error.c_str());
+    sendJsonResult(ok, ok ? (fleetMode
+                                 ? "Firmware staged; matching sensors update automatically at next contact"
+                                 : "Update queued for the selected sensor's next contact")
+                          : error.c_str());
   }, [this]() {
 #ifdef ESP_PLATFORM
     (void)esp_task_wdt_reset();
@@ -525,16 +566,23 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
         if (otaUploadAuthorized_ && otaUploadOk_) otaService.abortUpload();
         otaUploadOk_ = false;
         otaUploadEnded_ = false;
-        otaUploadError_ = "Only one firmware file may be uploaded at a time";
+        otaUploadError_ = "Only one firmware file may be uploaded per request";
         return;
       }
       otaUploadSeen_ = true;
       otaUploadEnded_ = false;
+      otaUploadFleetMode_ = false;
       otaUploadAuthorized_ = requireAuthentication() && verifyCsrf();
       otaUploadOk_ = false; otaUploadError_ = "Upload failed";
       if (!otaUploadAuthorized_) return;
+      const String macArg = webArg(server_, "mac");
+      if (macArg.isEmpty() || macArg == "all" || macArg == "fleet") {
+        otaUploadFleetMode_ = true;
+        otaUploadOk_ = otaService.startUpload(nullptr, otaUploadError_);
+        return;
+      }
       uint8_t mac[6];
-      if (!SensorRegistry::parseMac(webArg(server_, "mac"), mac)) {
+      if (!SensorRegistry::parseMac(macArg, mac)) {
         otaUploadError_ = "Invalid node address"; return;
       }
       SensorConfig node{};
@@ -544,7 +592,11 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
       otaUploadOk_ = otaService.startUpload(mac, otaUploadError_);
     } else if (upload.status == UPLOAD_FILE_WRITE && otaUploadAuthorized_ && otaUploadOk_) {
       if (!otaService.upload(upload.buf, upload.currentSize)) {
-        otaUploadOk_ = false; otaUploadError_ = "Firmware exceeds capacity or flash write failed";
+        otaUploadOk_ = false;
+        const String detail = otaService.uploadError();
+        otaUploadError_ = detail.length()
+                              ? detail
+                              : String("Firmware exceeds capacity or flash write failed");
         otaService.abortUpload();
       }
     } else if (upload.status == UPLOAD_FILE_END && otaUploadAuthorized_ && otaUploadOk_) {
@@ -553,6 +605,7 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
       if (otaUploadAuthorized_ && otaUploadOk_) otaService.abortUpload();
       otaUploadOk_ = false;
       otaUploadEnded_ = false;
+      otaUploadFleetMode_ = false;
       otaUploadError_ = "Upload aborted";
     }
   });
@@ -607,10 +660,33 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
     server_.send(204, "text/plain", "");
   });
 
+  server_.on("/.well-known/captive-portal", HTTP_GET, [this]() {
+    sendNoCache(server_);
+    if (wifi_->setupPortalActive()) {
+      char apIp[16];
+      wifi_->formatAccessPointIp(apIp);
+      char body[96];
+      snprintf(body, sizeof(body),
+               "{\"captive\":true,\"user-portal-url\":\"http://%s/\"}",
+               apIp[0] != '-' ? apIp : "192.168.4.1");
+      server_.send(200, "application/captive+json", body);
+    } else {
+      server_.send(200, "application/captive+json", "{\"captive\":false}");
+    }
+  });
   const auto captiveRedirect = [this]() {
     sendNoCache(server_);
     server_.sendHeader("Connection", "close");
-    server_.sendHeader("Location", "/", true);
+    if (wifi_->setupPortalActive()) {
+      char apIp[16];
+      wifi_->formatAccessPointIp(apIp);
+      char location[32];
+      snprintf(location, sizeof(location), "http://%s/",
+               apIp[0] != '-' ? apIp : "192.168.4.1");
+      server_.sendHeader("Location", location, true);
+    } else {
+      server_.sendHeader("Location", "/", true);
+    }
     server_.send(302, "text/plain", "");
   };
   // HTTP probes only. HTTPS probes require the original host's certificate.
@@ -620,7 +696,7 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
       "/redirect", "/canonical.html", "/success.txt",
       "/ncsi.txt", "/connectivity-check.html", "/check_network_status.txt",
       "/portal.html", "/success.html", "/wifi/wifidog",
-      "/kindle-wifi/wifistub.html", "/.well-known/captive-portal",
+      "/kindle-wifi/wifistub.html",
   };
   for (const char* path : probes) server_.on(path, HTTP_ANY, captiveRedirect);
   server_.onNotFound([this, captiveRedirect]() {
@@ -775,17 +851,18 @@ bool WebPortal::hasActiveSession() const {
 }
 
 void WebPortal::handleLogin() {
-  sendNoCache(server_);
   const bool get = server_.method() == HTTP_GET;
   if (!authenticationEnabled() || (get && isAuthenticated())) {
+    sendNoCache(server_);
     server_.sendHeader("Location", "/dashboard", true);
     server_.send(302, "text/plain", "");
     return;
   }
   if (get) {
-    sendPage(server_, kLoginPage, kLoginGzip, sizeof(kLoginGzip));
+    sendPage(server_, kLoginPage, kLoginPlainSize, kLoginGzip, sizeof(kLoginGzip), kLoginEtag);
     return;
   }
+  sendNoCache(server_);
 
   if (!validRequestOrigin()) {
     server_.send(403, "application/json",
@@ -867,6 +944,7 @@ void WebPortal::loop() {
     otaUploadAuthorized_ = false;
     otaUploadOk_ = false;
     otaUploadEnded_ = false;
+    otaUploadFleetMode_ = false;
     otaUploadError_ = "";
   }
   if (restartPending_ && restartDelay_.ready(millis())) {
@@ -919,8 +997,8 @@ void WebPortal::sendDiscoveryStatus() {
 // Frame HTTP/1.1 chunked transfer directly into a single contiguous write so
 // TCP_NODELAY does not split each chunk into 3 separate Wi-Fi/TCP packets
 // (header + body + CRLF) and avoids WebServer::sendContent()'s malloc(19).
-inline size_t writeFramedChunk(NetworkClient& client, char* rawBuf, size_t prefixCap,
-                               size_t payloadLen) {
+inline bool writeFramedChunk(NetworkClient& client, char* rawBuf, size_t prefixCap,
+                             size_t payloadLen) {
   static constexpr char kHex[] = "0123456789abcdef";
   char* p = rawBuf + prefixCap;
   *--p = '\n';
@@ -934,7 +1012,12 @@ inline size_t writeFramedChunk(NetworkClient& client, char* rawBuf, size_t prefi
   end[0] = '\r';
   end[1] = '\n';
   const size_t total = static_cast<size_t>((end + 2) - p);
-  return client.write(reinterpret_cast<const uint8_t*>(p), total);
+  return client.write(reinterpret_cast<const uint8_t*>(p), total) == total;
+}
+
+inline bool writeChunkedEnd(NetworkClient& client) {
+  static constexpr uint8_t kEnd[5] = {'0', '\r', '\n', '\r', '\n'};
+  return client.write(kEnd, sizeof(kEnd)) == sizeof(kEnd);
 }
 
 class StatusChunkWriter {
@@ -968,7 +1051,7 @@ class StatusChunkWriter {
       server_.send(200, "application/json", "");
       started_ = true;
     }
-    if (writeFramedChunk(client, rawBuf_, kChunkPrefix, used_) == 0) {
+    if (!writeFramedChunk(client, rawBuf_, kChunkPrefix, used_)) {
       failed_ = true;
     }
     used_ = 0;
@@ -982,8 +1065,8 @@ class StatusChunkWriter {
   void finish() {
     (void)flush();
     if (started_) {
-      if (failed_) server_.client().stop();
-      else if (server_.client().connected()) server_.sendContent("");
+      auto client = server_.client();
+      if (failed_ || !client.connected() || !writeChunkedEnd(client)) client.stop();
       server_.setContentLength(CONTENT_LENGTH_NOT_SET);
     }
   }
@@ -1298,6 +1381,20 @@ static void appendSensorStatus(StatusChunkWriter& w, const SensorView& view,
   w.closeObj();
 }
 
+char* WebPortal::ensureStatusChunkBuffer() {
+  if (!statusChunkBuf_) {
+    // Keep the reusable 2.9 KiB chunk buffer in internal SRAM to eliminate
+    // per-request malloc/free churn and PSRAM write-allocate cache misses.
+    statusChunkBuf_ = static_cast<char*>(heap_caps_malloc(
+        StatusChunkWriter::kAllocBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (!statusChunkBuf_) {
+      statusChunkBuf_ = static_cast<char*>(heap_caps_malloc(
+          StatusChunkWriter::kAllocBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+  }
+  return statusChunkBuf_;
+}
+
 void WebPortal::sendJsonStatus() {
   // WebServer handlers are serialized; allocate the view snapshot buffer lazily
   // in PSRAM (with internal-RAM fallback) to keep the sensor array out of internal DRAM.
@@ -1315,17 +1412,7 @@ void WebPortal::sendJsonStatus() {
     }
     sensorViews_ = new (raw) SensorView[kMaxSensors]();
   }
-  if (!statusChunkBuf_) {
-    // Keep the reusable 2.9 KiB chunk buffer in internal SRAM to eliminate
-    // per-second malloc/free churn and PSRAM write-allocate cache misses.
-    statusChunkBuf_ = static_cast<char*>(heap_caps_malloc(
-        StatusChunkWriter::kAllocBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    if (!statusChunkBuf_) {
-      statusChunkBuf_ = static_cast<char*>(heap_caps_malloc(
-          StatusChunkWriter::kAllocBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    }
-  }
-  if (!statusChunkBuf_) {
+  if (!ensureStatusChunkBuffer()) {
     sendNoCache(server_);
     server_.send(503, "application/json",
                  "{\"success\":false,\"message\":\"Status memory temporarily unavailable\"}");
@@ -1367,15 +1454,14 @@ void WebPortal::sendJsonStatus() {
   w.kvU32("psramLargestBlockBytes", heap.largest_free_block);
   w.closeObj();
 
-  const String stationSsid = wifi_->stationSsid();
-  const String stationIp = wifi_->stationIp();
-  const String apIp = wifi_->accessPointIp();
+  char stationIpBuf[16];
+  char apIpBuf[16];
   w.openObj("wifi");
   w.kvBool("connected", wifi_->stationConnected());
-  w.kvStr("ssid", stationSsid.c_str());
-  w.kvStr("ip", stationIp.c_str());
+  w.kvStr("ssid", wifi_->stationSsidCstr());
+  w.kvStr("ip", wifi_->formatStationIp(stationIpBuf));
   w.kvBool("apActive", wifi_->setupPortalActive());
-  w.kvStr("apIp", apIp.c_str());
+  w.kvStr("apIp", wifi_->formatAccessPointIp(apIpBuf));
   w.kvStr("apSsid", wifi_->accessPointSsid());
   w.kvU32("channel", wifi_->channel());
   w.kvStr("hostname", "w-charger");
@@ -1431,37 +1517,40 @@ static void sendPointPage(WebServer& server, const JsonDocument& header, size_t 
                           Append append) {
   constexpr int external = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
   constexpr int internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  constexpr size_t kPrefix = StatusChunkWriter::kChunkPrefix;
+  constexpr size_t kSuffix = StatusChunkWriter::kChunkSuffix;
   size_t capacity = 16384, threshold = 11680;  // Eight TCP segments.
-  auto* buffer = static_cast<char*>(heap_caps_malloc(capacity, external));
-  if (!buffer) {
+  auto* rawBuf = static_cast<char*>(heap_caps_malloc(kPrefix + capacity + kSuffix, external));
+  if (!rawBuf) {
     capacity = 4096;
     threshold = 2920;
-    buffer = static_cast<char*>(heap_caps_malloc(capacity, internal));
+    rawBuf = static_cast<char*>(heap_caps_malloc(kPrefix + capacity + kSuffix, internal));
   }
   sendNoCache(server);
   bool started = false;
-  auto flush = [&](const char* bytes, size_t length) {
+  auto flush = [&](const char*, size_t length) {
 #ifdef ESP_PLATFORM
     (void)esp_task_wdt_reset();
 #endif
-    if (!server.client().connected()) return false;
+    auto client = server.client();
+    if (!client.connected()) return false;
     if (!started) {
-      server.client().setNoDelay(true);
+      client.setNoDelay(true);
       server.setContentLength(CONTENT_LENGTH_UNKNOWN);
       server.send(200, "application/json", "");
       started = true;
     }
-    server.sendContent(bytes, length);
-    return true;
+    return writeFramedChunk(client, rawBuf, kPrefix, length) && client.connected();
   };
-  const bool ok = buffer && writePointPage(header, count, buffer, capacity, threshold, append, flush);
-  heap_caps_free(buffer);
+  const bool ok = rawBuf &&
+      writePointPage(header, count, rawBuf + kPrefix, capacity, threshold, append, flush);
+  heap_caps_free(rawBuf);
   if (!started) {
     server.send(503, "application/json", "{\"success\":false,\"message\":\"Page buffer unavailable\"}");
     return;
   }
-  if (!ok) server.client().stop();
-  else if (server.client().connected()) server.sendContent("");
+  auto client = server.client();
+  if (!ok || !client.connected() || !writeChunkedEnd(client)) client.stop();
   server.setContentLength(CONTENT_LENGTH_NOT_SET);
 }
 
@@ -1574,7 +1663,126 @@ void WebPortal::sendJsonHistory() {
                "{\"success\":false,\"message\":\"History storage is unavailable\"}");
 }
 
+void WebPortal::sendPagedHistoryBinary(const uint8_t mac[6]) {
+  uint32_t after = 0, until = 0, oldest = 0, limit = 0;
+  if (!readUnsignedArgument(server_, "after", after, 0, UINT32_MAX, true) ||
+      !readUnsignedArgument(server_, "until", until, 0, UINT32_MAX, true) ||
+      !readUnsignedArgument(server_, "oldest", oldest, 0, UINT32_MAX, true) ||
+      !readUnsignedArgument(server_, "limit", limit, 0, UINT32_MAX, true)) {
+    sendJsonResult(false, "Invalid history stream parameters");
+    return;
+  }
+  auto* history = registry_->normalHistory();
+  const auto info = history->info(mac);
+  if (!info.available) {
+    sendJsonResult(false, "History storage is unavailable; existing files were preserved.");
+    return;
+  }
+  if (!until) until = info.newest;
+  if (!oldest) oldest = info.oldest;
+  if (info.oldest && oldest < info.oldest) {
+    sendJsonResult(false, "History changed while loading. Retry the selected window.");
+    return;
+  }
+  char* rawBuf = ensureStatusChunkBuffer();
+  if (!rawBuf) {
+    sendJsonResult(false, "History stream buffer unavailable");
+    return;
+  }
+  // Zero-copy framed layout inside StatusChunkWriter::kAllocBytes (2934 B):
+  //   [0..11]      first-chunk hex header prefix
+  //   [12..59]     48-byte BinaryHistoryHeader (bytes [48..59] reused as prefix for chunks 2..N)
+  //   [60..2923]   2864-byte row chunk scratch passed directly to PagedHistory::streamBinary()
+  //   [2924..2933] spare space + 2-byte CRLF chunk suffix
+  constexpr size_t kPrefix = StatusChunkWriter::kChunkPrefix;
+  constexpr size_t kHeaderSize = sizeof(BinaryHistoryHeader);
+  constexpr size_t kTrailerSize = sizeof(BinaryHistoryTrailer);
+  constexpr size_t kScratchOffset = kPrefix + kHeaderSize;
+  constexpr size_t kScratchCap = StatusChunkWriter::kBufBytes - kHeaderSize - kTrailerSize;
+  static_assert(kHeaderSize >= kPrefix, "Header must fit subsequent chunk prefixes");
+  static_assert((kScratchOffset & 3U) == 0, "Binary history scratch must be 4-byte aligned");
+  static_assert(kScratchOffset + kScratchCap + kTrailerSize + StatusChunkWriter::kChunkSuffix <=
+                    StatusChunkWriter::kAllocBytes,
+                "Binary history chunk layout exceeds allocated buffer");
+
+  BinaryHistoryHeader hdr{};
+  hdr.magic = kBinaryHistoryMagic;
+  hdr.version = kBinaryHistoryVersion;
+  hdr.headerBytes = sizeof(BinaryHistoryHeader);
+  hdr.bucketSeconds = info.intervalSeconds;
+  hdr.capacityPoints = info.capacityPoints;
+  hdr.pointsTotal = info.points;
+  hdr.durablePoints = info.durablePoints;
+  hdr.pendingPoints = info.pendingPoints;
+  hdr.oldest = oldest;
+  hdr.newest = info.newest;
+  hdr.until = until;
+  hdr.nextAfter = 0;
+  hdr.flags = 0;
+  memcpy(rawBuf + kPrefix, &hdr, kHeaderSize);
+
+  sendNoCache(server_);
+  auto client = server_.client();
+  client.setNoDelay(true);
+  server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server_.send(200, "application/octet-stream", "");
+
+  struct EmitState {
+    NetworkClient* client;
+    char* rawBuf;
+    bool firstChunk;
+    bool streamOk;
+  } emitState{&client, rawBuf, true, true};
+
+  auto emitFn = [](const uint8_t*, size_t len, void* ctx) -> bool {
+#ifdef ESP_PLATFORM
+    (void)esp_task_wdt_reset();
+#endif
+    auto* st = static_cast<EmitState*>(ctx);
+    if (!st->client->connected()) {
+      st->streamOk = false;
+      return false;
+    }
+    if (st->firstChunk) {
+      st->firstChunk = false;
+      st->streamOk = writeFramedChunk(*st->client, st->rawBuf, kPrefix, kHeaderSize + len) &&
+                     st->client->connected();
+    } else {
+      st->streamOk = writeFramedChunk(*st->client, st->rawBuf + kHeaderSize, kPrefix, len) &&
+                     st->client->connected();
+    }
+    return st->streamOk;
+  };
+
+  const auto result = history->streamBinary(
+      mac, after, until, oldest, limit,
+      reinterpret_cast<uint8_t*>(rawBuf + kScratchOffset), kScratchCap,
+      emitFn, &emitState);
+
+  if (emitState.streamOk && client.connected()) {
+    BinaryHistoryTrailer trailer{};
+    trailer.kind = 0;
+    trailer.status = result.stale ? 1U : (result.readError ? 2U : 0U);
+    trailer.count = 0;
+    trailer.nextAfter = result.nextAfter;
+    memcpy(rawBuf + kScratchOffset, &trailer, kTrailerSize);
+    if (emitState.firstChunk) {
+      emitState.streamOk = writeFramedChunk(client, rawBuf, kPrefix, kHeaderSize + kTrailerSize);
+    } else {
+      emitState.streamOk = writeFramedChunk(client, rawBuf + kHeaderSize, kPrefix, kTrailerSize);
+    }
+    if (emitState.streamOk) emitState.streamOk = writeChunkedEnd(client);
+  }
+  if (!emitState.streamOk) client.stop();
+  server_.setContentLength(CONTENT_LENGTH_NOT_SET);
+}
+
 void WebPortal::sendPagedHistory(const uint8_t mac[6]) {
+  const String format = webArg(server_, "format");
+  if (format == "bin-v2") {
+    sendPagedHistoryBinary(mac);
+    return;
+  }
   uint32_t after=0,until=0,oldest=0,requestedCapacity=128;
   if(!readUnsignedArgument(server_,"after",after,0,UINT32_MAX,true)||
      !readUnsignedArgument(server_,"until",until,0,UINT32_MAX,true)||
@@ -1605,7 +1813,7 @@ void WebPortal::sendPagedHistory(const uint8_t mac[6]) {
   header["bucketSeconds"]=info.intervalSeconds;header["capacityPoints"]=info.capacityPoints;
   header["pointsTotal"]=info.points;header["durablePoints"]=info.durablePoints;header["pendingPoints"]=info.pendingPoints;
   header["until"]=until;header["oldest"]=oldest;header["nextAfter"]=count==capacity&&points[count-1].timestamp<until?points[count-1].timestamp:0;
-  const bool compact = webArg(server_, "format") == "array-v1";
+  const bool compact = format == "array-v1";
   const uint32_t columns=compact?historyColumnMask(points,count):0;
   if(compact){header["format"]="array-v1";JsonArray fields=header["fields"].to<JsonArray>();
     for(size_t i=0;i<kHistoryColumnCount;++i)if(columns&(1UL<<i))fields.add(kHistoryColumns[i]);}

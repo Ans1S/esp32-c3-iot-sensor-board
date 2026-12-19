@@ -253,7 +253,7 @@ const assert = require('node:assert/strict');
       await page.screenshot({path:path.join(process.env.QA_SCREENSHOT_DIR,'tmp117-recording-desktop.png'),fullPage:true});
       await page.setViewportSize({width:390,height:844});
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      assert(await page.getByRole('button',{name:'Edit',exact:true}).isVisible());
+      assert(await page.getByRole('button',{name:'Sensor settings',exact:true}).isVisible());
       await page.screenshot({path:path.join(process.env.QA_SCREENSHOT_DIR,'tmp117-recording-mobile.png'),fullPage:true});
     }
     assert.deepEqual(errors,[]);

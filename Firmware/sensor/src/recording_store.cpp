@@ -3,6 +3,8 @@
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <cstring>
+#include <memory>
+#include <new>
 
 namespace sensor {
 using State = lil::recording::State;
@@ -49,13 +51,18 @@ bool RecordingStore::clearForReset() {
   if (flash.bytes() % sectorBytes != 0) return false;
   // A legacy layout can lack an archive partition. A damaged journal in a
   // present partition must still be clearable after changing the sensor type.
-  uint32_t words[256];  // 1 KiB chunks cut blank-partition flash reads 8x.
+  // Keep the 1 KiB scan buffer off the task stack, with a 128-byte fallback.
+  std::unique_ptr<uint32_t[]> heapWords(new (std::nothrow) uint32_t[256]);
+  uint32_t fallbackWords[32];
+  uint32_t* const words = heapWords ? heapWords.get() : fallbackWords;
+  const size_t chunkWords = heapWords ? 256U : 32U;
+  const size_t chunkBytes = chunkWords * sizeof(uint32_t);
   for (size_t sector = 0; sector < flash.bytes(); sector += sectorBytes) {
-    for (size_t offset = 0; offset < sectorBytes; offset += sizeof(words)) {
-      if (!flash.read(sector + offset, words, sizeof(words))) return false;
+    for (size_t offset = 0; offset < sectorBytes; offset += chunkBytes) {
+      if (!flash.read(sector + offset, words, chunkBytes)) return false;
       bool blank = true;
-      for (const auto word : words) {
-        if (word != UINT32_MAX) { blank = false; break; }
+      for (size_t i = 0; i < chunkWords; ++i) {
+        if (words[i] != UINT32_MAX) { blank = false; break; }
       }
       if (blank) continue;
       if (!flash.erase(sector, sectorBytes)) return false;

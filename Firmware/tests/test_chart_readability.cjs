@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
   let html = source.match(/const char kDashboardPage\[\].*?R"WCH\((.*?)\)WCH";/s)[1];
   // Render the real page without starting network polling; fixtures exercise the same functions.
   html = html.replace('setInterval(()=>{if(!document.hidden)loadFirmwareVersions()},2500);', '');
-  html = html.replace(/\bboot\(\);(?=\s*<\/script>)/, '');
+  html = html.replace(/\bboot\(\);(?=\s*<\/script>)/, 'void 0;');
   const browser = await chromium.launch({
     headless: true,
     ...(process.env.PLAYWRIGHT_CHANNEL ? {channel: process.env.PLAYWRIGHT_CHANNEL} : {})
@@ -78,13 +78,15 @@ const assert = require('node:assert/strict');
       renderSensors();
     });
     assert.equal(await page.getByLabel('Chart time window').inputValue(), '86400');
+    assert.deepEqual(await page.getByLabel('Chart time window').locator('option').evaluateAll(o => o.map(x => x.value)),
+      ['300', '900', '3600', '43200', '86400', '604800', '1209600', 'all']);
     assert.equal(await page.locator('.historySvg .sample').count(), 3);
     await page.getByLabel('Chart time window').selectOption('900');
     assert.equal(await page.locator('.historySvg .sample').count(), 1,
       'Switching from 24 hours to 15 minutes must show a single recent measurement');
-    await page.getByLabel('Chart time window').selectOption('1');
-    assert.equal(await page.locator('.historySvg').count(), 0,
-      'A one-second view may be empty when no reading was acquired in that second');
+    await page.getByLabel('Chart time window').selectOption('300');
+    assert.equal(await page.locator('.historySvg .sample').count(), 1,
+      'A 5-minute view shows only measurements in the last 5 minutes');
     await page.getByLabel('Chart time window').selectOption('900');
     await page.getByRole('button', {name: 'Previous window', exact: true}).click();
     const selectedEnd = Number(await page.locator('.historySvg').getAttribute('data-end'));

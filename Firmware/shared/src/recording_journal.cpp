@@ -54,6 +54,7 @@ bool Journal::begin(Flash& flash, uint64_t sessionFilter, bool freshSession) {
   flash_ = &flash; fault_ = false; pending_ = generation_ = lastSampleMs_ = 0;
   ackOffset_ = 0;
   peekValid_ = false;
+  peekBatchCount_ = 0;
   appendPage_ = SIZE_MAX;
   const size_t count = flash.bytes() / kPageBytes;
   if (count == 0) {
@@ -165,6 +166,7 @@ bool Journal::begin(Flash& flash, uint64_t sessionFilter, bool freshSession) {
 bool Journal::initialize(size_t page, size_t width) {
   if (pages_[page].pending || !pages_[page].usable() || generation_ >= UINT32_MAX - 1) return false;
   peekValid_ = false;
+  peekBatchCount_ = 0;
   if (!flash_->erase(page * kPageBytes, kPageBytes)) { fault_ = true; return false; }
   // The erase already set the bitmap and reserved bytes. Only write the prefix.
   Header header;
@@ -185,6 +187,7 @@ bool Journal::append(const Record& record) {
   if (!flash_ || !valid(record)) return false;
   if (!reconcileAcknowledgement()) return false;
   peekValid_ = false;
+  peekBatchCount_ = 0;
   const size_t width = size(record.type);
   const size_t slots = slotsForWidth(kPageBytes - kHeaderBytes, width);
   const auto writable = [&](const Page& page) {
@@ -268,6 +271,7 @@ bool Journal::readSlot(size_t page, uint8_t slot, Record& record) {
 }
 bool Journal::peek(Record& record) {
   peekValid_ = false;
+  peekBatchCount_ = 0;
   size_t page;
   uint8_t slot;
   Header header;
@@ -286,6 +290,7 @@ bool Journal::peek(Record& record) {
   return true;
 }
 bool Journal::acknowledge(const Record& record) {
+  peekBatchCount_ = 0;
   size_t page;
   uint8_t slot;
   uint32_t ackWord = 0;
@@ -322,16 +327,18 @@ bool Journal::peekBatch(uint8_t* packedOut, size_t maxBytes,
                         uint64_t& outSession, uint32_t& outLastSampleMs,
                         uint32_t& outLastCrc) {
   outCount = 0;
-  if (!packedOut || !flash_) return false;
   peekValid_ = false;
+  peekBatchCount_ = 0;
+  if (!packedOut || !flash_) return false;
   size_t page;
   uint8_t firstSlot;
   Header header;
   if (!locate(page, firstSlot, header)) return false;
   const uint16_t width = pages_[page].width();
   if (!width || maxBytes < width) return false;
+  const size_t maxByBytes = batchCapacityForWidth(maxBytes, width);
   const uint8_t maxSlots = static_cast<uint8_t>(
-      maxBytes / width < kMaxBatchRecords ? maxBytes / width : kMaxBatchRecords);
+      maxByBytes < kMaxBatchRecords ? maxByBytes : kMaxBatchRecords);
   const unsigned end = pages_[page].next;
   uint8_t count = 0;
   while (count < maxSlots && firstSlot + count < end) {
@@ -377,6 +384,7 @@ bool Journal::peekBatch(uint8_t* packedOut, size_t maxBytes,
   }
   peekPage_ = page;
   peekSlot_ = firstSlot;
+  peekBatchCount_ = count;
   outType = type;
   outCount = count;
   outWidth = width;
@@ -386,12 +394,32 @@ bool Journal::peekBatch(uint8_t* packedOut, size_t maxBytes,
   return count > 0;
 }
 bool Journal::acknowledgeBatch(uint8_t count) {
-  if (!flash_ || !count || peekPage_ >= pageCount_ || !reconcileAcknowledgement()) return false;
+  if (!flash_ || !count || count > peekBatchCount_ || peekPage_ >= pageCount_) {
+    return false;
+  }
+  peekBatchCount_ = 0;
+  peekValid_ = false;
+  if (!reconcileAcknowledgement()) {
+    return false;
+  }
   const size_t page = peekPage_;
   const uint8_t firstSlot = peekSlot_;
-  if (pages_[page].pending < count) return false;
+  const uint16_t width = pages_[page].width();
+  const uint8_t slots = width ? slotsForWidth(kPageBytes - kHeaderBytes, width) : 0;
+  if (!slots || size_t(firstSlot) + count > slots || pages_[page].pending < count ||
+      pending_ < count) {
+    return false;
+  }
   Header header;
   if (!readHeader(page, header)) { fault_ = true; return false; }
+  // Verify every targeted slot is committed and unacknowledged before mutating flash.
+  for (uint8_t i = 0; i < count; ++i) {
+    const uint8_t s = static_cast<uint8_t>(firstSlot + i);
+    if (bit(header.committed, s) || !bit(header.acknowledged, s)) {
+      fault_ = true;
+      return false;
+    }
+  }
   // Clear all count acknowledged bits in 1 or 2 32-bit word writes.
   uint8_t cleared = 0;
   while (cleared < count) {
@@ -418,7 +446,6 @@ bool Journal::acknowledgeBatch(uint8_t count) {
     pending_ -= inWord;
     cleared += inWord;
   }
-  peekValid_ = false;
   return true;
 }
 }  // namespace lil::recording

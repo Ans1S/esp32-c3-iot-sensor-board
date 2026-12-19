@@ -80,6 +80,9 @@ bool Lsm6dsoxDriver::begin(uint8_t address) {
 #endif
   return poll();
 }
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::optimize("O2")]]
+#endif
 bool Lsm6dsoxDriver::poll() {
   if (!initialized_) return false;
   const uint32_t now = millis();
@@ -181,7 +184,11 @@ EnvironmentalReading Lsm6dsoxDriver::read(bool pollFirst) {
   result.live.samplePeriodUs = 1000000UL / lil::timing::kImuHz;
   constexpr uint32_t maxWindowSamples = 65534U * lil::timing::kImuHz / 1000U;
   const uint32_t samples = max(accelCount_, gyroCount_);
-  result.live.windowMs = samples > maxWindowSamples ? 65534U : samples * 1000U / lil::timing::kImuHz;
+  const uint32_t windowMs = samples > maxWindowSamples ? 65534U
+      : (lil::timing::kImuHz == 104U
+             ? static_cast<uint32_t>((uint64_t((samples * 1000U) >> 3) * 0x9D89D89EULL) >> 35)
+             : (samples * 1000U / lil::timing::kImuHz));
+  result.live.windowMs = static_cast<uint16_t>(windowMs);
   result.live.acquisitionAgeMs = min(uint32_t(65534), age);
   result.motion.sampleCount = static_cast<uint16_t>(min(accelCount_, uint32_t(UINT16_MAX)));
   result.motion.fifoOverrun = overflow_;

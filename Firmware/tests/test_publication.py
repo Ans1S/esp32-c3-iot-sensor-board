@@ -60,14 +60,14 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(self.scan(name, b"fixture")[0]["category"],
                                  "private-local-file")
         self.assertFalse(self.scan("Firmware/tests/fixtures/normal-history.csv", b"fixture"))
-        self.assertFalse(self.scan("Firmware/releases/station-4.4.1.bin", b"fixture"))
+        self.assertFalse(self.scan("Firmware/releases/station-4.4.18.bin", b"fixture"))
 
     def test_gitignore_preserves_public_build_inputs_and_release_files(self):
         ignored = [".tools/ota/signing.key", "device-data/readings.json", "nvs.csv",
                    ".npmrc", "Readme/raw/dashboard.png", "Firmware/releases/flash-dump.bin",
                    "Firmware/releases/station-unreviewed.bin"]
-        public = ["Firmware/releases/station-4.4.1.bin", "Firmware/releases/station-4.4.3.bin",
-                  "Firmware/releases/sensor-v4-4.4.1.ota", "Firmware/ota_package.py",
+        public = ["Firmware/releases/station-4.4.17.bin", "Firmware/releases/station-4.4.18.bin",
+                  "Firmware/releases/sensor-v4-4.4.17.ota", "Firmware/ota_package.py",
                   "Firmware/sensor/platformio.ini", "Readme/station-history-4.4.10.webp"]
         result = subprocess.run(
             ["git", "check-ignore", "--no-index", "-z", "--stdin"], cwd=guard.ROOT,

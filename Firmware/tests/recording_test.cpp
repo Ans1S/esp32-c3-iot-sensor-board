@@ -197,5 +197,117 @@ int main() {
   assert(replacement.append(recording::encode(2,50,payload)));
   recording::Journal recovered; assert(recovered.begin(replacementFlash,2) && recovered.pending() == 1);
   recording::Record remaining; assert(recovered.peek(remaining) && remaining.session == 2);
-  puts("Recording codec/journal: exact values, 30-minute capacity, reboot, torn writes, ACK identity and full retention passed");
+
+  // Batch peek/ACK: all 3 record widths, 32-bit bitmap word boundary (slots 28..35),
+  // state guards (no peek, oversized count, double ACK, append invalidation),
+  // corrupt mid-batch record isolation, and flash write/readback faults.
+  for (auto type : {protocol::EnvironmentalSensorType::kTmp117,
+                    protocol::EnvironmentalSensorType::kLsm6dsox,
+                    protocol::EnvironmentalSensorType::kMax30102}) {
+    const size_t width = recording::size(type);
+    MemoryFlash bflash(2 * 4096);
+    recording::Journal bj;
+    assert(bj.begin(bflash));
+    protocol::TelemetryPayload bp{};
+    bp.sensorType = type;
+    bp.temperatureC = 22.5F;
+    bp.motion.accelerationG[0] = 0.5F;
+    bp.live.count = 8;
+    bp.live.optical[0] = {100000, 90000, 10};
+    // Fill slightly more than 1 page (e.g. 40 records for 32/64B to cross slot 31->32 word boundary,
+    // and 40 records for 128B to span across page 0 -> page 1).
+    const size_t total = 40;
+    for (size_t i = 0; i < total; ++i) {
+      assert(bj.append(recording::encode(55, static_cast<uint32_t>(i * 10), bp)));
+    }
+    assert(bj.pending() == total);
+
+    // State guard: acknowledgeBatch BEFORE peekBatch must fail without changing pending().
+    assert(!bj.acknowledgeBatch(1) && bj.pending() == total);
+    assert(!bj.acknowledgeBatch(0) && bj.pending() == total);
+
+    uint8_t packed[recording::kMaxBatchPayloadBytes]{};
+    protocol::EnvironmentalSensorType outType{};
+    uint8_t outCount = 0;
+    uint16_t outWidth = 0;
+    uint64_t outSession = 0;
+    uint32_t outLastMs = 0, outLastCrc = 0;
+
+    // Drain in variable batch sizes (including crossing slot 31 -> 32 in one batch!).
+    size_t drained = 0;
+    while (drained < total) {
+      // Request at most 6 records on first few steps so one batch straddles slots 30..35.
+      const size_t cap = std::min(sizeof(packed), size_t(6) * width);
+      assert(bj.peekBatch(packed, cap, outType, outCount, outWidth, outSession, outLastMs, outLastCrc));
+      assert(outType == type && outWidth == width && outSession == 55);
+      assert(outCount >= 1 && outCount <= 6);
+      assert(outLastMs == static_cast<uint32_t>((drained + outCount - 1) * 10));
+      // Verify every packed record matches expected sampleMs and checksum.
+      for (uint8_t r = 0; r < outCount; ++r) {
+        const uint8_t* ptr = packed + size_t(r) * width;
+        assert(recording::validRecordBytes(ptr, width));
+        recording::Record rec{};
+        memcpy(&rec, ptr, width);
+        assert(rec.sampleMs == static_cast<uint32_t>((drained + r) * 10));
+        if (r + 1 == outCount) assert(recording::checksum(rec) == outLastCrc);
+      }
+      // Oversized count > peekBatchCount_ MUST be rejected safely!
+      assert(!bj.acknowledgeBatch(static_cast<uint8_t>(outCount + 1)));
+      assert(bj.pending() == total - drained);
+      // Exact count succeeds!
+      assert(bj.acknowledgeBatch(outCount));
+      drained += outCount;
+      assert(bj.pending() == total - drained);
+      // Immediate double acknowledgeBatch without a fresh peekBatch MUST fail!
+      assert(!bj.acknowledgeBatch(1) && bj.pending() == total - drained);
+    }
+    assert(bj.pending() == 0);
+    // Reopen from flash -> must see 0 pending!
+    recording::Journal breboot;
+    assert(breboot.begin(bflash) && breboot.pending() == 0 && !breboot.fault());
+
+    // append() between peekBatch() and acknowledgeBatch() must invalidate peekBatch state.
+    assert(breboot.append(recording::encode(55, 1000, bp)));
+    assert(breboot.peekBatch(packed, sizeof(packed), outType, outCount, outWidth,
+                             outSession, outLastMs, outLastCrc));
+    assert(outCount == 1);
+    assert(breboot.append(recording::encode(55, 1010, bp)));
+    assert(!breboot.acknowledgeBatch(1) && breboot.pending() == 2);
+
+    // Flash write fault during acknowledgeBatch leaves pending intact, then recovers.
+    assert(breboot.peekBatch(packed, sizeof(packed), outType, outCount, outWidth,
+                             outSession, outLastMs, outLastCrc));
+    assert(outCount == 2);
+    bflash.writeBudget = 0;
+    assert(!breboot.acknowledgeBatch(2) && breboot.pending() == 2);
+    bflash.writeBudget = -1;
+    assert(breboot.peekBatch(packed, sizeof(packed), outType, outCount, outWidth,
+                             outSession, outLastMs, outLastCrc));
+    assert(outCount == 2 && breboot.acknowledgeBatch(2) && breboot.pending() == 0);
+  }
+
+  // Corrupt committed record mid-batch stops peekBatch cleanly before the corrupt slot.
+  {
+    MemoryFlash cflash(4096);
+    recording::Journal cj;
+    assert(cj.begin(cflash));
+    protocol::TelemetryPayload cp{};
+    cp.sensorType = protocol::EnvironmentalSensorType::kLsm6dsox;
+    for (uint32_t i = 0; i < 8; ++i) assert(cj.append(recording::encode(88, i * 20, cp)));
+    // Flip a bit in slot 3.
+    cflash.data[64 + 3 * recording::size(cp.sensorType)] ^= 0x04;
+    uint8_t packed[recording::kMaxBatchPayloadBytes]{};
+    protocol::EnvironmentalSensorType outType{};
+    uint8_t outCount = 0; uint16_t outWidth = 0; uint64_t outSession = 0;
+    uint32_t outLastMs = 0, outLastCrc = 0;
+    assert(cj.peekBatch(packed, sizeof(packed), outType, outCount, outWidth,
+                        outSession, outLastMs, outLastCrc));
+    assert(outCount == 3 && outLastMs == 40);
+    assert(cj.acknowledgeBatch(3) && cj.pending() == 5);
+    // Next peekBatch hits slot 3 directly -> fails and sets fault!
+    assert(!cj.peekBatch(packed, sizeof(packed), outType, outCount, outWidth,
+                         outSession, outLastMs, outLastCrc));
+    assert(cj.fault() && cj.pending() == 5);
+  }
+  puts("Recording codec/journal: exact values, batch peek/ACK, 30-minute capacity, reboot, torn writes, ACK identity and full retention passed");
 }

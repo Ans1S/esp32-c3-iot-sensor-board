@@ -27,6 +27,9 @@ class WifiService {
   String stationSsid() const;
   String stationIp() const;
   String accessPointIp() const;
+  const char* stationSsidCstr() const;
+  const char* formatStationIp(char out[16]) const;
+  const char* formatAccessPointIp(char out[16]) const;
   const char* accessPointSsid() const { return apSsid_; }
   const uint8_t* stationMac() const;
   bool requestNetworkScan();
@@ -59,6 +62,7 @@ class WifiService {
   DNSServer dnsServer_;
   uint8_t stationMac_[6]{};
   char apSsid_[sizeof("W-Charger-000000")]{};
+  char connectedSsid_[sizeof(StationConfig::wifiSsid)]{};
   uint32_t lastReconnectAttemptMs_ = 0;
   uint32_t reconnectBackoffMs_ = 10000;
   uint32_t lastMdnsAttemptMs_ = 0;

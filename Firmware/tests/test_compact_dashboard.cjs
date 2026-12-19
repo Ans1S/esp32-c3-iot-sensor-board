@@ -80,8 +80,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
       }
       return [reading(3300,3),reading(3300),reading(2750,4,256),reading(3840),reading(4200),
         reading(0),reading(4010,4,2),reading(65535),reading(4000,0)];
-    }),['0 %3.300 V','3 %3.300 V','0 %2.750 V','50 %3.840 V','100 %4.200 V',
-      '– %– V','– %– V','– %– V','– %4.000 V']);
+    }),['0 %3.300 V','1 %3.300 V','0 %2.750 V','50 %3.840 V','100 %4.200 V',
+      '–','–','–','–4.000 V']);
     await checkBatteryLayout(2);
     assert.equal(await page.locator('.sensorSummary').count(),2);
     assert.equal(await page.locator('.historySvg,.recordingPanel').count(),0);
@@ -98,13 +98,13 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     await checkBatteryLayout(1);
     assert.equal(await page.locator('.sensorTop .sensorIdentity').count(),1);
     assert.equal(await page.locator('.sensorTop .sensorActions a').filter({hasText:'Firmware'}).count(),1);
-    assert.equal(await page.locator('.sensorTop .sensorActions button').filter({hasText:'Edit'}).count(),1);
+    assert.equal(await page.locator('.sensorTop .sensorActions button').filter({hasText:'Sensor settings'}).count(),1);
     assert.equal(await page.locator('.deviceInformation .sensorIdentity,.deviceInformation .sensorActions').count(),0,
       'Device identity and actions appear only in the detail header');
     assert(await page.locator('.sensorTop').evaluate(top=>{
       const name=top.querySelector('h3').getBoundingClientRect(),identity=top.querySelector('.sensorIdentity').getBoundingClientRect(),actions=top.querySelector('.sensorActions').getBoundingClientRect();
-      return identity.left>name.right&&Math.abs(identity.top-name.top)<20&&Math.abs(actions.right-top.getBoundingClientRect().right)<2;
-    }),'Identity follows the name and header actions align with the right edge');
+      return Math.abs(identity.left-name.left)<2&&identity.top>=name.bottom+6&&Math.abs(actions.right-top.getBoundingClientRect().right)<2;
+    }),'Identity aligns below the name and header actions align with the right edge');
     assert.equal(await page.getByLabel('History metric').inputValue(),'battery');
     await page.waitForFunction(()=>!historyLoadController);
     assert(historyCalls.length>=1&&historyCalls.every(m=>m===mac),'Only the opened sensor is paged');
@@ -174,7 +174,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
     const font=await page.locator('.historySvg text').first().evaluate(t=>parseFloat(getComputedStyle(t).fontSize)*t.ownerSVGElement.getBoundingClientRect().width/600);
     assert(font>=11.9);
     await page.locator('.deviceInformation > summary').tap();
-    assert(await page.getByRole('button',{name:'Edit',exact:true}).isVisible());
+    assert(await page.getByRole('button',{name:'Sensor settings',exact:true}).isVisible());
     assert(await page.locator('.sensorActions a[href^="/updates"]').isVisible());
     if(process.env.QA_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.QA_SCREENSHOT_DIR,'dashboard-detail-mobile.png'),fullPage:true});
     await page.setViewportSize({width:320,height:760});

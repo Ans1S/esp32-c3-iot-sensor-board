@@ -132,6 +132,11 @@ size_t RecordingArchive::cachedFreeBytesLocked() const {
   }
   return cachedFreeBytes_;
 }
+bool RecordingArchive::needsArchiveReserve(size_t neededBytes) const {
+  Guard guard(mutex_);
+  return !cachedFreeValid_ || cachedFreeEpoch_ != filesystemSpaceEpoch() ||
+         cachedFreeBytes_ < neededBytes;
+}
 size_t RecordingArchive::freeBytes() const {
   if (!mutex_) return 0;
   Guard guard(mutex_);
@@ -150,8 +155,8 @@ bool RecordingArchive::append(const uint8_t mac[6], const lil::recording::Upload
   const auto recordWidth = lil::recording::size(record.type);
   // Only trigger normal-history reclamation when cached space is tight or stale,
   // avoiding a full LittleFS tree walk on every 32-128 B recording sample.
-  if (!cachedFreeValid_ || cachedFreeEpoch_ != filesystemSpaceEpoch() ||
-      cachedFreeBytes_ < sizeof(Header) + recordWidth + 65536) {
+  // Release mutex_ before calling pagedHistory to preserve global lock order.
+  if (needsArchiveReserve(sizeof(Header) + recordWidth + 65536)) {
     pagedHistory.reserveForArchive();
   }
   Guard guard(mutex_);
@@ -225,7 +230,10 @@ bool RecordingArchive::append(const uint8_t mac[6], const lil::recording::Upload
   const bool closed = fclose(file) == 0;
   if (ok && closed) {
     if (cachedFreeValid_) {
+      const size_t afterEnd = static_cast<size_t>(committedEnd) + h.width;
+      const bool crossedBlock = (static_cast<size_t>(committedEnd) / 4096U) != (afterEnd / 4096U);
       cachedFreeBytes_ = cachedFreeBytes_ > h.width ? cachedFreeBytes_ - h.width : 0;
+      if (crossedBlock || cachedFreeBytes_ < 65536U) cachedFreeValid_ = false;
     }
     noteArchiveWork();
     if (cachedFreeValid_) cachedFreeEpoch_ = filesystemSpaceEpoch();
@@ -263,8 +271,7 @@ bool RecordingArchive::appendBatch(const uint8_t mac[6],
     prevSampleMs = expanded.sampleMs;
   }
 
-  if (!cachedFreeValid_ || cachedFreeEpoch_ != filesystemSpaceEpoch() ||
-      cachedFreeBytes_ < sizeof(Header) + packedBytes + 65536) {
+  if (needsArchiveReserve(sizeof(Header) + packedBytes + 65536)) {
     pagedHistory.reserveForArchive();
   }
   Guard guard(mutex_);
@@ -307,9 +314,22 @@ bool RecordingArchive::appendBatch(const uint8_t mac[6],
   lil::recording::Record last{};
   if (!readableTail(file, h, count, last)) { fclose(file); return false; }
 
-  // Skip any already-stored prefix (e.g., lost ACK replay of an entire batch).
+  // Skip any already-stored prefix (e.g., lost ACK replay of an entire or partial batch).
   uint8_t firstNew = 0;
   if (count) {
+    auto matchesStoredRow = [&](const uint8_t* candidateRow, uint32_t candidateMs) -> bool {
+      lil::recording::Record stored = last;
+      if (candidateMs < stored.sampleMs) {
+        uint32_t low = 0, high = count - 1;
+        while (candidateMs != stored.sampleMs && low < high) {
+          const uint32_t middle = low + (high - low) / 2;
+          if (readAt(file, h, middle, stored) != RowRead::Valid) return false;
+          if (stored.sampleMs < candidateMs) low = middle + 1;
+          else high = middle;
+        }
+      }
+      return candidateMs == stored.sampleMs && !memcmp(&stored, candidateRow, width);
+    };
     while (firstNew < batch.recordCount) {
       uint32_t sampleMs = 0;
       memcpy(&sampleMs, packedRecords + size_t(firstNew) * width + offsetof(lil::recording::Record, sampleMs), sizeof(sampleMs));
@@ -317,10 +337,22 @@ bool RecordingArchive::appendBatch(const uint8_t mac[6],
       ++firstNew;
     }
     if (firstNew == batch.recordCount) {
-      // Entire batch is at or below last.sampleMs: confirm exact tail match.
+      // Entire batch is at or below last.sampleMs: confirm exact stored match.
       const uint8_t* tailRow = packedRecords + size_t(batch.recordCount - 1) * width;
-      const bool dup = !memcmp(&last, tailRow, width);
+      uint32_t tailSampleMs = 0;
+      memcpy(&tailSampleMs, tailRow + offsetof(lil::recording::Record, sampleMs), sizeof(tailSampleMs));
+      const bool dup = matchesStoredRow(tailRow, tailSampleMs);
       return fclose(file) == 0 && dup;
+    }
+    if (firstNew > 0) {
+      // Partial overlap: confirm the skipped boundary row exists on disk with identical bytes.
+      const uint8_t* overlapRow = packedRecords + size_t(firstNew - 1) * width;
+      uint32_t overlapSampleMs = 0;
+      memcpy(&overlapSampleMs, overlapRow + offsetof(lil::recording::Record, sampleMs), sizeof(overlapSampleMs));
+      if (!matchesStoredRow(overlapRow, overlapSampleMs)) {
+        fclose(file);
+        return false;
+      }
     }
   }
   const uint8_t newCount = batch.recordCount - firstNew;
@@ -348,7 +380,10 @@ bool RecordingArchive::appendBatch(const uint8_t mac[6],
   const bool closed = fclose(file) == 0;
   if (ok && closed) {
     if (cachedFreeValid_) {
+      const size_t afterEnd = static_cast<size_t>(committedEnd) + newBytes;
+      const bool crossedBlock = (static_cast<size_t>(committedEnd) / 4096U) != (afterEnd / 4096U);
       cachedFreeBytes_ = cachedFreeBytes_ > newBytes ? cachedFreeBytes_ - newBytes : 0;
+      if (crossedBlock || cachedFreeBytes_ < 65536U) cachedFreeValid_ = false;
     }
     noteArchiveWork();
     if (cachedFreeValid_) cachedFreeEpoch_ = filesystemSpaceEpoch();

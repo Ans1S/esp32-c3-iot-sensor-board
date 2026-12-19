@@ -302,3 +302,33 @@ Only the explicitly named factory-reset target erases all flash.
 ## Dashboard and setup page transfer
 
 The build embeds plain and gzip representations of the dashboard and captive setup wizard. Clients that accept gzip can receive the compressed page at the unconfigured root or setup route as well as the dashboard. The response varies by `Accept-Encoding`. Other clients receive plain HTML. Both copies use flash, with no compression work at request time.
+
+### Dashboard build profiles
+
+Both profiles generate per-page content validators and exact byte counts for the
+plain and gzip responses. This lets WebServer send either representation without
+scanning the HTML at request time. Changes to a page invalidate its cached copy
+even when testing several builds with the same firmware version.
+
+The default profile uses the readable embedded HTML and Python gzip. For a
+compact station build set the environment variable `WCH_WEB_TOOLS` to an
+absolute directory containing the following trusted build tools.
+
+- `terser.cjs` from the Terser 5.44.1 npm distribution (`dist/bundle.min.js`,
+  checked by SHA-256 before use). Node.js must be on PATH.
+- `vendor/` containing rcssmin 1.3.0, rjsmin 1.3.0 and zopfli 0.4.3 installed
+  for the PlatformIO Python interpreter. Use that interpreter with
+  `-m pip install --target vendor rcssmin==1.3.0 rjsmin==1.3.0 zopfli==0.4.3`
+  inside the tools directory.
+
+Keep the variable set during subsequent builds and application-only uploads.
+Minification and compression run on the build host. The generated plain and
+compressed pages are verified against each other. No build tool is installed
+on the ESP32. Without the variable the build remains independent of Node.js
+and third-party Python minifiers.
+
+In the sensor view use the selector next to **All sensors** to switch devices.
+**Measurement** and **Time range** control normal history. The recording
+selector opens a separate snapshot. Changing the display window or filter
+preserves the full recording for CSV export. **Sensor settings** groups
+reset and removal under a separate disclosure.

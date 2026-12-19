@@ -94,6 +94,9 @@ void setup() {
     fatal("Web interface could not be started");
   }
   (void)esp_task_wdt_add(nullptr);
+  // Place loopTask (Web-UI/HTTP) at priority 2 on Core 1: above ThingSpeak TLS
+  // (prio 1) and below bursty flash/cache workers (prio 3).
+  vTaskPrioritySet(nullptr, 2);
 
   if (wifiService.setupPortalActive()) {
     Serial.printf("Setup Wi-Fi active: %s\n",

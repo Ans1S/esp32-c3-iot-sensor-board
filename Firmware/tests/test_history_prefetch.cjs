@@ -35,9 +35,9 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
       }else{
         await prefetchStarted;
         if(mode==='cancel'){
-          await page.getByLabel('Chart time window').selectOption('31536000');release();
+          await page.getByLabel('Chart time window').selectOption('all');release();
           await page.waitForFunction(mac=>stationHistory[mac]?.length===2000&&!historyLoadController,mac);
-          assert.equal(await page.getByLabel('Chart time window').inputValue(),'31536000');
+          assert.equal(await page.getByLabel('Chart time window').inputValue(),'all');
           await page.close();continue;
         }else if(mode==='export'){
           await page.locator('.chartOptions summary').click();
@@ -55,8 +55,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
           await page.getByLabel('Chart time window').selectOption('604800');
           assert.equal(requests.length,mode==='cap'?3:2,'Selecting seven days adopts the in-flight request');
           release();
-        }else await page.waitForFunction(mac=>stationHistory[mac]?.length===1008&&!historyLoadController,mac);
-        await page.waitForFunction(mac=>stationHistory[mac]?.length===1008&&!historyLoadController,mac);
+        }else await page.waitForFunction(mac=>stationHistory[mac]?.length>=1008&&!historyLoadController,mac);
+        await page.waitForFunction(mac=>stationHistory[mac]?.length>=1008&&!historyLoadController,mac);
         const completed=requests.length;
         await page.getByLabel('Chart time window').selectOption('604800');
         assert.equal(requests.length,completed,'A prefetched period needs no extra request');

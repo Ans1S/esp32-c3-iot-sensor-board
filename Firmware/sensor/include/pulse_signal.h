@@ -18,6 +18,9 @@ static_assert(kMeanSamples * uint64_t(0x3FFFF) <= UINT32_MAX);
 // (|ac25| <= 25 * 262143 < 6.6e6), and every sum of up to 176 squared/cross
 // products (<= 7.6e15) is exact in int64_t using hardware RV32IM mul/mulh.
 template <typename Samples>
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::optimize("O2")]]
+#endif
 int64_t detrendInt25Energy(const Samples& samples, size_t head, int32_t* ac25) {
   constexpr size_t count = lil::timing::kPulseSamples;
   size_t first = head;

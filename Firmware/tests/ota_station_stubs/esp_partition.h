@@ -8,9 +8,9 @@
 #include "esp_err.h"
 using esp_partition_subtype_t = int;
 constexpr int ESP_PARTITION_TYPE_DATA = 1;
-struct esp_partition_t { uint32_t size = 0x180000; };
+struct esp_partition_t { uint32_t size = 0x1c0000; };
 inline esp_partition_t stagingPartition;
-inline std::vector<uint8_t> stagingFlash(0x180000, 0xff);
+inline std::vector<uint8_t> stagingFlash(0x1c0000, 0xff);
 struct StagingRead { size_t offset, size; };
 inline std::vector<StagingRead> stagingReads;
 inline bool failLargeStagingReadOnce = false, failAllStagingReads = false;

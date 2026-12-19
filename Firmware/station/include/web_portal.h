@@ -49,6 +49,8 @@ class WebPortal {
   void sendDiscoveryStatus();
   void sendJsonHistory();
   void sendPagedHistory(const uint8_t mac[6]);
+  void sendPagedHistoryBinary(const uint8_t mac[6]);
+  char* ensureStatusChunkBuffer();
   void saveDashboardLayout();
   void sendRecordings();
   void sendRecording();
@@ -117,6 +119,7 @@ class WebPortal {
   bool otaUploadAuthorized_ = false;
   bool otaUploadOk_ = false;
   bool otaUploadEnded_ = false;
+  bool otaUploadFleetMode_ = false;
   String otaUploadError_;
 };
 

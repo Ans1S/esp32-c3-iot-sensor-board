@@ -53,7 +53,10 @@ class MotionFeedbackTracker {
     observeQ16(static_cast<int32_t>(clamped * 65536.0F));
   }
   protocol::MotionFeedback value() const {
-    return {steps_, static_cast<uint16_t>(activeTicks_ / timing::kImuHz)};
+    const uint32_t activeSeconds = (timing::kImuHz == 104U)
+        ? static_cast<uint32_t>((uint64_t(activeTicks_ >> 3) * 0x9D89D89EULL) >> 35)
+        : (activeTicks_ / timing::kImuHz);
+    return {steps_, static_cast<uint16_t>(activeSeconds)};
   }
  private:
   static constexpr int32_t kOneQ16 = 65536;

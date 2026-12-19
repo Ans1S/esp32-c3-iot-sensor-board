@@ -134,7 +134,7 @@ const assert = require('node:assert/strict');
     Object.assign(node,{recording:{state:1,pending:0,capacity:22176,elapsedMs:0,dropped:0},telemetryFlags:1,liveRevision:5});
     await page.getByText('Ready · press SW2 to record',{exact:true}).waitFor();
     assert(!(await page.locator('.sensor').textContent()).includes('Environmental sensor could not be read'));
-    await page.getByRole('button',{name:'Recordings',exact:true}).click();
+    await page.getByRole('button',{name:'Refresh list',exact:true}).click();
     await page.getByLabel('Recording selection').selectOption(saved.session);
     await page.waitForFunction(()=>document.querySelector('svg[aria-label="Acceleration X / Y / Z"]')&& !document.querySelector('.recordingPanel').textContent.includes('Loading'));
     const savedChart=page.locator('svg[aria-label="Acceleration X / Y / Z"]');

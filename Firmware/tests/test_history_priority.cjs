@@ -21,7 +21,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
         requests.push({after,until});
         if(failNext){failNext=false;return route.fulfill({status:503,body:'unavailable'}).catch(()=>{});}
         const selected=points.filter(p=>p.t/1000>after&&p.t/1000<=until).slice(0,512);
-        assert.equal(url.searchParams.get('format'),'array-v1');
+        assert.equal(url.searchParams.get('format'),'bin-v2');
         const fields=['t','sensorType','temperature','battery','iaq','gap'];
         body={paged:true,format:'array-v1',fields,until,oldest:points[0].t/1000,bucketSeconds:600,nextAfter:selected.length===512&&selected.at(-1).t/1000<until?selected.at(-1).t/1000:0,points:selected.map(p=>fields.map(k=>p[k]??null))};
       }else body={success:true,nodes:[],sessions:[]};

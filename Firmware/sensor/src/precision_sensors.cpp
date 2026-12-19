@@ -4,6 +4,7 @@
 #include <Wire.h>
 #include <math.h>
 #include <cstring>
+#include "float_bits.h"
 #include "pulse_signal.h"
 #ifdef ESP_PLATFORM
 #include "measurement_budget.h"
@@ -287,23 +288,29 @@ EnvironmentalReading PrecisionSensors::read(bool pollFirst) {
       // Skip all lag products for flat, noisy or out-of-range windows.
       if (rmsInRange) {
         pulse::correlateInt25(ac25_, energy625, correlations_);
-        float best = 0, threshold = 0.75F;
+        float best = 0;
+        int32_t thresholdKey = lil::protocol::floatOrderKey(0.75F);
         int lagBest = 0;
         for (int lag = pulse::kMinimumLag + 1; lag < pulse::kMaximumLag; ++lag) {
-          if (correlations_[lag] > threshold && correlations_[lag] > correlations_[lag-1] &&
-              correlations_[lag] >= correlations_[lag+1]) {
+          const int32_t curKey = lil::protocol::floatOrderKey(correlations_[lag]);
+          if (curKey > thresholdKey &&
+              curKey > lil::protocol::floatOrderKey(correlations_[lag - 1]) &&
+              curKey >= lil::protocol::floatOrderKey(correlations_[lag + 1])) {
             best = correlations_[lag];
-            threshold = best + 0.05F;
+            thresholdKey = lil::protocol::floatOrderKey(best + 0.05F);
             lagBest = lag;
           }
         }
         if (lagBest) {
           // Sub-sample peak interpolation avoids 25 Hz integer-period quantization.
-          const float left = correlations_[lagBest-1], right = correlations_[lagBest+1];
-          const float denominator = left - 2*best + right;
-          const float offset = denominator < -0.00001F ? 0.5F*(left-right)/denominator : 0;
+          const float left = correlations_[lagBest - 1], right = correlations_[lagBest + 1];
+          const float denominator = left - 2 * best + right;
+          const float offset =
+              lil::protocol::floatOrderKey(denominator) < lil::protocol::floatOrderKey(-0.00001F)
+                  ? 0.5F * (left - right) / denominator
+                  : 0;
           const float bpm = 1500.0F / (lagBest + offset);
-          if (bpm >= 30 && bpm <= 200) {
+          if (lil::protocol::floatInRange(bpm, 30.0F, 200.0F)) {
             estimate_.beatsPerMinute = bpm;
             estimate_.quality = static_cast<uint8_t>(best * 100);
             estimateSampleMs_ = lastSampleMs_; hasEstimate_ = true;

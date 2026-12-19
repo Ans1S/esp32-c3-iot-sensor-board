@@ -15,6 +15,7 @@ class AdcReader {
  public:
   void begin(PowerController& power);
   void startBatteryMeasurement();
+  void cancelBatteryMeasurement();
   BatteryReading finishBatteryMeasurement(float calibrationFactor = 1.0F);
   BatteryReading readBattery(float calibrationFactor = 1.0F);
 

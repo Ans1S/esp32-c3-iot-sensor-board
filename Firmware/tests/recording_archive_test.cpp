@@ -1,4 +1,5 @@
 #include "recording_archive.h"
+#include "filesystem_guard.h"
 #include <LittleFS.h>
 #include <cassert>
 #include <cstdio>
@@ -163,5 +164,137 @@ int main() {
     testFileReadFailAt = 0;
     assert(reboot.remove(mac, 3));
   }
-  puts("Station recording archive: durable append, duplicate ACKs, reboot, paging, full storage and deletion passed");
+
+  // Batch upload (appendBatch): all 3 record widths, full/earlier duplicate replay,
+  // partial overlap (valid & tampered), and malformed/fault batch rejection.
+  for (auto type : {protocol::EnvironmentalSensorType::kTmp117,
+                    protocol::EnvironmentalSensorType::kLsm6dsox,
+                    protocol::EnvironmentalSensorType::kMax30102}) {
+    const size_t width = recording::size(type);
+    const uint64_t sess = 100 + static_cast<uint64_t>(type);
+    auto makeRec = [&](uint32_t idx, float tweak = 0.0F) {
+      protocol::TelemetryPayload p{};
+      p.sensorType = type;
+      p.temperatureC = float(idx) * 0.25F + tweak;
+      p.motion.accelerationG[0] = float(idx) * 0.01F + tweak;
+      p.live.count = protocol::kOpticalBatchSize;
+      p.live.optical[0].red = 50000 + idx + uint32_t(tweak > 0 ? 1 : 0);
+      return recording::encode(sess, idx * 50, p);
+    };
+    auto packBatch = [&](const std::vector<recording::Record>& recs,
+                         recording::BatchUploadHeader& hdr,
+                         std::vector<uint8_t>& packed,
+                         uint32_t totalRecords = 40,
+                         uint32_t durationMs = 5000) {
+      hdr = {};
+      hdr.totalRecords = totalRecords;
+      hdr.durationMs = durationMs;
+      hdr.sessionEpochMs = 1700000000000ULL;
+      hdr.type = type;
+      hdr.recordCount = static_cast<uint8_t>(recs.size());
+      hdr.recordWidth = static_cast<uint16_t>(width);
+      packed.resize(recs.size() * width);
+      for (size_t i = 0; i < recs.size(); ++i) {
+        memcpy(packed.data() + i * width, &recs[i], width);
+      }
+    };
+
+    // Append 30 records across batches of 8, 8, 8, 6.
+    recording::BatchUploadHeader hdr{};
+    std::vector<uint8_t> packed;
+    std::vector<recording::Record> allRecs;
+    for (uint32_t i = 0; i < 30; ++i) allRecs.push_back(makeRec(i));
+    size_t pos = 0;
+    for (size_t n : {size_t(8), size_t(8), size_t(8), size_t(6)}) {
+      std::vector<recording::Record> slice(allRecs.begin() + pos, allRecs.begin() + pos + n);
+      packBatch(slice, hdr, packed);
+      assert(reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      // Exact replay of newest batch succeeds idempotently.
+      assert(reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      pos += n;
+    }
+    // Earlier-offset exact replay (rows 4..11) succeeds via binary search.
+    {
+      std::vector<recording::Record> earlier(allRecs.begin() + 4, allRecs.begin() + 12);
+      packBatch(earlier, hdr, packed);
+      assert(reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      // Tampered earlier-offset replay (modified tail row) must be rejected.
+      earlier.back() = makeRec(11, 1.0F);
+      packBatch(earlier, hdr, packed);
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+    }
+    // Partial overlap with matching boundary (rows 28..33) appends only rows 30..33.
+    {
+      std::vector<recording::Record> overlap;
+      for (uint32_t i = 28; i < 34; ++i) overlap.push_back(makeRec(i));
+      packBatch(overlap, hdr, packed);
+      assert(reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+    }
+    // Partial overlap with mismatched boundary at last.sampleMs (row 33) must be rejected.
+    {
+      std::vector<recording::Record> badOverlap = {makeRec(33, 1.0F), makeRec(34), makeRec(35)};
+      packBatch(badOverlap, hdr, packed);
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+    }
+    // Partial overlap skipping a fabricated non-existent timestamp (< last.sampleMs) must be rejected.
+    {
+      protocol::TelemetryPayload p{};
+      p.sensorType = type;
+      p.live.count = protocol::kOpticalBatchSize;
+      auto bogus = recording::encode(sess, 25, p);  // 25 ms does not exist on disk (0, 50, 100...)
+      std::vector<recording::Record> bogusOverlap = {bogus, makeRec(34)};
+      packBatch(bogusOverlap, hdr, packed);
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+    }
+    // Malformed batches: count=0, count>max, bad width, bad size, non-monotonic, mixed session,
+    // corrupt CRC, sampleMs > durationMs, storage full, and readback failure.
+    {
+      std::vector<recording::Record> one = {makeRec(34)};
+      packBatch(one, hdr, packed);
+      hdr.recordCount = 0;
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      hdr.recordCount = recording::kMaxBatchRecords + 1;
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      packBatch(one, hdr, packed);
+      hdr.recordWidth = static_cast<uint16_t>(width + 4);
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      packBatch(one, hdr, packed);
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size() - 1));
+      // Corrupt CRC byte inside batch
+      packed.back() ^= 1;
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      // Non-monotonic sampleMs
+      std::vector<recording::Record> nonMono = {makeRec(35), makeRec(34)};
+      packBatch(nonMono, hdr, packed);
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      // Mixed session IDs
+      protocol::TelemetryPayload p{}; p.sensorType = type; p.live.count = protocol::kOpticalBatchSize;
+      std::vector<recording::Record> mixedSess = {makeRec(34), recording::encode(sess + 999, 35 * 50, p)};
+      packBatch(mixedSess, hdr, packed);
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      // sampleMs > durationMs
+      std::vector<recording::Record> overDur = {makeRec(34)};
+      packBatch(overDur, hdr, packed, 40, 100);
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      // Storage full rejects batch cleanly without losing previously stored 34 rows.
+      packBatch(one, hdr, packed);
+      LittleFS.used = LittleFS.totalBytes();
+      station::noteFilesystemMutation();
+      assert(!reboot.appendBatch(mac, hdr, packed.data(), packed.size()));
+      LittleFS.used = 0;
+      station::noteFilesystemMutation();
+    }
+
+    // Verify all 34 stored rows match byte-for-byte.
+    recording::Record verifyRows[40]{};
+    offset = 0;
+    assert(reboot.read(mac, sess, offset, verifyRows, 40, info) == 34);
+    assert(offset == 34 && !info.readError && info.stored == 34);
+    for (uint32_t i = 0; i < 34; ++i) {
+      const auto expected = makeRec(i);
+      assert(!memcmp(&expected, &verifyRows[i], sizeof(expected)));
+    }
+    assert(reboot.remove(mac, sess));
+  }
+  puts("Station recording archive: durable append, batch uploads, duplicate ACKs, reboot, paging, full storage and deletion passed");
 }

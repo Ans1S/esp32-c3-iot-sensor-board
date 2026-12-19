@@ -49,9 +49,12 @@ class Journal {
     // widthCode: 0=none, 1=32, 2=64, 3=128; bit 7 = usable.
     uint8_t flags = 0x80;
     uint8_t reserved = 0;
+#if defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
+#endif
     uint16_t width() const {
       const uint8_t c = flags & 3U;
-      return c == 1 ? 32 : c == 2 ? 64 : c == 3 ? 128 : 0;
+      return c ? static_cast<uint16_t>(16U << c) : uint16_t(0);
     }
     void setWidth(size_t w) {
       const uint8_t c = w == 32 ? 1 : w == 64 ? 2 : w == 128 ? 3 : 0;
@@ -85,6 +88,7 @@ class Journal {
   // scan, header read, record read and CRC32 check while preserving exact match.
   size_t peekPage_ = SIZE_MAX;
   uint8_t peekSlot_ = 0;
+  uint8_t peekBatchCount_ = 0;
   uint32_t peekAckWord_ = 0;
   Record peekRecord_{};
   bool peekValid_ = false;

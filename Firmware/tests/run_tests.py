@@ -69,6 +69,9 @@ def main():
         "live_acquisition": ["tests/live_acquisition_test.cpp", "sensor/src/live_acquisition.cpp"],
         "ota_client": ["tests/ota_client_test.cpp", "sensor/src/ota_client.cpp", "shared/src/lil_protocol.cpp"],
         "ota_station": ["tests/ota_station_test.cpp", "station/src/ota_service.cpp", "shared/src/lil_protocol.cpp"],
+        "concurrency_stress": ["tests/concurrency_stress_test.cpp", "station/src/ota_service.cpp",
+                               "station/src/paged_history.cpp", "station/src/recording_archive.cpp",
+                               "station/src/filesystem_guard.cpp", "shared/src/lil_protocol.cpp"],
         "power_and_upload": ["tests/power_and_upload_test.cpp", "shared/src/lil_protocol.cpp"],
         "http_response_body": ["tests/http_response_body_test.cpp"],
         "thingspeak_account_job": ["tests/thingspeak_account_job_test.cpp"],
@@ -120,10 +123,12 @@ def main():
                 includes.insert(0, ROOT / "tests/recording_stubs")
             if name == "ota_client":
                 includes.insert(0, ROOT / "tests/ota_stubs")
-            if name in {"ota_station", "gateway"}:
+            if name in {"ota_station", "gateway", "concurrency_stress"}:
                 includes.insert(0, ROOT / "tests/ota_station_stubs")
-            if name == "ota_station":
+            if name in {"ota_station", "concurrency_stress"}:
                 includes.insert(0, ROOT / "station/.pio/libdeps/station_s3/ArduinoJson/src")
+            if name == "concurrency_stress":
+                includes.insert(0, ROOT / "tests/concurrency_stubs")
             if name == "gateway":
                 includes.insert(0, ROOT / "tests/gateway_stubs")
             compile_command = command + ["-std=c++17", "-O2", "-UNDEBUG", "-Wall", "-Wextra"]
@@ -136,17 +141,20 @@ def main():
                 compile_command += ["-include", str(ROOT / "tests/file_seek_counter.h")]
             if name == "environmental_sensor":
                 compile_command += ["-DPCB_VERSION=4"]
-            if name == "recording_archive":
-                includes.insert(0, ROOT / "tests/archive_stubs")
-                archive_path = Path(output) / "archive"
+            if name in {"recording_archive", "concurrency_stress"}:
+                if name == "recording_archive":
+                    includes.insert(0, ROOT / "tests/archive_stubs")
+                archive_path = Path(output) / (name + "-archive")
                 archive_path.mkdir()
                 compile_command += [f'-DRECORDING_MOUNT_PATH="{archive_path.as_posix()}"']
-            if name in {"recording_archive", "registry", "paged_history", "history_cache", "history_flush"}:
+            if name in {"recording_archive", "registry", "paged_history", "history_cache", "history_flush", "concurrency_stress"}:
                 history_path = Path(output) / (name + "-history")
                 history_path.mkdir()
                 compile_command += [f'-DNORMAL_HISTORY_MOUNT_PATH="{history_path.as_posix()}"']
                 if os.name == "nt":
                     compile_command += ["-Dfsync=testHostFsync", "-include", "io.h"]
+            if name == "concurrency_stress" and os.name != "nt":
+                compile_command += ["-pthread"]
             if name == "battery_boot":
                 includes.insert(0, ROOT / "tests/boot_stubs")
                 compile_command += ["-DPCB_VERSION=4"]

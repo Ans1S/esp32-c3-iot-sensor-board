@@ -30,6 +30,7 @@ static_assert(sizeof(lil::protocol::TelemetryPacket) <= kStationReceiveCapacity 
 struct EspNowRxEvent {
   bool archiveReply = false;
   bool batchRx = false;
+  uint8_t batchSlot = 0;
   uint32_t generation = 0;
   uint32_t receivedAt = 0;
   uint8_t sourceMac[6]{};
@@ -53,6 +54,7 @@ struct EspNowArchiveEvent {
   uint32_t generation = 0;
   uint32_t sequence = 0;
   bool isBatch = false;
+  uint8_t batchSlot = 0;
   lil::recording::Upload recording{};
   lil::recording::BatchUploadHeader batchHeader{};
   uint16_t batchBytes = 0;
@@ -126,11 +128,12 @@ class EspNowGateway {
   size_t peerCacheCount_ = 0;
   uint64_t lastSendMacKey_ = 0;
   std::atomic<bool> lastSendFailed_{false};
+  static constexpr size_t kBatchPoolSlots = 4;
   std::unique_ptr<uint8_t[]> otaWireBuffer_;
-  uint8_t* batchRxBuffer_ = nullptr;
-  std::atomic<bool> batchRxBusy_{false};
-  uint8_t* batchPersistBuffer_ = nullptr;
-  std::atomic<bool> batchPersistBusy_{false};
+  uint8_t* batchRxPool_ = nullptr;
+  std::atomic<bool> batchRxBusy_[kBatchPoolSlots]{};
+  uint8_t* batchPersistPool_ = nullptr;
+  std::atomic<bool> batchPersistBusy_[kBatchPoolSlots]{};
 };
 
 }  // namespace station

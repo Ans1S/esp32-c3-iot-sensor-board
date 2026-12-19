@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-146c43.svg)](LICENSE)
 ![Sensor](https://img.shields.io/badge/Sensor-ESP32--C3-146c43.svg)
 ![Station](https://img.shields.io/badge/Station-ESP32--S3-146c43.svg)
-[![Firmware](https://img.shields.io/badge/Firmware-4.4.17-146c43.svg)](Firmware/releases/README.md)
+[![Firmware](https://img.shields.io/badge/Firmware-4.4.18-146c43.svg)](Firmware/releases/README.md)
 
 **[Dashboard](#one-dashboard-for-the-whole-network)** · **[Hardware](#choose-your-sensor)** · **[Get started](#from-clone-to-first-measurement)** · **[Downloads](Firmware/releases/README.md)**
 
@@ -24,16 +24,16 @@ signed sensor updates. Optional ThingSpeak export adds cloud access.
   <img src="Readme/second-life-flow.svg" alt="Recovered battery powers a sensor node that sends measurements to the station" width="960">
 </p>
 
-## Firmware 4.4.17
+## Firmware 4.4.18
 
-Release **4.4.17 / 40417** (ESP-NOW protocol V5) delivers end-to-end radio, power, storage and protocol optimizations across the ESP32-S3 station and ESP32-C3 PCB V3/V4 nodes while preserving all partition layouts, sensor schedules, V4 battery protection (2,800 / 2,950 mV) and OTA signing identity:
+Release **4.4.18 / 40418** (ESP-NOW protocol V5) adds dual-slot compressed OTA fleet updates, `WCH2` binary normal-history streaming, responsive UI improvements, and dual-core concurrency, stack, power and assembly optimizations across the ESP32-S3 station and ESP32-C3 PCB V3/V4 nodes while preserving all partition layouts, sensor schedules, V4 battery protection (2,800 / 2,950 mV) and OTA signing identity:
 
-- **Sensor nodes (ESP32-C3 V3/V4):** Direct ESP-IDF `esp_wifi_*` bringup replacing Arduino `<WiFi.h>` (**−105 KiB flash**, **−2 KiB static RAM**), 160 MHz + QIO race-to-sleep, station-hinted OTA gating (skipping redundant OTA radio handshakes in normal cycles), RSSI-tiered PHY rates (12M/6M/1M_L), 90 ms discovery dwell, RTC calibration/probe/gain caches (BME280, auto-detect, AS7341), light-sleep waiting for AS7341/VL53L1X, packed 8-byte journal pages, and ESP-NOW v2.0 multi-record batching (up to 16 records per frame).
-- **Station (ESP32-S3):** Adaptive per-peer TX PHY rates (6M/12M/24M OFDM with 1M_L fallback), Core 0 `espnow-gateway` priority 19 (above lwIP), PSRAM-backed gateway/archive queues (~23 KiB freed in internal heap), 256-slot PSRAM history page cache with in-place append, DMA-SRAM SHA-256 OTA verification buffer, batched recording archive writes (`appendBatch`), gzipped `/updates` and `/login` with `ETag`/`304`, single-write chunked `/api/status` framing, and `-O2 -fjump-tables` LX7 codegen.
+- **Station (ESP32-S3):** Dual-slot compressed OTA staging (simultaneous PCB V3 + V4 packages with automatic fleet rollout or single-target mode, Core 0 `ota-stage` compression worker + Core 1 `ota-prefetch` chunk reader, lock-free slot-generation validation, safe NVS rollback and stale-rollback protection), `WCH2` binary history streaming with concurrent-flush cursor safety, 4-slot atomic ESP-NOW batch recording pools, hardened `RecordingArchive` batch replay/overlap verification, responsive dashboard & dual-slot OTA UI, and peak stack-frame reduction (**3,040 B → 1,152 B**).
+- **Sensor nodes (ESP32-C3 V3/V4):** RAII V4 ADC divider MOSFET power-leak guard on early OTA aborts, `Journal::acknowledgeBatch()` state/bounds/commit guards, `RecordingStore::clearForReset()` stack reduction (**1,072 B → < 192 B**, peak node stack **720 B**), zero hot-loop hardware divisions (`Journal::peekBatch()` and constant `/ 104` reciprocal in IMU readout), inlined `Journal::Page::width()` and IEEE-754 float order comparisons (**−33 %** soft-FP calls in `PrecisionSensors::read()`).
 
 Update an installed station with a compatible recording layout over USB first (`python Firmware/upload.py station --application-only`). Then use **Firmware updates** to send each configured node its signed package. Blank boards require the initial USB installation.
 
-[Download 4.4.17](Firmware/releases/w-charger-4.4.17.zip) · [Installation and checksums](Firmware/releases/README.md) · [Changelog](Firmware/CHANGELOG.md) · [Deletion, reset and station transfer](Firmware/sensor/README.md#discovery-and-re-adding-sensors)
+[Download 4.4.18](Firmware/releases/w-charger-4.4.18.zip) · [Installation and checksums](Firmware/releases/README.md) · [Changelog](Firmware/CHANGELOG.md) · [Deletion, reset and station transfer](Firmware/sensor/README.md#discovery-and-re-adding-sensors)
 
 ### Commissioning introduced in 4.4.11
 
@@ -212,7 +212,7 @@ python Firmware/upload.py sensor-v3
 4. In **Nearby sensors**, add the node and watch for confirmation. You can also finish setup first and add it later from **Find sensors**.
 5. After the station restarts, join the home WLAN and follow the dashboard link. If joining the WLAN failed, reconnect to the setup network and correct the Wi-Fi settings.
 
-The [4.4.11 bundle](Firmware/releases/w-charger-4.4.11.zip) contains the station application, signed V3 and V4 sensor updates, installation instructions and SHA-256 checksums.
+The [4.4.18 bundle](Firmware/releases/w-charger-4.4.18.zip) contains the station application, signed V3 and V4 sensor updates, installation instructions and SHA-256 checksums.
 
 Published sensor packages require the signing identity trusted by the installed
 base firmware; new builders use their own key and matching packages.

@@ -36,6 +36,7 @@ bool WifiService::begin(const StationConfig& config) {
   hasDisconnectedSince_ = false;
   lastStaChannel_ = 0;
   lastChannelPollMs_ = 0;
+  connectedSsid_[0] = '\0';
   reconnectBackoffMs_ = kReconnectIntervalMs;
   if (esp_read_mac(stationMac_, ESP_MAC_WIFI_STA) != ESP_OK) return false;
   snprintf(apSsid_, sizeof(apSsid_), "W-Charger-%02X%02X%02X",
@@ -114,11 +115,16 @@ void WifiService::loop() {
   if (currentStatus != lastReportedStatus_) {
     lastReportedStatus_ = currentStatus;
     if (currentStatus == WL_CONNECTED) {
+      const String ssid = WiFi.SSID();
+      const size_t copyLen = std::min(ssid.length(), sizeof(connectedSsid_) - 1);
+      memcpy(connectedSsid_, ssid.c_str(), copyLen);
+      connectedSsid_[copyLen] = '\0';
       const auto ip = WiFi.localIP();
       Serial.printf("[WiFi] Connected: %s, IP %u.%u.%u.%u, channel %ld\n",
-                    WiFi.SSID().c_str(), ip[0], ip[1], ip[2], ip[3],
+                    connectedSsid_, ip[0], ip[1], ip[2], ip[3],
                     static_cast<long>(WiFi.channel()));
     } else {
+      connectedSsid_[0] = '\0';
       Serial.printf("[WiFi] Status %d, not connected yet\n",
                     static_cast<int>(currentStatus));
     }
@@ -210,6 +216,9 @@ bool WifiService::startSetupPortalAccessPoint() {
   }
   delay(kPortalStartSettleMs);
   const IPAddress portalIp = WiFi.softAPIP();
+  // Keep wildcard DNS answers short-lived so clients do not cache 192.168.4.1
+  // after leaving the setup access point.
+  dnsServer_.setTTL(5);
   if (portalIp != kPortalIp ||
       !dnsServer_.start(kDnsPort, "*", portalIp)) {
     Serial.println("[PORTAL] DNS server could not start");
@@ -274,15 +283,43 @@ bool WifiService::consumeSetupPortalCompletion() {
 }
 
 String WifiService::stationSsid() const {
-  return stationConnected() ? WiFi.SSID() : String(config_.wifiSsid);
+  return String(stationSsidCstr());
+}
+
+const char* WifiService::stationSsidCstr() const {
+  return (stationConnected() && connectedSsid_[0] != '\0') ? connectedSsid_ : config_.wifiSsid;
 }
 
 String WifiService::stationIp() const {
-  return stationConnected() ? WiFi.localIP().toString() : String("-");
+  char buf[16];
+  return String(formatStationIp(buf));
+}
+
+const char* WifiService::formatStationIp(char out[16]) const {
+  if (!stationConnected()) {
+    out[0] = '-';
+    out[1] = '\0';
+    return out;
+  }
+  const IPAddress ip = WiFi.localIP();
+  snprintf(out, 16, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+  return out;
 }
 
 String WifiService::accessPointIp() const {
-  return setupPortalActive_ ? WiFi.softAPIP().toString() : String("-");
+  char buf[16];
+  return String(formatAccessPointIp(buf));
+}
+
+const char* WifiService::formatAccessPointIp(char out[16]) const {
+  if (!setupPortalActive_) {
+    out[0] = '-';
+    out[1] = '\0';
+    return out;
+  }
+  const IPAddress ip = WiFi.softAPIP();
+  snprintf(out, 16, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+  return out;
 }
 
 const uint8_t* WifiService::stationMac() const {

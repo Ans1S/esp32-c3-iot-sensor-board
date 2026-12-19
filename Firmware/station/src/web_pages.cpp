@@ -2,15 +2,41 @@
 
 namespace station {
 
+#ifdef WCH_COMPACT_WEB
+#include "station_pages.inc"
+#else
 const char kLoginPage[] PROGMEM = R"WCH(
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#edf6f0"><title>Sign in · W-Charger</title>
-<script>(()=>{let m='system';try{m=localStorage.getItem('wcharger-theme')||'system'}catch(e){}const q=matchMedia('(prefers-color-scheme: dark)'),a=()=>{const t=m==='system'?(q.matches?'dark':'light'):m;document.documentElement.dataset.theme=t;document.documentElement.dataset.themeMode=m;document.querySelector('meta[name="theme-color"]').content=t==='dark'?'#101813':'#edf6f0';document.querySelectorAll('.themeMode').forEach(s=>s.value=m)};window.wchargerTheme={bind(){document.querySelectorAll('.themeMode').forEach(s=>{s.value=m;s.onchange=()=>{m=s.value;try{m==='system'?localStorage.removeItem('wcharger-theme'):localStorage.setItem('wcharger-theme',m)}catch(e){}a()}});q.addEventListener?.('change',()=>{if(m==='system')a()});a()}};a()})();</script>
+<meta name="theme-color" content="#f2f6f3"><title>Sign in · W-Charger</title>
+<script>(()=>{let m='system';try{m=localStorage.getItem('wcharger-theme')||'system'}catch(e){}const q=matchMedia('(prefers-color-scheme: dark)'),a=()=>{const t=m==='system'?(q.matches?'dark':'light'):m;document.documentElement.dataset.theme=t;document.documentElement.dataset.themeMode=m;document.querySelector('meta[name="theme-color"]').content=t==='dark'?'#0e1613':'#f2f6f3';document.querySelectorAll('.themeMode').forEach(s=>s.value=m)};window.wchargerTheme={bind(){document.querySelectorAll('.themeMode').forEach(s=>{s.value=m;s.onchange=()=>{m=s.value;try{m==='system'?localStorage.removeItem('wcharger-theme'):localStorage.setItem('wcharger-theme',m)}catch(e){}a()}});q.addEventListener?.('change',()=>{if(m==='system')a()});a()}};a()})();</script>
 <style>
-:root{--ink:#14231a;--muted:#657269;--line:#d9e4dc;--brand:#126b42;--soft:#e3f4e9;--danger:#b42318;--shadow:0 28px 80px #143a251f;color-scheme:light}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(circle at 15% 10%,#dff3e7 0,transparent 36%),radial-gradient(circle at 90% 90%,#e8edf8 0,transparent 35%),#f7f8f5;color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}.shell{width:min(430px,100%)}.shellTop{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.brand{display:flex;align-items:center;gap:11px}.mark{display:grid;place-items:center;width:44px;height:44px;border-radius:15px;background:linear-gradient(145deg,#168453,var(--brand));color:#fff;font-size:22px;font-weight:900;box-shadow:0 10px 24px #126b4230}.brand b{font-size:19px}.brand small{display:block;color:var(--muted)}.themeControl{display:inline-flex;align-items:center;min-height:42px;border-radius:12px;color:var(--muted)}.themeControl:hover{background:#ffffffb8;color:var(--ink)}.themeControl select{width:auto;min-width:112px;padding:9px 28px 9px 10px;border:1px solid var(--line);border-radius:12px;background:#ffffffd9;color:inherit;font:inherit;cursor:pointer}.card{padding:clamp(25px,7vw,38px);border:1px solid #fff;border-radius:26px;background:#ffffffed;box-shadow:var(--shadow);backdrop-filter:blur(16px)}.lock{display:grid;place-items:center;width:54px;height:54px;margin-bottom:20px;border-radius:17px;background:var(--soft);font-size:24px}h1{margin:0 0 8px;font-size:30px;line-height:1.1}.lead{margin:0 0 24px;color:var(--muted)}label{display:block;margin:0 0 7px;font-weight:700}input{width:100%;padding:14px 15px;border:1px solid var(--line);border-radius:13px;background:#fbfcfa;color:var(--ink);font:inherit;outline:0}input:focus{border-color:var(--brand);box-shadow:0 0 0 4px #126b4216}.btn{width:100%;margin-top:13px;padding:13px 18px;border:0;border-radius:13px;background:var(--brand);color:#fff;font:inherit;font-weight:800;cursor:pointer}.btn:disabled{opacity:.55;cursor:wait}.error{display:none;margin-top:13px;padding:11px 12px;border-radius:11px;background:#fff0ee;color:var(--danger)}.note{margin:18px 0 0;color:var(--muted);font-size:12px;text-align:center}html[data-theme=dark]{--ink:#edf6ef;--muted:#a8b8ad;--line:#34473a;--brand:#48c986;--soft:#193b29;--danger:#ff9b92;--shadow:0 28px 80px #0007;color-scheme:dark}html[data-theme=dark] body{background:radial-gradient(circle at 15% 10%,#173525 0,transparent 38%),radial-gradient(circle at 90% 90%,#1c2940 0,transparent 36%),#0d1510}html[data-theme=dark] .card{border-color:#2b3d31;background:#152019ed}html[data-theme=dark] input,html[data-theme=dark] .themeControl select{background:#0f1812}html[data-theme=dark] .themeControl:hover{background:#223128}html[data-theme=dark] .error{background:#451d1b}@media(max-width:390px){.shellTop{align-items:flex-start;flex-direction:column}.themeControl,.themeControl select{width:100%}}
-.liveSvg text{font-size:11px}@media(max-width:600px){.liveSvg text{font-size:17px}}
-</style></head><body><main class="shell"><div class="shellTop"><div class="brand"><div class="mark">⚡</div><div><b>W-Charger</b><small>Station</small></div></div><label class="themeControl" for="loginTheme"><select id="loginTheme" class="themeMode" aria-label="Color theme"><option value="system">🖥️ System</option><option value="light">☀️ Light</option><option value="dark">🌙 Dark</option></select></label></div><section class="card"><div class="lock">🔒</div><h1>Welcome back</h1><p class="lead">Enter the website password to view sensors, settings and API keys.</p><form id="loginForm"><label for="password">Website password</label><input id="password" name="password" type="password" maxlength="64" autocomplete="current-password" autofocus required><button id="submit" class="btn" type="submit">Sign in</button><div id="error" class="error" role="alert"></div></form><p class="note">Access is protected locally on this W-Charger station. Sessions expire after 30 minutes.</p></section></main><script>
+:root{--bg:#f2f6f3;--card:#fff;--surface:#f6f9f7;--line:#d6e2da;--ink:#152a20;--muted:#506458;--brand:#12683f;--brand2:#e1f3e8;--danger:#a42a20;--dangerbg:#fff0ee;color-scheme:light}
+html[data-theme=dark]{--bg:#0e1613;--card:#17221e;--surface:#101b17;--line:#35493f;--ink:#eff8f2;--muted:#aec4b7;--brand:#81e0aa;--brand2:#213f31;--danger:#ffaca0;--dangerbg:#451d1b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+:focus,:focus-visible{outline:none}
+.shell{width:min(430px,100%)}
+.shellTop{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.brand{display:flex;align-items:center;gap:11px}
+.mark{display:grid;place-items:center;width:44px;height:44px;border-radius:15px;background:#12683f;color:#fff;font-size:22px;font-weight:900}
+.brand b{font-size:19px}.brand small{display:block;color:var(--muted)}
+.themeControl{display:inline-flex;align-items:center;min-height:44px;border-radius:11px;color:var(--muted)}
+.themeMode{width:auto;min-width:88px;min-height:44px;padding:0 6px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink);font:13px system-ui,-apple-system,Segoe UI,sans-serif;cursor:pointer}
+.card{padding:clamp(24px,7vw,36px);border:1px solid var(--line);border-radius:20px;background:var(--card)}
+.lock{display:grid;place-items:center;width:52px;height:52px;margin-bottom:18px;border-radius:15px;background:var(--brand2);font-size:24px}
+h1{margin:0 0 8px;font-size:30px;line-height:1.1;letter-spacing:-.03em}
+.lead{margin:0 0 22px;color:var(--muted)}
+label{display:block;margin:0 0 7px;font-weight:700}
+input{width:100%;min-height:44px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink);font:16px system-ui,-apple-system,Segoe UI,sans-serif;accent-color:var(--brand);outline:0}
+input:focus{border-color:var(--brand)}
+.btn{width:100%;min-height:44px;margin-top:13px;padding:12px 18px;border:0;border-radius:11px;background:var(--brand);color:var(--card);font:inherit;font-weight:800;cursor:pointer}
+.btn:disabled{opacity:.52;cursor:not-allowed}
+.error{display:none;margin-top:13px;padding:11px 12px;border-radius:11px;background:var(--dangerbg);color:var(--danger)}
+.note{margin:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
+@media(max-width:390px){.shellTop{flex-wrap:wrap;gap:8px}.brand small{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><main class="shell"><div class="shellTop"><div class="brand"><div class="mark">⚡</div><div><b>W-Charger</b><small>Station</small></div></div><label class="themeControl" for="loginTheme"><select id="loginTheme" class="themeMode" aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></div><section class="card"><div class="lock">🔒</div><h1>Welcome back</h1><p class="lead">Enter the website password to view sensors, settings and API keys.</p><form id="loginForm"><label for="password">Website password</label><input id="password" name="password" type="password" maxlength="64" autocomplete="current-password" autofocus required><button id="submit" class="btn" type="submit">Sign in</button><div id="error" class="error" role="alert"></div></form><p class="note">Access is protected locally on this W-Charger station. Sessions expire after 30 minutes.</p></section></main><script>
 wchargerTheme.bind();const form=document.getElementById('loginForm'),button=document.getElementById('submit'),error=document.getElementById('error');form.onsubmit=async e=>{e.preventDefault();button.disabled=true;error.style.display='none';try{const response=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))}),data=await response.json();if(!response.ok||!data.success)throw new Error(data.message||'Sign-in failed');location.replace('/dashboard')}catch(exception){error.textContent=exception.message;error.style.display='block';button.disabled=false;document.getElementById('password').select()}};
 </script></body></html>
 )WCH";
@@ -18,33 +44,108 @@ wchargerTheme.bind();const form=document.getElementById('loginForm'),button=docu
 const char kSetupWizardPage[] PROGMEM = R"WCH(
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f7f8f5"><title>Set up W-Charger</title>
-<script>(()=>{let m='system';try{m=localStorage.getItem('wcharger-theme')||'system'}catch(e){}const q=matchMedia('(prefers-color-scheme: dark)'),a=()=>{const t=m==='system'?(q.matches?'dark':'light'):m;document.documentElement.dataset.theme=t;document.documentElement.dataset.themeMode=m;document.querySelector('meta[name="theme-color"]').content=t==='dark'?'#101813':'#f7f8f5';document.querySelectorAll('.themeMode').forEach(s=>s.value=m)};window.wchargerTheme={bind(){document.querySelectorAll('.themeMode').forEach(s=>{s.value=m;s.onchange=()=>{m=s.value;try{m==='system'?localStorage.removeItem('wcharger-theme'):localStorage.setItem('wcharger-theme',m)}catch(e){}a()}});q.addEventListener?.('change',()=>{if(m==='system')a()});a()}};a()})();</script>
+<meta name="theme-color" content="#f2f6f3"><title>Set up W-Charger</title>
+<script>(()=>{let m='system';try{m=localStorage.getItem('wcharger-theme')||'system'}catch(e){}const q=matchMedia('(prefers-color-scheme: dark)'),a=()=>{const t=m==='system'?(q.matches?'dark':'light'):m;document.documentElement.dataset.theme=t;document.documentElement.dataset.themeMode=m;document.querySelector('meta[name="theme-color"]').content=t==='dark'?'#0e1613':'#f2f6f3';document.querySelectorAll('.themeMode').forEach(s=>s.value=m)};window.wchargerTheme={bind(){document.querySelectorAll('.themeMode').forEach(s=>{s.value=m;s.onchange=()=>{m=s.value;try{m==='system'?localStorage.removeItem('wcharger-theme'):localStorage.setItem('wcharger-theme',m)}catch(e){}a()}});q.addEventListener?.('change',()=>{if(m==='system')a()});a()}};a()})();</script>
 <style>
-:root{--card:#fff;--ink:#172019;--muted:#667168;--line:#dce3dc;--brand:#146c43;--brand2:#e4f4ea;--danger:#b42318;--shadow:0 18px 55px #18352218}*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#eef7f1,#f8f7f1 55%,#edf1f8);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}.shell{max-width:760px;margin:auto;padding:clamp(18px,4vw,44px)}.brand{display:flex;align-items:center;gap:12px;margin-bottom:24px}.mark{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:var(--brand);color:#fff;font-weight:800}.brand b{font-size:20px}.brand small{display:block;color:var(--muted)}.card{background:var(--card);border:1px solid #fff;border-radius:24px;padding:clamp(22px,5vw,42px);box-shadow:var(--shadow)}.progress{display:flex;gap:7px;margin-bottom:28px}.dot{height:7px;flex:1;border-radius:9px;background:#e5e9e5}.dot.on{background:var(--brand)}.step{display:none;animation:in .25s ease}.step.on{display:block}@keyframes in{from{opacity:0;transform:translateY(5px)}}h1{font-size:clamp(28px,7vw,43px);line-height:1.05;margin:0 0 12px}h2{font-size:27px;margin:0 0 9px}.lead{color:var(--muted);font-size:17px;margin:0 0 26px}.feature{display:flex;gap:13px;padding:13px 0}.icon{display:grid;place-items:center;flex:0 0 38px;height:38px;border-radius:12px;background:var(--brand2);color:var(--brand)}.feature b{display:block}.feature span,.hint{color:var(--muted);font-size:14px}label{display:block;font-weight:650;margin:18px 0 7px}input,select{width:100%;padding:14px 15px;border:1px solid var(--line);border-radius:13px;background:#fbfcfa;color:var(--ink);font:inherit;outline:0}input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px #1a7b4c1a}.choices{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.choice{padding:15px;border:1px solid var(--line);border-radius:14px;background:#fff;text-align:left;color:var(--ink);cursor:pointer}.choice.on{border-color:var(--brand);background:var(--brand2)}.choice b,.choice span{display:block}.choice span{color:var(--muted);font-size:13px}.customTime{display:none;margin-top:14px;padding:15px;border-radius:14px;background:var(--brand2)}.customTime.on{display:grid;grid-template-columns:1fr auto;align-items:end;gap:10px}.customTime label{grid-column:1/-1;margin:0}.customTime span{padding:14px 0;color:var(--muted)}.keyGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.wide{grid-column:1/-1}.networks{display:grid;gap:9px;max-height:260px;overflow:auto}.network{display:flex;align-items:center;justify-content:space-between;width:100%;padding:13px;border:1px solid var(--line);border-radius:13px;background:#fff;color:var(--ink);text-align:left;cursor:pointer}.network.on{border-color:var(--brand);background:var(--brand2)}.network small{display:block;color:var(--muted)}.sensorScan{display:grid;gap:10px}.setupSensor{padding:15px;border:1px solid var(--line);border-radius:15px;background:#fbfcfa}.setupSensorTop{display:flex;align-items:center;justify-content:space-between;gap:10px}.setupSensorTop code{display:block;color:var(--muted);font-size:11px}.setupSensorGrid{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:8px}.setupSensorGrid label{margin-top:11px}.sensorReady{padding:14px;border-radius:14px;background:var(--brand2);color:var(--brand)}.securityChoice{padding:18px;border:1px solid var(--line);border-radius:17px;background:linear-gradient(145deg,#fbfdfb,#f1f8f3)}.securityChoice .icon{font-size:20px;margin-bottom:12px}.passwordGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.summary{border:1px solid var(--line);border-radius:15px;overflow:hidden}.summary div{display:flex;justify-content:space-between;gap:20px;padding:13px 15px;border-bottom:1px solid var(--line)}.summary div:last-child{border:0}.summary span{color:var(--muted)}.actions{display:flex;justify-content:space-between;gap:12px;margin-top:28px}.btn{border:0;border-radius:13px;padding:13px 18px;font:inherit;font-weight:750;cursor:pointer}.primary{background:var(--brand);color:#fff}.ghost{background:#eef1ee;color:var(--ink)}.btn:disabled{opacity:.5;cursor:wait}.error{display:none;margin-top:15px;padding:12px;border-radius:12px;background:#fff0ee;color:var(--danger)}.done{text-align:center;padding:30px 0}.spinner{width:48px;height:48px;border:5px solid var(--brand2);border-top-color:var(--brand);border-radius:50%;margin:0 auto 20px;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(max-width:540px){.shell{padding:14px}.card{border-radius:20px;padding:22px}.choices,.keyGrid,.setupSensorGrid,.passwordGrid{grid-template-columns:1fr}.wide{grid-column:auto}.actions .btn{flex:1}}
-.modeBadge{display:inline-flex;align-items:center;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:750;background:#eef1ee;color:var(--muted)}.modeBadge.setup{background:#fff5d8;color:#946200}.modeBadge.energy{background:var(--brand2);color:var(--brand)}.modeBadge.recovery{background:#e8efff;color:#315fa8}
-.liveSvg text{font-size:11px}@media(max-width:600px){.liveSvg text{font-size:17px}}
-</style>
-<style>
-html{color-scheme:light}.shellTop{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}.shellTop .brand{margin-bottom:0}.shellTop .mark{font-size:22px}.themeControl{display:inline-flex;align-items:center;min-height:42px;border-radius:12px;color:var(--muted)}.themeControl:hover{background:#ffffffb8;color:var(--ink)}.themeControl select{width:auto;min-width:112px;padding:9px 28px 9px 10px;border-radius:12px;cursor:pointer}html[data-theme=dark]{--card:#17231b;--ink:#edf6ef;--muted:#a8b8ad;--line:#34473a;--brand:#48c986;--brand2:#193b29;--danger:#ff9b92;--shadow:0 18px 55px #0007;color-scheme:dark}html[data-theme=dark] body{background:linear-gradient(145deg,#101b14,#0d1510 55%,#121a28)}html[data-theme=dark] .card{border-color:#2b3d31}html[data-theme=dark] input,html[data-theme=dark] select,html[data-theme=dark] .choice,html[data-theme=dark] .network,html[data-theme=dark] .setupSensor{background:#101913}html[data-theme=dark] .themeControl:hover{background:#223128}html[data-theme=dark] .securityChoice{background:linear-gradient(145deg,#132019,#162a1d)}html[data-theme=dark] .ghost{background:#26342b}html[data-theme=dark] .error{background:#451d1b}@media(max-width:420px){.shellTop{align-items:flex-start;flex-direction:column}.themeControl,.themeControl select{width:100%}}
-.liveSvg text{font-size:11px}@media(max-width:600px){.liveSvg text{font-size:17px}}
-</style></head><body><main class="shell"><div class="shellTop"><div class="brand"><div class="mark">⚡</div><div><b>W-Charger</b><small>Station</small></div></div><label class="themeControl" for="setupTheme"><select id="setupTheme" class="themeMode" aria-label="Color theme"><option value="system">🖥️ System</option><option value="light">☀️ Light</option><option value="dark">🌙 Dark</option></select></label></div><section class="card"><div id="progress" class="progress"></div>
-<div class="step on"><h1>Welcome to W-Charger</h1><p class="lead">Set up your station in a few clear steps.</p><div class="feature"><div class="icon">1</div><div><b>Choose a measurement interval</b><span>Defines how often sensors send new data.</span></div></div><div class="feature"><div class="icon">2</div><div><b>Optionally link ThingSpeak</b><span>Only the account User API Key is needed here.</span></div></div><div class="feature"><div class="icon">3</div><div><b>Connect devices and Wi-Fi</b><span>Add nearby sensors and select your 2.4 GHz network.</span></div></div><div class="feature"><div class="icon">4</div><div><b>Protect private settings</b><span>An optional website password keeps API keys inside your household.</span></div></div></div>
-<div class="step"><h2>How often should sensors measure?</h2><p class="lead">A longer interval saves energy. Each sensor can be adjusted later.</p><div class="choices" id="intervals"><button class="choice" data-value="60"><b>1 minute</b><span>Direct functional testing</span></button><button class="choice" data-value="300"><b>5 minutes</b><span>Fast testing</span></button><button class="choice on" data-value="600"><b>10 minutes</b><span>Recommended starting point</span></button><button class="choice" data-value="900"><b>15 minutes</b><span>Balanced</span></button><button class="choice" data-value="1800"><b>30 minutes</b><span>Longer battery life</span></button><button class="choice" data-value="3600"><b>60 minutes</b><span>Maximum runtime</span></button><button class="choice" data-value="custom"><b>Custom</b><span>Set your own time</span></button></div><div id="customSetupTime" class="customTime"><label for="customSetupMinutes">Custom interval</label><input id="customSetupMinutes" type="number" min="1" max="1440" step="1" value="10"><span>minutes</span></div></div>
-<div class="step"><h2>Link ThingSpeak</h2><p class="lead">The optional User API Key is enough to load, create and manage your account channels after setup.</p><div class="keyGrid"><div class="wide"><label for="apiKey">ThingSpeak User API Key</label><input id="apiKey" type="text" maxlength="40" autocomplete="off" placeholder="Optional · can also be added later"></div></div><p class="hint">Channel selection, Read and Write API Keys and field mapping remain available under Settings and when editing a sensor.</p></div>
+:root{--bg:#f2f6f3;--card:#fff;--surface:#f6f9f7;--line:#d6e2da;--ink:#152a20;--muted:#506458;--brand:#12683f;--brand2:#e1f3e8;--danger:#a42a20;--dangerbg:#fff0ee;color-scheme:light}
+html[data-theme=dark]{--bg:#0e1613;--card:#17221e;--surface:#101b17;--line:#35493f;--ink:#eff8f2;--muted:#aec4b7;--brand:#81e0aa;--brand2:#213f31;--danger:#ffaca0;--dangerbg:#451d1b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+button,input,select{font:inherit}
+:focus,:focus-visible{outline:none}
+input{accent-color:var(--brand)}
+.shell{width:100%;max-width:740px;margin:auto;padding:24px 14px}
+.shellTop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.brand{display:flex;align-items:center;gap:12px}
+.mark{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:#12683f;color:#fff;font-size:22px;font-weight:800}
+.brand b{font-size:20px}.brand small{display:block;color:var(--muted)}
+.themeControl{display:inline-flex;align-items:center;min-height:44px;border-radius:11px;margin:0}
+.themeMode{width:auto;min-width:88px;min-height:44px;padding:0 6px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink);font-size:13px;cursor:pointer}
+.card{padding:clamp(18px,4vw,36px);border:1px solid var(--line);border-radius:20px;background:var(--card)}
+#phase{font-size:13px;font-weight:650;color:var(--brand)}#phase span{float:right;color:var(--muted)}
+.progress{display:flex;gap:4px;margin:8px 0 24px}
+.progress i{height:5px;flex:1;border-radius:4px;background:var(--line)}
+.progress i.on{background:var(--brand)}
+.step{display:none}.step.on{display:block}
+h1,h2{margin:0 0 10px;font-size:clamp(25px,4vw,32px);line-height:1.16;letter-spacing:-.03em}
+.lead{margin:10px 0 20px;color:var(--muted);font-size:16px;line-height:1.5}
+.feature{display:flex;align-items:center;gap:13px;margin:6px 0;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}
+.icon{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border-radius:10px;background:var(--brand2);color:var(--brand);font-weight:700}
+.feature b{display:block}.feature span,.hint,.choice span{color:var(--muted);font-size:14px}
+label{display:block;font-weight:650;margin:18px 0 7px}
+input:not([type=checkbox],[type=radio]),select{width:100%;min-height:44px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink);font-size:16px;outline:0}
+input:focus,select:focus{border-color:var(--brand)}
+.choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.choice{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:44px;padding:15px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink);text-align:left;cursor:pointer}
+.choice.on{border:2px solid var(--brand);padding:14px;background:var(--brand2)}
+.choice.on b:before{content:'✓ '}
+.choice b,.choice span{display:block}
+#intervals .choice:last-child{grid-column:1/-1}
+.customTime{display:none;margin-top:14px;padding:15px;border-radius:14px;background:var(--brand2)}
+.customTime.on{display:grid;grid-template-columns:1fr auto;align-items:end;gap:10px}
+.customTime label{grid-column:1/-1;margin:0}.customTime span{padding:14px 0;color:var(--muted)}
+.keyGrid,.passwordGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.wide{grid-column:1/-1}
+.networks{display:grid;gap:9px;max-height:260px;overflow:auto}
+.network{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;padding:12px 13px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);text-align:left;cursor:pointer}
+.network.on{border-color:var(--brand);background:var(--brand2)}
+.network small{display:block;color:var(--muted)}
+.sensorScan{display:grid;gap:10px}
+.setupSensor{padding:15px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.setupSensorTop{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.setupSensorTop code{display:block;color:var(--muted);font-size:11px}
+.setupSensorGrid{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:8px}
+.setupSensorGrid label{margin-top:11px}
+.sensorReady{padding:14px;border-radius:14px;background:var(--brand2);color:var(--brand)}
+.securityChoice{padding:18px;border:1px solid var(--line);border-radius:15px;background:var(--surface)}
+.securityChoice .icon{font-size:18px;margin-bottom:10px}
+.reveal{display:flex;align-items:center;gap:8px;font-size:14px;margin:6px 0;min-height:40px}
+.reveal input{width:18px;height:18px;margin:0}
+.summary{border:1px solid var(--line);border-radius:15px;background:var(--surface);overflow:hidden;margin-bottom:10px}
+.summary>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:13px 15px;border-bottom:1px solid var(--line)}
+.summary>div:last-child{border:0}.summary span{color:var(--muted)}.summary b{margin-left:auto;overflow-wrap:anywhere}
+.editStep{background:transparent;color:var(--brand);border:0;cursor:pointer;font-weight:600;min-height:40px;padding:0 10px}
+.actions{display:flex;justify-content:space-between;gap:12px;margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+#next{min-width:42%}
+.btn{min-height:44px;border:0;border-radius:11px;padding:12px 18px;font-weight:750;cursor:pointer}
+.btn:not(.ghost){background:var(--brand);color:var(--card)}
+.btn.ghost{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+.btn:disabled,button:disabled{opacity:.52;cursor:not-allowed}
+.btn:enabled:hover{box-shadow:inset 0 0 0 2px var(--brand)}
+.error{display:none;margin-top:15px;padding:12px;border-radius:12px;background:var(--dangerbg);color:var(--danger)}
+.done{text-align:center;padding:30px 0}
+.spinner{width:48px;height:48px;border:5px solid var(--brand2);border-top-color:var(--brand);border-radius:50%;margin:0 auto 20px;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.modeBadge{display:inline-flex;align-items:center;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:750;background:var(--card);color:var(--muted);border:1px solid var(--line)}
+.modeBadge.setup{background:#fff5d8;color:#946200;border-color:transparent}
+.modeBadge.energy{background:var(--brand2);color:var(--brand);border-color:transparent}
+.modeBadge.recovery{background:#e8efff;color:#315fa8;border-color:transparent}
+@media(prefers-reduced-motion:no-preference){@keyframes setupStep{from{opacity:.55;transform:translateY(4px)}}.step.on{animation:setupStep .16s ease-out}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-height:480px){#actions{position:static!important}}
+@media(max-width:540px){.keyGrid,.setupSensorGrid,.passwordGrid{grid-template-columns:1fr}.wide{grid-column:auto}.actions .btn{flex:1}}
+@media(max-width:520px){.shell{padding:14px 10px}.card{padding:20px}.choices{gap:7px}.choice span{font-size:12px}#actions{position:sticky;bottom:0;background:var(--card);padding:10px 0}#next{padding-inline:10px;max-width:70%}.summary>div{display:grid;grid-template-columns:1fr auto}.summary b{grid-row:2;margin:0;text-align:left}.summary button{grid-row:1/3;grid-column:2}}
+</style></head><body><main class="shell"><div class="shellTop"><div class="brand"><div class="mark">⚡</div><div><b>W-Charger</b><small>Station</small></div></div><label class="themeControl" for="setupTheme"><select id="setupTheme" class="themeMode" aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></div><section class="card"><div id="phase" role="status"></div><div id="progress" class="progress"></div>
+<div class="step on"><h1>Welcome to W-Charger</h1><p class="lead">Have your 2.4 GHz Wi-Fi password ready. Sensors and cloud access can also be added later.</p><div class="feature"><div class="icon">1</div><div><b>Choose a measurement interval</b><span>Defines how often sensors send new data.</span></div></div><div class="feature"><div class="icon">2</div><div><b>Optionally link ThingSpeak</b><span>Only the account User API Key is needed here.</span></div></div><div class="feature"><div class="icon">3</div><div><b>Connect devices and Wi-Fi</b><span>Add nearby sensors and select your 2.4 GHz network.</span></div></div><div class="feature"><div class="icon">4</div><div><b>Protect private settings</b><span>An optional website password keeps API keys inside your household.</span></div></div></div>
+<div class="step"><h2>How often should sensors measure?</h2><p class="lead">A longer interval saves energy. Each sensor can be adjusted later.</p><div class="choices" id="intervals"><button class="choice" data-value="60"><b>1 minute</b><span>Quick checks</span></button><button class="choice" data-value="300"><b>5 minutes</b><span>Frequent readings</span></button><button class="choice on" data-value="600"><b>10 minutes</b><span>Recommended</span></button><button class="choice" data-value="900"><b>15 minutes</b><span>Balanced</span></button><button class="choice" data-value="1800"><b>30 minutes</b><span>Longer battery life</span></button><button class="choice" data-value="3600"><b>60 minutes</b><span>Maximum runtime</span></button><button class="choice" data-value="custom"><b>Custom</b><span>Set your own time</span></button></div><div id="customSetupTime" class="customTime"><label for="customSetupMinutes">Custom interval</label><input id="customSetupMinutes" type="number" min="1" max="1440" step="1" value="10"><span>minutes</span></div></div>
+<div class="step"><h2>Connect ThingSpeak · optional</h2><p class="lead">Leave this blank to keep your data on the station.</p><div class="keyGrid"><div class="wide"><label for="apiKey">ThingSpeak User API Key</label><input id="apiKey" type="text" maxlength="40" autocomplete="off" placeholder="Optional · can also be added later"></div></div><p class="hint">Channel selection, Read and Write API Keys and field mapping remain available under Settings and when editing a sensor.</p></div>
 <div class="step"><h2>Nearby sensors</h2><p class="lead">Turn on your sensors. New devices check in every ten seconds for their first ten minutes and remain in this list after first detection.</p><button id="scanSensorsBtn" class="btn ghost" type="button">Search for sensors now</button><div id="setupSensors" class="sensorScan" style="margin-top:14px"><p class="hint">Automatic discovery starts when you open this step.</p></div><p class="hint">Adding is optional. Name, sensor board, cloud fields and calibration can be changed later in the dashboard.</p></div>
-<div class="step"><h2>Connect to your Wi-Fi</h2><p class="lead">Select your 2.4 GHz network and enter its password.</p><button id="scanBtn" class="btn ghost" type="button">Search Wi-Fi networks</button><div id="networks" class="networks" style="margin-top:12px"></div><label for="ssid">Wi-Fi name</label><input id="ssid" maxlength="32" placeholder="Select a network or enter its name"><label for="wifiPassword">Wi-Fi password</label><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank to keep the saved password"><p class="hint">W-Charger supports 2.4 GHz Wi-Fi only.</p></div>
-<div class="step"><h2>Protect the website</h2><p class="lead">Optional, but recommended when other people or devices share your home network.</p><div class="securityChoice"><div class="icon">🔒</div><b>Website password</b><p class="hint">This protects the dashboard, settings, local APIs and visible ThingSpeak keys. The password is stored as a device-specific hash.</p><div class="passwordGrid"><div><label for="adminPassword">Password</label><input id="adminPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Leave blank for no login"></div><div><label for="confirmAdminPassword">Confirm password</label><input id="confirmAdminPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Repeat password"></div></div></div><p class="hint">You can enable, change or remove protection later in Settings.</p></div>
-<div class="step"><h2>Everything is ready</h2><p class="lead">Review your choices. The station will save them and restart.</p><div class="summary"><div><span>Station name</span><b>W-Charger</b></div><div><span>Measurement interval</span><b id="reviewInterval"></b></div><div><span>ThingSpeak</span><b id="reviewCloud"></b></div><div><span>Home Wi-Fi</span><b id="reviewSsid"></b></div><div><span>Website access</span><b id="reviewSecurity"></b></div></div></div>
+<div class="step"><h2>Connect to your Wi-Fi</h2><p class="lead">Select your 2.4 GHz network and enter its password.</p><button id="scanBtn" class="btn ghost" type="button">Search Wi-Fi networks</button><div id="networks" class="networks" style="margin-top:12px"></div><label for="ssid">Wi-Fi name</label><input id="ssid" maxlength="32" placeholder="Select a network or enter its name"><label for="wifiPassword">Wi-Fi password</label><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank to keep the saved password"><label class="reveal"><input type="checkbox" onchange="document.getElementById(&quot;wifiPassword&quot;).type=this.checked?&quot;text&quot;:&quot;password&quot;">Show Wi-Fi password</label></div>
+<div class="step"><h2>Protect your dashboard</h2><p class="lead">Optional, but recommended when other people or devices share your home network.</p><div class="securityChoice"><div class="icon">🔒</div><b>Website password</b><p class="hint">This protects the dashboard, settings, local APIs and visible ThingSpeak keys. The password is stored as a device-specific hash.</p><div class="passwordGrid"><div><label for="adminPassword">Password</label><input id="adminPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Leave blank for no login"></div><div><label for="confirmAdminPassword">Confirm password</label><input id="confirmAdminPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Repeat password"></div></div></div><p class="hint">You can enable, change or remove protection later in Settings.</p></div>
+<div class="step"><h2>Review your settings</h2><p class="lead">Check your choices before the station restarts.</p><div class="summary"><div><span>Station name</span><b>W-Charger</b></div><div><span>Measurement interval</span><b id="reviewInterval"></b></div><div><span>ThingSpeak</span><b id="reviewCloud"></b></div><div><span>Home Wi-Fi</span><b id="reviewSsid"></b></div><div><span>Website access</span><b id="reviewSecurity"></b></div></div></div>
 <div id="error" class="error" role="alert"></div><div id="done" class="done" style="display:none"><div class="spinner"></div><h2>W-Charger is restarting</h2><p id="doneStatus" class="lead">The station will be found automatically. Keep this page open.</p><p>Join your home Wi-Fi and <a href="http://w-charger.local/">open the station dashboard</a>. If the hostname is unavailable, open the station's IP address from your router.</p><button id="retrySetup" class="btn ghost" style="display:none" type="button">Try again</button></div><div id="actions" class="actions"><button id="back" class="btn ghost">Back</button><button id="next" class="btn primary">Get started</button></div></section></main>
 <script>
 let step=0,interval=600,csrf='',sensorScanTimer=0,sensorSignature='',setupSensorsLoading=false,setupSensorRefreshRequested=false;const $=id=>document.getElementById(id),steps=[...document.querySelectorAll('.step')],progress=$('progress'),back=$('back'),next=$('next'),ssid=$('ssid'),scanBtn=$('scanBtn'),networks=$('networks'),apiKey=$('apiKey'),wifiPassword=$('wifiPassword'),adminPassword=$('adminPassword'),confirmAdminPassword=$('confirmAdminPassword'),customSetupTime=$('customSetupTime'),customSetupMinutes=$('customSetupMinutes'),error=$('error');wchargerTheme.bind();const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));async function requestJson(url,timeout=4000){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);try{const response=await fetch(url,{cache:'no-store',signal:controller.signal});if(response.status===401){location.replace('/login');throw new Error('Authentication required')}if(!response.ok)throw new Error(`HTTP ${response.status}`);return await response.json()}finally{clearTimeout(timer)}}
-function draw(){steps.forEach((s,i)=>s.classList.toggle('on',i===step));progress.innerHTML=steps.map((_,i)=>`<i class="dot ${i<=step?'on':''}"></i>`).join('');back.style.visibility=step?'visible':'hidden';next.textContent=step===steps.length-1?'Finish setup':step?'Next':'Get started';clearTimeout(sensorScanTimer);if(step===3){openEnrollment();loadSetupSensors(true)}if(step===steps.length-1)review()}
+const phases=['Welcome','Measurement','Cloud','Sensors','Home Wi-Fi','Access','Review'];
+  progress.innerHTML=steps.map(()=>'<i class="dot"></i>').join('');
+  const progressDots=[...progress.children];
+  document.querySelectorAll('.summary>div').forEach((row,i)=>{if(!i)return;const b=document.createElement('button');b.textContent='Edit';b.className='editStep';b.ariaLabel='Edit '+row.firstElementChild.textContent;b.onclick=()=>{if(!next.disabled)move([0,1,2,4,5][i]-step)};row.append(b)});
+  function draw(){$('phase').innerHTML=phases[step]+'<span>Step '+(step+1)+' of 7</span>';window.scrollTo(0,0);steps.forEach((s,i)=>s.classList.toggle('on',i===step));progressDots.forEach((d,i)=>d.classList.toggle('on',i<=step));back.style.visibility=step?'visible':'hidden';next.textContent=['Get started','Continue',apiKey.value?'Continue':'Skip cloud','Continue','Continue','Review settings','Save and restart'][step];clearTimeout(sensorScanTimer);if(step===3){openEnrollment();loadSetupSensors(true)}if(step===steps.length-1)review()}
 function move(d){if(d>0&&step===4&&!ssid.value.trim()){showError('Please select your Wi-Fi network.');return}if(d>0&&step===5&&((adminPassword.value&&adminPassword.value.length<8)||adminPassword.value!==confirmAdminPassword.value)){showError(adminPassword.value!==confirmAdminPassword.value?'The website passwords do not match.':'Use at least 8 characters for the website password.');return}if(step===steps.length-1&&d>0){finish();return}error.style.display='none';step=Math.max(0,Math.min(steps.length-1,step+d));draw()}
 document.querySelectorAll('#intervals .choice').forEach(b=>b.onclick=()=>{intervalEdited=true;document.querySelectorAll('#intervals .choice').forEach(x=>x.classList.remove('on'));b.classList.add('on');const custom=b.dataset.value==='custom';customSetupTime.classList.toggle('on',custom);interval=custom?Math.max(1,Number(customSetupMinutes.value)||1)*60:Number(b.dataset.value)});customSetupMinutes.oninput=()=>{intervalEdited=true;return interval=Math.max(1,Math.min(1440,Number(customSetupMinutes.value)||1))*60};back.onclick=()=>move(-1);next.onclick=()=>move(1);scanBtn.onclick=scanWifi;
 let intervalEdited=false,ssidEdited=false,keyEdited=false,tokenRequest=null;
 ssid.addEventListener('input',()=>ssidEdited=true);
-apiKey.addEventListener('input',()=>keyEdited=true);
+apiKey.addEventListener('input',()=>{keyEdited=true;next.textContent=apiKey.value?'Continue':'Skip cloud'});
 async function setupConfig(){
   const c=await requestJson('/api/config');
   if(!c.csrfToken)throw new Error('Station configuration unavailable. Try again.');
@@ -126,7 +227,7 @@ function renderSetupList(box,data){
 }
 async function loadSetupSensors(force=false){
   clearTimeout(sensorScanTimer);
-  if(step!==3)return;
+  if(step!==3||document.hidden)return;
   if(setupSensorsLoading){setupSensorRefreshRequested ||= force;return}
   setupSensorsLoading=true;
   const box=$('setupSensors');
@@ -140,12 +241,13 @@ async function loadSetupSensors(force=false){
     if(step===3&&!box.querySelector('.discoveryError'))box.insertAdjacentHTML('beforeend','<p class="hint discoveryError">Station status is temporarily unavailable. Discovery will retry automatically.</p>');
   }finally{
     setupSensorsLoading=false;
-    if(step===3){
+    if(step===3&&!document.hidden){
       const refresh=setupSensorRefreshRequested;setupSensorRefreshRequested=false;
       sensorScanTimer=setTimeout(()=>loadSetupSensors(refresh),1000);
     }
   }
 }
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&step===3)loadSetupSensors(true);else clearTimeout(sensorScanTimer)});
 $('setupSensors').addEventListener('change',event=>{
   const control=event.target;
   if(control.matches('.setupSensorInterval'))control.dataset.edited='1';
@@ -203,7 +305,7 @@ function review(){const minutes=interval/60;$('reviewInterval').textContent=minu
 const pause=ms=>new Promise(r=>setTimeout(r,ms));async function reconnectSetup(){const status=$('doneStatus'),retry=$('retrySetup');retry.style.display='none';status.textContent='W-Charger is restarting …';await pause(3500);const started=Date.now();while(Date.now()-started<60000){status.textContent=`Looking for station … ${Math.floor((Date.now()-started)/1000)+1} s`;const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);try{const r=await fetch('/api/status?reconnect='+Date.now(),{cache:'no-store',signal:controller.signal});if(r.status===401){status.textContent='Station is protected. Opening sign-in …';await pause(400);location.replace('/login');return}if(r.ok){const state=await r.json();if(state.wifi?.connected===false){status.textContent='Home Wi-Fi is disconnected. Check your network and password in ';const a=document.createElement('a');a.href='/dashboard';a.textContent='local station settings';status.append(a);retry.style.display='inline-flex';return}if(state.wifi?.connected!==true)throw new Error('Waiting for Wi-Fi status');status.textContent='Station is reachable again. Opening dashboard …';await pause(500);location.replace('/dashboard');return}}catch(e){}finally{clearTimeout(timer)}await pause(1200)}status.textContent='The station is not reachable yet. Check the Wi-Fi connection and try again.';retry.style.display='inline-flex'}$('retrySetup').onclick=reconnectSetup;
 let finishUncertain=false;
 function showRestart(){
-  steps.forEach(s=>s.style.display='none');progress.style.display='none';
+  steps.forEach(s=>s.style.display='none');progress.style.display='none';$('phase').hidden=true;
   $('actions').style.display='none';$('done').style.display='block';reconnectSetup();
 }
 async function verifySavedSetup(){
@@ -236,44 +338,44 @@ boot();
 )WCH";
 
 const char kDashboardPage[] PROGMEM = R"WCH(
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f7f8f5"><title>W-Charger Dashboard</title><script>(()=>{let m='system';try{m=localStorage.getItem('wcharger-theme')||'system'}catch(e){}const q=matchMedia('(prefers-color-scheme: dark)'),a=()=>{const t=m==='system'?(q.matches?'dark':'light'):m;document.documentElement.dataset.theme=t;document.documentElement.dataset.themeMode=m;document.querySelector('meta[name="theme-color"]').content=t==='dark'?'#101813':'#f7f8f5';document.querySelectorAll('.themeMode').forEach(s=>s.value=m)};window.wchargerTheme={bind(){document.querySelectorAll('.themeMode').forEach(s=>{s.value=m;s.onchange=()=>{m=s.value;try{m==='system'?localStorage.removeItem('wcharger-theme'):localStorage.setItem('wcharger-theme',m)}catch(e){}a()}});q.addEventListener?.('change',()=>{if(m==='system')a()});a()}};a()})();</script>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f2f6f3"><title>W-Charger Dashboard</title><script>(()=>{let m='system';try{m=localStorage.getItem('wcharger-theme')||'system'}catch(e){}const q=matchMedia('(prefers-color-scheme: dark)'),a=()=>{const t=m==='system'?(q.matches?'dark':'light'):m;document.documentElement.dataset.theme=t;document.documentElement.dataset.themeMode=m;document.querySelector('meta[name="theme-color"]').content=t==='dark'?'#0e1613':'#f2f6f3';document.querySelectorAll('.themeMode').forEach(s=>s.value=m)};window.wchargerTheme={bind(){document.querySelectorAll('.themeMode').forEach(s=>{s.value=m;s.onchange=()=>{m=s.value;try{m==='system'?localStorage.removeItem('wcharger-theme'):localStorage.setItem('wcharger-theme',m)}catch(e){}a()}});q.addEventListener?.('change',()=>{if(m==='system')a()});a()}};a()})();</script>
 <style>
-:root{--bg:#f4f7f4;--card:#ffffff;--surface:#f7faf7;--ink:#142118;--muted:#5c6b61;--line:#d9e3dc;--brand:#146c43;--brand2:#e3f3e9;--danger:#b42318;--warn:#946200;--warnbg:#fff5d8;--chart-bg:#ffffff;--series-blue:#186ac2;--series-orange:#c25229;--series-purple:#7256bb;--shadow:0 10px 30px #15352010;color-scheme:light}
+:root{--bg:#f2f6f3;--card:#fff;--surface:#f6f9f7;--line:#d6e2da;--ink:#152a20;--muted:#506458;--brand:#12683f;--brand2:#e1f3e8;--soft:var(--brand2);--danger:#a42a20;--bad:var(--danger);--badbg:color-mix(in srgb,var(--danger) 9%,var(--card));--warn:#946200;--warnbg:#fff5d8;--chart-bg:var(--card);--series-blue:#186ac2;--series-orange:#c25229;--series-purple:#7256bb;--shadow:none;color-scheme:light}
 html{scrollbar-gutter:stable}
-html[data-theme=dark]{--bg:#0d1510;--card:#152019;--surface:#101913;--ink:#edf6ef;--muted:#9fb1a5;--line:#2b3d31;--brand:#48c986;--brand2:#193b29;--danger:#ff9b92;--warn:#ffd479;--warnbg:#3b3119;--chart-bg:#152019;--series-blue:#80b7ff;--series-orange:#ffb087;--series-purple:#c4acff;--shadow:0 14px 36px #0007;color-scheme:dark}
+html[data-theme=dark]{--bg:#0e1613;--card:#17221e;--surface:#101b17;--line:#35493f;--ink:#eff8f2;--muted:#aec4b7;--brand:#81e0aa;--brand2:#213f31;--danger:#ffaca0;--warn:#ffd479;--warnbg:#3b3119;--chart-bg:var(--card);--series-blue:#80b7ff;--series-orange:#ffb087;--series-purple:#c4acff;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:linear-gradient(155deg,#edf6f0,#f7f8f5 52%,#eef2f8);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-html[data-theme=dark] body{background:linear-gradient(155deg,#101b14,#0d1510 55%,#121a28)}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
 button,input,select{font:inherit}
-h1{font-size:clamp(26px,4.5vw,38px);line-height:1.1;letter-spacing:-.03em;margin:0 0 6px}
+input{accent-color:var(--brand)}
+:focus,:focus-visible{outline:none}
+h1,h2{letter-spacing:-.03em}
+h1{font-size:clamp(28px,4vw,36px);line-height:1.2;margin:0 0 6px}
 h2{font-size:20px;line-height:1.2;margin:0 0 8px}
 h3{font-size:17px;line-height:1.25;margin:0}
 h4{font-size:15px;margin:0 0 4px}
-.muted{color:var(--muted)}
-.top{position:sticky;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:66px;padding:10px max(18px,calc((100vw - 1160px)/2));background:#ffffffeb;backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
-html[data-theme=dark] .top{background:#121c16eb;border-color:#26372c}
+.muted,.settingsDescription{color:var(--muted)}
+.top{position:sticky;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:66px;padding:10px max(18px,calc((100vw - 1160px)/2));background:var(--card);border-bottom:1px solid var(--line)}
 .logo{display:flex;align-items:center;gap:10px;cursor:pointer}
-.mark{display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:linear-gradient(145deg,#198955,#0f5e3a);color:#fff;font-weight:900;box-shadow:0 6px 18px #146c4330}
+.mark{display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:#12683f;color:#fff;font-weight:900}
 .logo b{font-size:17px;display:block;line-height:1.1}.logo small{display:block;color:var(--muted);font-size:12px}
 .nav{display:flex;align-items:center;gap:4px}
-.nav button,.navLink,.themeControl{display:inline-flex;align-items:center;gap:6px;height:40px;min-height:40px;margin:0;border:0;border-radius:11px;padding:0 12px;background:transparent;color:var(--muted);font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;line-height:1}
-.nav button:hover,.navLink:hover,.themeControl:hover{background:var(--brand2);color:var(--ink)}
-.nav button.on{background:var(--brand2);color:var(--brand);box-shadow:inset 0 0 0 1px #cce5d4}
-html[data-theme=dark] .nav button.on{box-shadow:inset 0 0 0 1px #2f5b42}
-.themeControl{padding:0;overflow:hidden}
-.themeControl select{display:block;width:auto;min-width:108px;height:40px;margin:0;padding:0 26px 0 10px;border:0;border-radius:11px;background:transparent;color:inherit;font-size:14px;font-weight:600;cursor:pointer}
-main{max-width:1160px;margin:auto;padding:22px 18px 64px}
+.nav :is(button,.navLink){display:inline-flex;align-items:center;gap:6px;min-height:44px;margin:0;border:0;border-radius:10px;padding:0 12px;background:transparent;color:var(--muted);font:600 14px system-ui,-apple-system,Segoe UI,sans-serif;text-decoration:none;cursor:pointer;line-height:1}
+.nav :is(button,.navLink):hover,.themeControl:hover{background:var(--brand2);color:var(--ink)}
+.nav .on{background:var(--brand2);color:var(--brand)}
+.themeControl{display:inline-flex;align-items:center;min-height:44px;margin:0;padding:0;border-radius:11px;overflow:hidden;color:var(--muted)}
+.themeMode{display:block;width:auto;min-width:88px;min-height:44px;margin:0;padding:0 6px;border:0;border-radius:11px;background:var(--surface);color:var(--ink);font-size:13px;font-weight:600;cursor:pointer}
+main{max-width:1160px;margin:auto;padding:22px 18px 60px}
 .view{display:none}.view.on{display:block}
 .eyebrow{margin-bottom:4px;color:var(--brand);font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:var(--shadow)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:17px;padding:20px}
 .badge{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:12px;font-weight:600;color:var(--muted);background:var(--card)}
 .badge i{width:8px;height:8px;border-radius:50%;background:#d49a45;flex:0 0 auto}.badge.ok i{background:#2fb46e}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:11px;padding:10px 14px;background:var(--brand);color:#fff;font-size:14px;font-weight:700;text-decoration:none;cursor:pointer;transition:opacity .15s}
-.btn.secondary{background:#e9efea;color:var(--ink)}
-html[data-theme=dark] .btn.secondary,html[data-theme=dark] .close{background:#24332a;color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border:0;border-radius:11px;padding:10px 14px;background:var(--brand);color:var(--card);font-size:14px;font-weight:700;text-decoration:none;cursor:pointer;transition:opacity .15s}
+.btn.secondary{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
 .btn.danger{background:#fff0ee;color:var(--danger)}
 html[data-theme=dark] .btn.danger{background:#401e1c;color:#ffaaa2}
-.btn:disabled{opacity:.48;cursor:not-allowed}
+.btn:disabled,button:disabled{opacity:.52;cursor:not-allowed}
+.btn:enabled:hover{box-shadow:inset 0 0 0 2px var(--brand)}
 .cloudMessage{display:flex;gap:11px;align-items:flex-start;padding:12px 15px;border-radius:13px;background:var(--brand2);color:#204c33;margin:0 0 14px;font-size:13px}
 .cloudMessage.warn{background:var(--warnbg);color:var(--warn)}
 .cloudMessage.bad{background:#fff0ee;color:var(--danger)}
@@ -285,61 +387,75 @@ html[data-theme=dark] .cloudMessage.bad{background:#3d1e1c;color:#ffaaa2}
 .overviewTop{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;margin:0 0 16px}
 .dashboardTools{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px 14px;flex:1 1 auto;min-width:0}
 .dashboardToolsLead{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
-.dashboardTools h2{margin:0;font-size:21px}
+#dashboardTitle{margin:0;font-size:24px;letter-spacing:-.04em}
 .dashboardTools .muted{font-size:12px}
 .dashboardTools .actionRow{margin:0;gap:7px}
-.dashboardTools[hidden],#sensorDetailBack[hidden],#dashboardLayout[hidden],[hidden]{display:none!important}
-#sensorDetailBack{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+[hidden]{display:none!important}
+#sensorDetailBack{display:flex;align-items:center;flex-wrap:wrap;gap:12px;min-width:0;margin-bottom:6px}
+#jump{width:auto;max-width:100%;margin:0}
 .sensorGrid{display:grid;grid-template-columns:1fr;gap:14px}
 #sensorGrid.overviewGrid{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px}
 #sensorGrid.overviewGrid[data-columns="1"]{grid-template-columns:1fr}
 #sensorGrid.overviewGrid[data-columns="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
 #sensorGrid.overviewGrid[data-columns="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 #sensorGrid.detailGrid{grid-template-columns:1fr}
-.sensor{padding:18px;transition:border-color .15s,box-shadow .15s}
-.sensorSummary{display:flex;flex-direction:column;gap:12px;padding:16px;cursor:pointer}
-.sensorSummary:hover{border-color:#9bc7aa}
-html[data-theme=dark] .sensorSummary:hover{border-color:#446b53}
+.sensor{padding:18px;transition:border-color .15s}
+.sensorSummary{display:flex;flex-direction:column;gap:16px;padding:18px;cursor:pointer}
+.sensorSummary:hover{border-color:var(--brand)}
 .comfortable .sensorSummary{padding:22px;gap:16px}
 .comfortable .sensorSummary .value{min-height:86px}
 .sensorTop{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .sensorTop code{font-size:11px;color:var(--muted)}
 .sensorName{border:0;padding:0;min-height:40px;flex:1;min-width:0;text-align:left;background:transparent;color:var(--ink);cursor:pointer;display:flex;align-items:center;gap:9px}
 .sensorNameText{min-width:0}
-.sensorName h3{margin:0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sensorName h3{margin:0;font-size:16px;overflow-wrap:anywhere;white-space:normal}
 .sensorName .muted{display:block;font-size:12px}
 .sensorOpen{min-width:36px;min-height:36px;padding:0;font-size:19px;border-radius:10px}
 .sensorActions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .fresh{width:9px;height:9px;border-radius:50%;background:#2fb46e;box-shadow:0 0 0 3px #2fb46e22;flex:0 0 auto}
 .stale{background:#d49a45;box-shadow:0 0 0 3px #d49a4522}
-.detailGrid .sensorTop{align-items:center;flex-wrap:wrap;gap:6px 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
-.detailGrid .sensorTop>div:first-child{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;min-width:0}
-.detailGrid .sensorTop h3{font-size:20px;letter-spacing:-.02em}
-.detailGrid .sensorIdentity{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+/* Detail header & layout */
+.detailGrid .sensor{padding:clamp(14px,2.4vw,28px)}
+.detailGrid .sensorTop{align-items:center;flex-wrap:wrap;gap:14px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.detailGrid .sensorTop>div:first-child{display:grid;gap:9px;min-width:0}
+.detailGrid .sensorTop h3{font-size:24px;line-height:1.2;letter-spacing:-.02em;overflow-wrap:anywhere}
+.detailGrid .sensorTop .muted{display:none}
+.detailGrid .sensorIdentity{display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-width:0}
 .detailGrid .sensorIdentity code{overflow-wrap:anywhere}
 .detailGrid .sensorIdentity small{font-size:11px;color:var(--muted)}
+.detailGrid .detailTechId,.detailGrid .detailFirmware{display:none}
 .detailSensorType{font-size:11.5px;font-weight:650;color:var(--muted)}
-.detailGrid .sensorActions{margin-left:auto;justify-content:flex-end;gap:6px}
+.detailGrid .sensorActions{margin-left:auto;justify-content:flex-end;gap:10px;flex-wrap:wrap}
 .detailGrid .sensorActions .btn{padding:6px 11px;font-size:12.5px}
-.detailMetaBar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:6px 0 2px;font-size:11.5px;color:var(--muted)}
+.detailMetaBar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:12px 0 18px;font-size:13px;color:var(--muted)}
 .modeBadge,.accuracyBadge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font:700 10px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--surface);color:var(--muted);border:1px solid var(--line)}
 .modeBadge.setup{background:var(--warnbg);color:var(--warn);border-color:transparent}
 .modeBadge.energy,.accuracyBadge{background:var(--brand2);color:var(--brand);border-color:transparent}
 .modeBadge.recovery{background:#e8efff;color:#315fa8;border-color:transparent}
 html[data-theme=dark] .modeBadge.recovery{background:#1b2c4a;color:#9cc0ff}
-/* Unified measurement tile grid across all 11 sensors */
+/* Unified measurement tiles */
 .values{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,142px),1fr));gap:9px;margin:10px 0 4px;align-items:stretch}
-.sensorSummary .values{flex:1;grid-template-columns:repeat(auto-fit,minmax(min(100%,96px),1fr));gap:7px;margin:0}
+.sensorSummary .values{flex:0;display:grid;align-content:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,94px),1fr));grid-auto-rows:minmax(104px,auto);gap:7px;margin:0}
 .sensorSummary:has(.values>.value:only-child) .values{grid-template-columns:1fr}
 .value{appearance:none;display:flex;flex-direction:column;justify-content:space-between;gap:4px;text-align:left;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:11px 12px;min-width:0;min-height:76px;cursor:pointer;transition:border-color .15s}
-.value:hover{border-color:#8dc2a0}
+.value:hover{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}
 .value.active{border-color:var(--brand);background:var(--brand2);box-shadow:inset 0 0 0 1px var(--brand)}
-.value>span,.tileHead{display:flex;align-items:center;justify-content:space-between;gap:5px;color:var(--muted);font-size:11.5px;line-height:1.25}
+.value>span{display:flex;align-items:center;justify-content:space-between;gap:5px;color:var(--muted);font-size:11.5px;line-height:1.25}
 .value b{display:block;font-size:21px;font-weight:750;line-height:1.15;font-variant-numeric:tabular-nums;margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .value b small{font-size:12px;font-weight:500;color:var(--muted)}
 .value b .batteryVoltage{display:block;font-size:12px;line-height:1.35;margin-top:2px}
-.sensorSummary .value{min-height:68px;padding:9px 10px}
-.sensorSummary .value b{font-size:19px}
+.value.batteryLow{border:1px solid var(--danger);background:var(--badbg);color:var(--danger)}
+.value.batteryLow b{color:var(--danger)}
+.tileSub.badTag{background:var(--badbg);color:var(--bad);margin-top:4px}
+.sensorSummary .value{justify-content:flex-start;gap:3px;min-height:68px;padding:9px 8px;overflow-wrap:anywhere}
+.sensorSummary .value:not(.batteryLow){border-color:transparent}
+.sensorSummary .value:hover{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}
+.sensorSummary .value>span:first-child{display:flex;align-items:start;min-height:32px;line-height:16px;color:var(--muted);font-size:12px}
+.sensorSummary .value b{font-size:clamp(16px,1.42vw,19px);letter-spacing:-.03em;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+.sensorSummary .value:has(.tileSub) b{font-size:17px}
+.sensorSummary .value small{margin-left:3px}
+.sensorSummary .value>span.tileSub{font-size:11px}
+.detailGrid .value b{white-space:normal;overflow-wrap:anywhere}
 .tileSub,.fieldBadge{display:inline-flex;align-items:center;align-self:flex-start;padding:2px 7px;border-radius:7px;background:var(--brand2);color:var(--brand);font-size:10.5px;font-weight:650;line-height:1.35;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tileSub.mutedTag,.fieldBadge.off{background:#e9efea;color:var(--muted)}
 html[data-theme=dark] .tileSub.mutedTag,html[data-theme=dark] .fieldBadge.off{background:#24332a}
@@ -352,34 +468,34 @@ html[data-theme=dark] .tileSub.mutedTag,html[data-theme=dark] .fieldBadge.off{ba
 .sensorProfileChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .sensorProfileChip{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:var(--brand2);color:var(--brand);font-size:11px;font-weight:700;line-height:1.3}
 .sensorProfileChip.mutedChip{background:var(--surface);color:var(--muted);border:1px solid var(--line)}
-.sensorSummary .fieldBadge,.sensorSummary .iaqAdvice,.sensorSummary .iaqRange,.sensorSummary .helper,.sensorSummary .pulseStatus{display:none}
+.sensorSummary .fieldBadge,.sensorSummary .iaqAdvice,.sensorSummary .helper,.sensorSummary .pulseStatus{display:none}
 .pulseStatus{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px;border-radius:11px;background:var(--brand2);color:var(--brand);font-size:12px;font-weight:600}
 .pulseStatus.warn{background:var(--warnbg);color:var(--warn)}
-.meta{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
-.sensorFoot{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:8px;padding-top:0;border-top:0}
+.meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.sensorSummary .meta{margin-top:auto;border-top:1px solid var(--line);padding-top:12px}
+@supports(grid-template-rows:subgrid){.overviewGrid .sensorSummary{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);align-items:start;gap:14px}.overviewGrid .sensorSummary .meta{width:100%;align-self:end}}
+.sensorFoot{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:8px}
 .recordingSection{min-width:0;width:100%}
 .channelTag{display:inline-flex;gap:6px;align-items:center;padding:5px 10px;border-radius:9px;background:var(--surface);border:1px solid var(--line);color:var(--muted);font-size:12px;text-decoration:none}
 .channelTag.ok{background:var(--brand2);color:var(--brand);border-color:transparent}
-/* Collapsible sections: compact, flat, no jarring bloat */
-.currentReadings,.deviceInformation{margin:8px 0 0}
-.currentReadings>summary,.deviceInformation>summary{min-height:36px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:650;color:var(--muted);list-style:none;user-select:none}
-.currentReadings>summary::-webkit-details-marker,.deviceInformation>summary::-webkit-details-marker,.chartOptions>summary::-webkit-details-marker{display:none}
-.currentReadings>summary:after,.deviceInformation>summary:after,.chartOptions>summary:after{content:'+';margin-left:auto;font-size:17px;font-weight:500;line-height:1}
-.currentReadings[open]>summary:after,.deviceInformation[open]>summary:after,.chartOptions[open]>summary:after{content:'−'}
-.deviceInformation{margin-top:12px;padding-top:8px;border-top:1px solid var(--line)}
-.deviceContent{display:grid;gap:8px;padding-top:6px}
-.chartOptions{margin:8px 0 0;border:1px solid var(--line);border-radius:12px;padding:0 12px;background:var(--surface)}
-.chartOptions>summary{min-height:38px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:650;color:var(--muted);list-style:none}
-.chartOptionsBody{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:6px 0 10px}
-/* Charts: crisp, responsive, zero-jump */
+/* Collapsible detail drawers */
+.detailGrid :is(.chartOptions,.currentReadings,.deviceInformation){margin:12px 0 0;border-radius:12px;padding:0 14px;border:1px solid var(--line);background:var(--card)}
+.detailGrid summary{min-height:46px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;font-weight:650;color:var(--ink);list-style:none;user-select:none}
+.detailGrid summary::-webkit-details-marker{display:none}
+.detailGrid :is(.currentReadings,.deviceInformation,.chartOptions)>summary:after{content:'+';margin-left:auto;font-size:17px;font-weight:500;line-height:1}
+.detailGrid :is(.currentReadings,.deviceInformation,.chartOptions)[open]>summary:after{content:'−'}
+.detailGrid .currentReadings .values{margin:6px 0 16px;gap:10px}
+.deviceContent{display:grid;gap:8px;padding:0 0 12px}
+.chartOptionsBody{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:4px 0 12px}
+/* Charts & GPU-composited grow animation */
 .chartPanel{min-width:0}
-.chartPrimary{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:8px;margin-bottom:6px}
-.chartPrimary label{margin:0;font-size:11.5px;font-weight:650;color:var(--muted)}
-.chartPrimary select{margin-top:0;padding:8px 10px}
-.chartNavigation{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:4px 0 6px}
-.chartNavigationButtons{display:flex;flex-wrap:wrap;gap:5px}
-.chartNavigation .btn{padding:6px 10px;font-size:12px;min-height:34px}
-.chartNavigation>span{font-size:11.5px;font-variant-numeric:tabular-nums}
+.chartPrimary{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;margin:0 0 12px}
+.chartPrimary label,.recordingChoose{display:grid;gap:7px;min-width:0;color:var(--muted);font-size:14px;font-weight:600;margin:0}
+.chartPrimary select,.recordingChoose select{width:100%;margin:0;max-width:100%;font-weight:500}
+.chartNavigation{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 18px}
+.chartNavigationButtons{display:flex;flex-wrap:wrap;gap:9px}
+.chartNavigation .btn{padding:6px 14px;font-size:14px;min-height:40px}
+.chartRangeLabel{font-size:13px;font-variant-numeric:tabular-nums}
 .chartStatusSlot{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0;font-size:12px;color:var(--muted)}
 .chartStatusSlot:not(:empty){min-height:22px;margin:2px 0 4px}
 .chartStatusSlot p{margin:0}
@@ -388,9 +504,10 @@ html[data-theme=dark] .tileSub.mutedTag,html[data-theme=dark] .fieldBadge.off{ba
 .chartStage{min-height:208px}
 .chartLoadingBox{display:grid;place-items:center;min-height:190px;border:1px dashed var(--line);border-radius:12px;background:var(--surface);color:var(--muted);font-size:13px}
 .livePlot,.historyPlot{min-width:0;margin:8px 0 14px}
-.plotHeading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 12px;margin-bottom:4px}
-.plotStats{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
-.plotStatPill{padding:2px 7px;border-radius:7px;background:var(--surface);border:1px solid var(--line)}
+.detailGrid .livePlot{margin-top:20px}
+.plotHeading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:4px}
+.plotStats{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.plotStatPill{border:0;background:var(--surface);padding:9px 12px;border-radius:9px;font-size:13px;font-variant-numeric:tabular-nums}
 .chartLegendGroup{display:flex;flex-wrap:wrap;gap:12px}
 .chartLegend{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:650}
 .liveSvg,.chart.historySvg{display:block;width:100%;height:auto;min-height:176px;fill:var(--muted);font:inherit;overflow:visible;touch-action:pan-y pinch-zoom}
@@ -400,85 +517,105 @@ html[data-theme=dark] .tileSub.mutedTag,html[data-theme=dark] .fieldBadge.off{ba
 .chart .minor{stroke:var(--line);stroke-width:.6;opacity:.55}
 .liveSvg .cursor,.chart .cursor{stroke:var(--ink);stroke-width:1;stroke-dasharray:3 3;opacity:.75}
 .chart .cursorDot{fill:var(--chart-bg);stroke:var(--brand);stroke-width:2.5}
+.chartPlotBody{transform-box:view-box;will-change:transform,opacity}
+.seriesTrace,.rawTrace{vector-effect:non-scaling-stroke}
 .rawTrace{opacity:.24}
 .seriesArea{pointer-events:none}
 .cursorSummary{display:none}
 .sampleDot{stroke:var(--chart-bg);stroke-width:.7;pointer-events:none}
-.chartReadout{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-height:38px;margin-top:6px;padding:6px 10px;border:1px solid var(--line);border-radius:11px;background:var(--surface);font-size:12.5px;font-variant-numeric:tabular-nums;line-height:1.35}
+.chartReadout{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-height:44px;margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--surface);font-size:12.5px;font-variant-numeric:tabular-nums;line-height:1.35}
 .chartReadoutTime{font-weight:650;color:var(--ink)}
 .chartReadoutValue{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;color:var(--ink)!important}
 .chartReadoutSwatch{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
 .chartReadoutValue b{font-size:14.5px}
 .chartCursorActions{display:inline-flex;gap:4px;margin-left:auto}
 .chartCursorActions .btn{padding:2px 9px;min-width:34px;min-height:34px;font-size:17px}
-.chartToolbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:6px 0}
+.chartToolbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin:12px 0}
 .chartFilter{display:inline-flex;align-items:center;gap:7px;margin:0;font-size:12px;color:var(--muted)}
 .chartFilter select{width:auto;min-width:150px;padding:7px 9px}
 .chartFilterNote{font-size:12px;color:var(--muted)}
 .chartEmpty{display:grid;place-items:center;min-height:176px;font-size:13px;padding:18px 12px;border:1px dashed var(--line);border-radius:12px;text-align:center}
-.historyStorageInfo{padding-top:8px;font-size:11.5px;color:var(--muted);line-height:1.45}
-.liveSvg:focus-visible,.chart.historySvg:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
-/* Recordings & live-to-archive sync panel */
-.recordingPanel{width:100%;margin-bottom:12px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
-.chartHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
-.chartHead:last-child{margin-bottom:0}
+.historyStorageInfo{padding-top:4px;font-size:11.5px;color:var(--muted);line-height:1.45}
+/* Recordings & quick feedback */
+.recordingPanel{width:100%;margin:0 0 16px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--surface);scroll-margin-top:100px}
+.chartHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0}
 .recordingPanel select{width:auto;max-width:100%;min-width:160px;padding:8px 10px;background:var(--card)}
 .recordingPanel .btn{padding:7px 11px;font-size:13px}
-.recordingPanel p{margin:4px 0 0;font-size:12px}
-.recordingNav{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
-.recordingNav label{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12px}
+.recordingPanel p{margin:10px 0;font-size:12px}
+.recordingChoose{flex:1 1 270px}
+.recordingNav,.recordFiles{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.recordFiles .danger{margin-left:auto}
+.recordingNav label{display:inline-flex;align-items:center;gap:10px;margin:0;font-size:14px}
+.recordingNav select{margin:0}
 .recordingNav span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .syncBar{height:6px;border-radius:999px;background:var(--line);overflow:hidden;margin:6px 0 2px}
 .syncBar i{display:block;height:100%;background:var(--brand);border-radius:inherit;transition:width .25s ease}
-/* Quick feedback */
-.sensorFeedback{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:8px 0 12px;background:var(--surface)}
-.feedbackGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-top:8px}
+.sensorFeedback{border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 16px;background:var(--surface)}
+.feedbackGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;margin-top:8px}
 .feedbackValue{min-width:0;padding:10px 11px;border:1px solid var(--line);border-radius:11px;background:var(--card)}
 .feedbackValue span{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 .feedbackValue b{display:block;font-size:18px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .sensorFeedback p{font-size:11.5px;margin:8px 0 0}
-/* Arrange, Pending, Settings, Modal */
+/* Arrange, Pending, Settings & Modals */
 .empty{text-align:center;padding:38px 18px}
 .pulse{width:50px;height:50px;border-radius:50%;background:var(--brand2);margin:0 auto 12px;display:grid;place-items:center;color:var(--brand);font-size:22px}
 .pendingPanel{display:none;margin-bottom:14px}.pendingPanel.on{display:block}
 .pendingList{display:grid;gap:9px}
 .pendingItem{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:13px;background:var(--surface)}
 .pendingItem code{display:block;color:var(--muted);font-size:11px}
-.dashboardLayout{margin:0 0 16px}
-.layoutRows{margin:12px 0}
-.layoutRow{display:flex;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
-.layoutName{flex:1;min-width:0;font-size:14px}
-.layoutRow button{min-width:38px;min-height:40px;padding:6px}
-.layoutVisibility{display:flex;align-items:center;justify-content:center;min-width:42px;min-height:42px;margin:0}
-.layoutVisibility input{width:18px;height:18px;accent-color:var(--brand)}
+#dashboardLayout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:14px 30px;margin:0 0 16px;padding:24px}
+#dashboardLayout>h2,#dashboardLayout>.actionRow{grid-column:1/-1;margin:0}
+#dashboardLayout>.layoutRows{grid-column:2;grid-row:2/span 4;margin:0;align-self:stretch;width:100%;min-width:0;max-height:430px;overflow:auto}
+#dashboardLayout>.row{margin:0;align-items:end}
+#dashboardLayout>.row label,#dashboardLayout>.dashboardRefreshControl{margin:0;font-size:14px}
+#dashboardLayout select{margin-top:6px}
+.layoutRows>b,.layoutRows>span{display:inline-block;font-size:14px}
+.layoutRow{display:grid;grid-template-columns:minmax(0,1fr) 42px 42px 44px;align-items:center;gap:7px;min-height:58px;padding:8px 0;border-bottom:1px solid var(--line)}
+.layoutName{flex:1;min-width:0;font-size:14px;overflow-wrap:anywhere;white-space:normal}
+.layoutRow button{width:42px;min-width:40px;min-height:42px;padding:0}
+.layoutVisibility{display:flex;align-items:center;justify-content:center;gap:5px;min-width:42px;min-height:44px;margin:0;font-size:13px}
+.layoutVisibility input{margin:0;width:19px;height:19px}
+.layoutRow:has(input:not(:checked)) .layoutName{color:var(--muted);text-decoration:line-through}
+#dashboardLayout .actionRow{border-top:1px solid var(--line);padding-top:16px;justify-content:flex-end}
+#layoutSketch{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:5px;margin-top:10px}
+#layoutSketch span{padding:9px 5px;text-align:center;border-radius:7px;color:var(--brand);background:var(--brand2);font-size:12px;overflow-wrap:anywhere}
+#layoutSketch.airy span{padding-block:16px}
+#visibleTotal{float:right;color:var(--muted);font-size:13px}
+#overview:has(#dashboardLayout:not([hidden])) :is(#dashboardTools,#sensorGrid){display:none}
 .sectionHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:22px 0 10px}
-.settingsHero{margin-bottom:16px}
-.settings{display:grid;grid-template-columns:repeat(12,1fr);gap:14px;align-items:start}
-.settingsCard{grid-column:span 6;padding:20px}
-.settingsCard.wide{grid-column:span 7}.settingsCard.narrow{grid-column:span 5}.settingsCard.full{grid-column:1/-1}
+#settings.on{display:grid;grid-template-columns:215px minmax(0,1fr);gap:14px 28px;align-items:start}
+#settings>*{grid-column:2}
+#settings .settingsHero,#settings #notice,#settings #settingsStorageMessage{grid-column:1/-1;margin:0;padding:0;background:none;border:0}
+#settings .prefsNav{grid-column:1;grid-row:span 10;display:grid;gap:4px;padding:6px;border:1px solid var(--line);background:var(--card);border-radius:16px}
+.prefsNav button{border:0;background:none;color:var(--muted);padding:12px 14px;text-align:left;cursor:pointer;font:600 14px system-ui,-apple-system,Segoe UI,sans-serif;border-radius:10px;min-height:46px}
+.prefsNav button:last-child{color:var(--danger);border-top:1px solid var(--line)}
+.prefsNav button[aria-pressed=true]{color:var(--brand);background:var(--brand2)}
+#settingsForm{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#settingsForm>*{grid-column:1;min-width:0}
+.settingsCard,.settingsDivider,.dangerCard{scroll-margin-top:100px}
+#settingsForm .settingsCard{padding:clamp(16px,3vw,30px)}
+#settingsForm .cardIcon,.dangerCard .cardIcon{display:none}
 .settingsCardHead{display:flex;align-items:flex-start;gap:11px;margin-bottom:12px}
-.settingsCardHead h2{margin-bottom:2px;font-size:18px}
-.cardIcon{display:grid;place-items:center;flex:0 0 38px;height:38px;border-radius:11px;background:var(--brand2);font-size:18px}
-.settingsDescription{color:var(--muted);font-size:12.5px}
+#settingsForm .settingsCard h2{margin-bottom:2px;font-size:23px}
+#settingsForm .settingsDescription{font-size:14px}
 .securityStatus{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:10px;background:var(--warnbg);color:var(--warn);font-size:13px;font-weight:600}
 .securityStatus.protected{background:var(--brand2);color:var(--brand)}
 .securityStatus:before{content:"●"}
-.saveBar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px}
+.saveBar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;padding:14px clamp(16px,3vw,30px)}
 .saveActions{display:flex;flex-wrap:wrap;gap:8px}
+#settingsForm .dirty{color:var(--brand)}
 .settingsDivider{display:flex;align-items:end;justify-content:space-between;gap:12px;margin:28px 0 12px;padding-top:20px;border-top:1px solid var(--line)}
-.dangerCard{border-color:#f1d5d2}
-html[data-theme=dark] .dangerCard{border-color:#5a2b27;background:#261615}
-.dangerCard .cardIcon{background:#fff0ee}
-html[data-theme=dark] .dangerCard .cardIcon{background:#401e1c}
+.dangerCard{border:1px solid var(--danger);margin:0!important}
+html[data-theme=dark] .dangerCard{background:#261615}
 .checkLine{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--ink)}
 .checkLine input{width:auto}
 .checkLine.removePassword{padding:9px 11px;border-radius:10px;background:#fff4f2;color:var(--danger)}
 html[data-theme=dark] .checkLine.removePassword{background:#3d1e1c;color:#ffaaa2}
 label{display:block;color:var(--muted);font-size:12.5px;font-weight:600;margin:11px 0 4px}
-input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);outline:0}
-input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px #146c431f}
+input:not([type=checkbox],[type=radio]),select{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font-size:16px;outline:0}
+input:focus,select:focus{border-color:var(--brand)}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.formActions,.actionRow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.actionRow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .intervalControl{display:grid;gap:7px}
 .customInterval{display:none;grid-template-columns:1fr auto;align-items:center;gap:8px}
 .customInterval.on{display:grid}
@@ -497,54 +634,135 @@ input:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px #146c431
 .notice{display:none;padding:11px 14px;border-radius:11px;margin-bottom:14px;background:var(--brand2);color:var(--brand);font-size:13px}
 .helper{padding:9px 11px;border-radius:10px;background:var(--brand2);color:#204c33;font-size:12.5px;margin-top:8px}
 html[data-theme=dark] .helper{color:#b7e5c8}
-.toast{position:fixed;right:16px;bottom:16px;z-index:20;max-width:360px;padding:12px 15px;border-radius:12px;background:#143e27;color:#fff;box-shadow:var(--shadow);transform:translateY(140px);transition:.22s}
+.toast{position:fixed;right:16px;bottom:16px;z-index:20;max-width:360px;padding:12px 15px;border-radius:12px;background:#143e27;color:#fff;pointer-events:none;overflow-wrap:anywhere;transform:translateY(calc(100% + 24px));transition:transform .18s ease-out}
 .toast.on{transform:none}.toast.bad{background:#7b241e}
 .modal{display:none;position:fixed;inset:0;z-index:15;background:#101a148c;padding:16px;overflow:auto}
-.modal.on{display:grid;place-items:center}
-.modalCard{width:min(680px,100%);background:var(--card);border:1px solid var(--line);border-radius:20px;padding:clamp(18px,4vw,28px);box-shadow:0 24px 80px #0006}
+.modal.on{display:grid;place-items:center;overscroll-behavior:contain}
+body:has(.modal.on){overflow:hidden}
+.modalCard{width:min(680px,100%);background:var(--card);border:1px solid var(--line);border-radius:17px;padding:clamp(18px,4vw,28px)}
 .modalHead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-.close{border:0;background:#e9efea;width:36px;height:36px;border-radius:10px;cursor:pointer;font-size:18px;flex:0 0 auto}
-.wizardProgress{display:flex;gap:6px;margin:16px 0}
-.wizardProgress i{height:5px;flex:1;background:var(--line);border-radius:8px}
-.wizardProgress i.on{background:var(--brand)}
+.close{border:0;background:var(--surface);color:var(--ink);min-width:44px;min-height:44px;border-radius:10px;cursor:pointer;font-size:18px;flex:0 0 auto}
+.wizardProgress{display:flex;gap:10px;margin:22px 0}
+.wizardProgress i{flex:1;font:600 13px system-ui,-apple-system,Segoe UI,sans-serif;color:var(--muted);border-top:4px solid var(--line);padding:8px 0 0}
+.wizardProgress i.on{color:var(--brand);border-color:var(--brand)}
 .wizardStep{display:none}.wizardStep.on{display:block}
+#sensorModal .wizardStep>label{margin-top:16px;margin-bottom:7px}
+#sensorModal .sensorProfileChips{gap:8px;margin-top:12px}
+#sensorModal .helper,#sensorModal .calibrationBox{margin-top:14px}
 .fieldGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .fieldRow{padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}
 .fieldRow label{margin:0 0 5px;color:var(--ink)}
 .quickChannel{display:none;margin-top:10px;padding:12px;border-radius:12px;background:var(--surface);border:1px solid var(--line)}
 .quickChannel.on{display:block}
-.wizardNav{display:flex;justify-content:space-between;gap:8px;margin-top:20px}
+.wizardNav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
+#sensorModal .maintenance{margin-right:auto;min-width:0}
+#sensorModal .maintenance summary{cursor:pointer;color:var(--danger);min-height:44px;padding-block:12px;font-size:14px}
+#sensorModal .maintenance[open]{width:100%}
+#sensorModal .maintenance button{margin:0 8px 8px 0}
 .calibrationBox{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
 .calibrationBox summary{cursor:pointer;font-weight:650;font-size:13.5px}
-.calSection{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-.restartOverlay{display:none;position:fixed;inset:0;z-index:50;background:#f7f8f5ee;backdrop-filter:blur(12px);place-items:center;padding:20px}
-html[data-theme=dark] .restartOverlay{background:#0d1510ee}
+.calSection{margin-top:12px;padding:14px 0 10px;border-top:1px solid var(--line)}
+.restartOverlay{display:none;position:fixed;inset:0;z-index:50;background:#f2f6f3ee;place-items:center;padding:20px}
+html[data-theme=dark] .restartOverlay{background:#0e1613ee}
 .restartOverlay.on{display:grid}
-.restartBox{width:min(440px,100%);text-align:center;background:var(--card);border:1px solid var(--line);padding:28px;border-radius:20px;box-shadow:var(--shadow)}
+.restartBox{width:min(440px,100%);text-align:center;background:var(--card);border:1px solid var(--line);padding:28px;border-radius:20px}
 .restartSpinner{width:46px;height:46px;margin:0 auto 16px;border:4px solid var(--brand2);border-top-color:var(--brand);border-radius:50%;animation:turn 1s linear infinite}
 @keyframes turn{to{transform:rotate(360deg)}}
-@media(max-width:900px){.channelGrid,.remoteGrid{grid-template-columns:1fr}.settingsCard.wide,.settingsCard.narrow,.settingsCard{grid-column:span 6}.saveBar{grid-column:1/-1}}
-@media(max-width:760px){.top{padding:8px 12px;min-height:58px}main{padding:16px 12px 56px}.nav button span,.navLink span{display:none}.nav button,.navLink{padding:0 9px}.themeControl select{width:56px;min-width:56px;padding:0 16px 0 8px}.settings{grid-template-columns:1fr}.settingsCard.wide,.settingsCard.narrow,.settingsCard,.settingsCard.full,.saveBar{grid-column:auto}.saveBar{align-items:stretch;flex-direction:column}.saveActions .btn{flex:1}.row,.fieldGrid,.fieldNames{grid-template-columns:1fr}#sensorGrid.overviewGrid[data-columns="3"]{grid-template-columns:repeat(2,minmax(0,1fr))}.detailGrid .sensor{padding:14px}.detailGrid .sensorTop h3{font-size:19px}.chartPrimary{gap:8px}.chartNavigation .btn{padding:7px 9px;font-size:12px}}
-@media(max-width:560px){#sensorGrid.overviewGrid,#sensorGrid.overviewGrid[data-columns="2"],#sensorGrid.overviewGrid[data-columns="3"]{grid-template-columns:1fr}.dashboardTools{flex-direction:column;align-items:stretch}.dashboardTools .actionRow{justify-content:flex-start}.overviewTop{margin:0 0 10px;gap:6px 8px}.overviewTop .badge{padding:4px 9px;font-size:11px}.sensorSummary .values{grid-template-columns:repeat(auto-fit,minmax(min(100%,94px),1fr))}.detailGrid .sensor{padding:12px}.detailGrid .sensorTop{padding-bottom:6px;gap:6px}.detailGrid .sensorTop h3{font-size:18px}.detailTechId,.detailFirmware,.detailRssi,.plotPtsCount,.chartRangeLabel{display:none}.detailGrid .values{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.detailGrid .value{min-height:66px;padding:9px 10px}.detailGrid .value b{font-size:18px}.chartPrimary select{padding:8px;font-size:15px}.chartNavigation{margin:2px 0 4px}.chartReadout{min-height:44px;font-size:12px;gap:4px 8px;padding:6px 9px}.chartReadoutTime{flex-basis:100%}.feedbackGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.feedbackValue b{font-size:16px}.pendingItem{align-items:flex-start;flex-direction:column}.pendingItem .btn{width:100%}.wizardNav .btn{flex:1}.recordingPanel select{width:100%}}
+@media(prefers-reduced-motion:no-preference){
+  @keyframes showPanel{from{opacity:.55}}
+  .wizardStep.on,#dashboardLayout:not([hidden]),.pendingPanel.on,#settings.on .settingsCard:not([hidden]),#settings.on .dangerCard:not([hidden]){animation:showPanel .15s ease-out}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-height:480px){.top{position:relative}#dashboardLayout .actionRow{position:static}}
+@media(max-width:900px){.channelGrid,.remoteGrid{grid-template-columns:1fr}}
+@media(max-width:800px){
+  #settings.on,#dashboardLayout{display:flex;flex-direction:column;align-items:stretch}
+  #settings .prefsNav{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px}
+  .prefsNav button{padding:8px;font-size:13px}
+  #dashboardLayout{padding:14px}
+  #dashboardLayout .actionRow{position:sticky;bottom:0;background:var(--card);padding:10px 0}
+  #dashboardLayout .layoutRows{max-height:none}
+  #dashboardLayout .layoutRow{gap:4px}
+  #dashboardLayout .layoutVisibility{font-size:0}
+  #settingsForm .saveActions button{flex:auto}
+}
+@media(max-width:760px){
+  .top{position:relative;display:block;padding:10px 12px 6px}
+  .top .logo{width:fit-content;min-height:44px}
+  .top .logo small{display:none}
+  .top .nav{display:flex;width:100%;margin-top:7px;gap:2px;justify-content:space-between}
+  .top .themeControl{position:absolute;top:10px;right:12px;min-width:88px;height:44px}
+  .nav .themeMode{width:100%}
+  .top .nav :is(button,.navLink){width:auto;min-width:0;font-size:13px;padding:0 6px;flex:auto;justify-content:center}
+  main{padding:16px 12px 60px}
+  .saveBar{align-items:stretch;flex-direction:column}
+  .row,.fieldGrid,.fieldNames{grid-template-columns:1fr}
+  #sensorGrid.overviewGrid[data-columns="3"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .detailGrid .sensor{padding:14px}
+  .detailGrid .sensorTop h3{font-size:19px}
+}
+@media(max-width:600px){
+  .detailGrid .chartPrimary{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .detailGrid .chartPrimary select,.detailGrid .recordingChoose select,#sensorModal .wizardStep select{padding-inline:5px;font-size:14px}
+  .detailGrid .chartNavigationButtons,.detailGrid .sensorActions{width:100%;display:flex}
+  .detailGrid .chartNavigationButtons button,.detailGrid .sensorActions .btn{flex:auto}
+  .detailGrid .plotStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  .detailGrid .plotStatPill{font-size:12px;padding:8px 4px;white-space:normal;text-align:center;overflow-wrap:anywhere}
+  .detailGrid .plotPtsCount{grid-column:1/-1}
+  .detailGrid .recordingNav label{width:100%}
+  .detailGrid .recordingNav button{flex:1;min-width:0;white-space:normal;padding-inline:5px}
+  .detailGrid .recordFiles button{flex:auto}
+  .detailGrid .recordFiles .danger{margin-left:0}
+  .detailGrid .recordingPanel,.detailGrid .sensorFeedback{padding:12px}
+  #sensorModal .wizardNav .btn{padding-inline:10px}
+  #sensorModal .maintenance{width:100%}
+  #sensorModal .wizardProgress i{font-size:12px}
+  #sensorModal .modalCard{max-width:100%;padding:16px}
+  #sensorModal select{max-width:100%}
+}
+@media(max-width:560px){
+  #sensorGrid.overviewGrid,#sensorGrid.overviewGrid[data-columns="2"],#sensorGrid.overviewGrid[data-columns="3"]{grid-template-columns:1fr}
+  .dashboardTools{flex-direction:column;align-items:stretch}
+  .dashboardTools .actionRow{justify-content:flex-start}
+  .overviewTop{margin:0 0 10px;gap:6px 8px}
+  .overviewTop .badge{padding:4px 9px;font-size:11px}
+  .detailGrid .sensor{padding:12px}
+  .detailGrid .sensorTop{padding-bottom:8px;gap:8px}
+  .detailGrid .sensorTop h3{font-size:18px}
+  .detailRssi,.plotPtsCount,.chartRangeLabel{display:none}
+  .detailGrid .values{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .detailGrid .value{min-height:66px;padding:9px 10px}
+  .detailGrid .value b{font-size:18px}
+  .chartReadout{min-height:44px;font-size:12px;gap:4px 8px;padding:6px 9px}
+  .chartReadoutTime{flex-basis:100%}
+  .feedbackGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .feedbackValue b{font-size:16px}
+  .pendingItem{align-items:flex-start;flex-direction:column}
+  .pendingItem .btn,.recordingPanel select{width:100%}
+  .wizardNav .btn{flex:1}
+}
+@media(max-width:480px){.sensorSummary .values{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){#dashboardLayout .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#dashboardLayout select{padding-inline:5px}}
+@media(max-width:390px){.sensorSummary .values{gap:6px}.detailGrid .values{gap:6px}.toast{left:12px;right:12px;max-width:none}}
 @media(pointer:coarse){.sensorOpen,.dashboardTools .btn,.chartNavigation .btn,.chartCursorActions .btn{min-height:44px}.chartCursorActions .btn{min-width:44px}.sensorSummary .value{min-height:76px}}
-</style></head><body><header class="top"><div class="logo" id="homeLogo" role="button" tabindex="0" aria-label="Open overview"><div class="mark">⚡</div><div><b>W-Charger</b><small>Station</small></div></div><nav class="nav" aria-label="Main navigation"><button class="on" data-view="overview" aria-label="Overview">🏠 <span>Overview</span></button><button data-view="settings" aria-label="Settings">⚙️ <span>Settings</span></button><button id="logoutLink" class="navLink" type="button" style="display:none" aria-label="Sign out" onclick="signOut()">↪ <span>Sign out</span></button><label class="themeControl" for="dashboardTheme"><select id="dashboardTheme" class="themeMode" aria-label="Color theme"><option value="system">🖥️ System</option><option value="light">☀️ Light</option><option value="dark">🌙 Dark</option></select></label></nav></header><main>
+</style></head><body><header class="top"><div class="logo" id="homeLogo" role="button" tabindex="0" aria-label="Open overview"><div class="mark">⚡</div><div><b>W-Charger</b><small>Station</small></div></div><nav class="nav" aria-label="Main navigation"><button class="on" data-view="overview" aria-label="Overview"><span>Overview</span></button><button data-view="settings" aria-label="Settings"><span>Settings</span></button><button id="logoutLink" class="navLink" type="button" style="display:none" aria-label="Sign out" onclick="signOut()"><span>Sign out</span></button><label class="themeControl" for="dashboardTheme"><select id="dashboardTheme" class="themeMode" aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></nav></header><main>
 <section id="overview" class="view on"><span id="sensorCount" hidden>0</span><span id="onlineCount" hidden>0</span><span id="pendingCount" hidden>0</span><span id="cloudState" hidden>–</span><div id="storageMessage" class="cloudMessage bad" role="status" style="display:none"></div><div id="securityBanner" style="display:none"></div><div id="cloudMessage" style="display:none"></div><div id="pendingPanel" class="card pendingPanel"><div class="sectionHead" style="margin:0 0 10px"><div><h2>Add sensor</h2><div class="muted">Detected nearby devices ready to configure.</div></div><button class="btn secondary" id="closePending">Close</button></div><div id="pendingList" class="pendingList"></div></div><div class="overviewTop"><div id="dashboardTools" class="dashboardTools"><div class="dashboardToolsLead"><h2 id="dashboardTitle">Your sensors</h2><span id="visibleSensorCount" class="muted"></span></div><div class="actionRow"><button class="btn secondary" onclick="openDashboardLayout()">Arrange</button><button id="toggleHiddenBtn" class="btn secondary" hidden onclick="showHiddenSensors=!showHiddenSensors;renderSensors(statusData.sensors.filter(n=>n.provisioned))">Show hidden</button><button class="btn" id="addSensorButton">+ Find sensors</button></div></div><div id="sensorDetailBack" hidden><button class="btn secondary" onclick="closeSensorDetail()">← All sensors</button></div><div id="connection" class="badge"><i></i><span>Checking connection</span></div></div><section id="dashboardLayout" class="card dashboardLayout" hidden></section><div id="sensorGrid" class="sensorGrid"></div></section>
 <section id="settings" class="view">
-<div class="settingsHero"><div class="eyebrow">Station control</div><h1>Settings</h1><div class="muted">Network, access, measurement defaults and optional ThingSpeak cloud.</div></div><div id="notice" class="notice"></div>
-<div id="settingsStorageMessage" class="cloudMessage bad" role="status" style="display:none;margin-bottom:14px"></div><form id="settingsForm" class="settings" data-api="/api/station"><div class="card settingsCard wide"><div class="settingsCardHead"><div class="cardIcon">📶</div><div><h2>Home Wi-Fi</h2><div class="settingsDescription">Network used for the dashboard and optional cloud uploads.</div></div></div><div id="currentWifi" class="helper">Loading connection status …</div><button type="button" id="wifiScanButton" class="btn secondary" style="margin-top:10px">Search networks</button><label for="settingsSsid">Wi-Fi network</label><select id="settingsSsid" name="ssid"></select><label for="settingsWifiPassword">New Wi-Fi password</label><input id="settingsWifiPassword" name="wifiPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="Blank keeps current password"></div><div class="card settingsCard narrow"><div class="settingsCardHead"><div class="cardIcon">⏱️</div><div><h2>Measurement</h2><div class="settingsDescription">Defaults for newly added sensors.</div></div></div><label>Default interval</label><div id="defaultInterval" class="intervalControl"></div><label for="fallbackChannel">Fallback radio channel</label><input id="fallbackChannel" name="fallbackChannel" type="number" min="1" max="13"><div class="settingsDescription" style="margin-top:6px">Match your 2.4 GHz home Wi-Fi channel if offline recovery is needed.</div></div><div class="card settingsCard wide"><div class="settingsCardHead"><div class="cardIcon">🔒</div><div><h2>Website access</h2><div class="settingsDescription">Protect settings, APIs and saved cloud keys on your network.</div></div></div><div id="passwordState" class="securityStatus">Loading protection status …</div><div class="row"><div><label for="newAdminPassword">New website password</label><input id="newAdminPassword" name="newAdminPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Blank keeps current setting"></div><div><label for="confirmAdminPasswordSettings">Confirm password</label><input id="confirmAdminPasswordSettings" name="confirmAdminPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Repeat password"></div></div><label class="checkLine removePassword"><input id="removeAdminPassword" name="removeAdminPassword" type="checkbox"> Remove website password protection</label><div class="settingsDescription" style="margin-top:8px">Minimum 8 characters. Changing protection signs this browser out.</div></div><div class="card settingsCard narrow"><div class="settingsCardHead"><div class="cardIcon">📡</div><div><h2>Recovery Wi-Fi</h2><div class="settingsDescription">Automatic fallback access point during Wi-Fi outages.</div></div></div><div style="margin-bottom:4px"><b id="apName">W-Charger</b></div><div id="apState" class="helper">Loading status …</div><label for="apPassword">Setup Wi-Fi password</label><input id="apPassword" name="apPassword" type="password" minlength="8" maxlength="63" autocomplete="new-password"></div><div class="card settingsCard full"><div class="settingsCardHead"><div class="cardIcon">☁️</div><div><h2>ThingSpeak account (optional)</h2><div class="settingsDescription">Only needed if you manage ThingSpeak channels from this station.</div></div></div><label for="userApiKey">User API Key</label><input id="userApiKey" name="userApiKey" class="keyText" type="text" maxlength="40" autocomplete="off" placeholder="Optional · leave blank for local-only use"></div><div class="card saveBar full"><div><b>Apply station settings</b><div class="settingsDescription">Restarts automatically only when Wi-Fi or radio settings change.</div></div><div class="saveActions"><button class="btn" type="submit">Save settings</button><button class="btn secondary" type="submit" data-restart="1">Save and restart</button></div></div></form>
+<div class="settingsHero"><h1>Settings</h1></div><div id="notice" class="notice"></div>
+<div id="settingsStorageMessage" class="cloudMessage bad" role="status" style="display:none;margin-bottom:14px"></div><form id="settingsForm" class="settings" data-api="/api/station"><div class="card settingsCard wide"><div class="settingsCardHead"><div class="cardIcon">📶</div><div><h2>Home Wi-Fi</h2><div class="settingsDescription">Network used for the dashboard and optional cloud uploads.</div></div></div><div id="currentWifi" class="helper">Loading connection status …</div><button type="button" id="wifiScanButton" class="btn secondary" style="margin-top:10px">Search networks</button><label for="settingsSsid">Wi-Fi network</label><select id="settingsSsid" name="ssid"></select><label for="settingsWifiPassword">New Wi-Fi password</label><input id="settingsWifiPassword" name="wifiPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="Blank keeps current password"></div><div class="card settingsCard narrow"><div class="settingsCardHead"><div class="cardIcon">⏱️</div><div><h2>Measurement</h2><div class="settingsDescription">Defaults for newly added sensors.</div></div></div><label>Default interval</label><div id="defaultInterval" class="intervalControl"></div><label for="fallbackChannel">Fallback radio channel</label><input id="fallbackChannel" name="fallbackChannel" type="number" min="1" max="13"><div class="settingsDescription" style="margin-top:6px">Match your 2.4 GHz home Wi-Fi channel if offline recovery is needed.</div></div><div class="card settingsCard wide"><div class="settingsCardHead"><div class="cardIcon">🔒</div><div><h2>Website access</h2><div class="settingsDescription">Protect settings, APIs and saved cloud keys on your network.</div></div></div><div id="passwordState" class="securityStatus">Loading protection status …</div><div class="row"><div><label for="newAdminPassword">New website password</label><input id="newAdminPassword" name="newAdminPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Blank keeps current setting"></div><div><label for="confirmAdminPasswordSettings">Confirm password</label><input id="confirmAdminPasswordSettings" name="confirmAdminPassword" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Repeat password"></div></div><label class="checkLine removePassword"><input id="removeAdminPassword" name="removeAdminPassword" type="checkbox"> Remove website password protection</label><div class="settingsDescription" style="margin-top:8px">Minimum 8 characters. Changing protection signs this browser out.</div></div><div class="card settingsCard narrow"><div class="settingsCardHead"><div class="cardIcon">📡</div><div><h2>Recovery Wi-Fi</h2><div class="settingsDescription">Automatic fallback access point during Wi-Fi outages.</div></div></div><div style="margin-bottom:4px"><b id="apName">W-Charger</b></div><div id="apState" class="helper">Loading status …</div><label for="apPassword">Setup Wi-Fi password</label><input id="apPassword" name="apPassword" type="password" minlength="8" maxlength="63" autocomplete="new-password"></div><div class="card settingsCard full"><div class="settingsCardHead"><div class="cardIcon">☁️</div><div><h2>ThingSpeak account (optional)</h2><div class="settingsDescription">Only needed if you manage ThingSpeak channels from this station.</div></div></div><label for="userApiKey">User API Key</label><input id="userApiKey" name="userApiKey" class="keyText" type="text" maxlength="40" autocomplete="off" placeholder="Optional · leave blank for local-only use"></div><div class="card saveBar full"><div><b>Station settings</b><div class="settingsDescription">Saving applies changes across all sections. Wi-Fi or radio changes restart the station.</div></div><div class="saveActions"><button class="btn" type="submit">Save settings</button><button class="btn secondary" type="submit" data-restart="1">Save and restart</button></div></div></form>
 <div class="settingsDivider"><div><div class="eyebrow">Optional cloud</div><h2>ThingSpeak channels</h2><div class="muted">Load or create channels from your ThingSpeak account.</div></div><button id="loadCloudChannels" class="btn secondary" type="button">↻ Load channels</button></div>
 <div id="cloudAccountMessage" class="helper">Save your User API Key first, then load channels.</div><div id="remoteChannelGrid" class="remoteGrid" style="margin-top:12px"></div>
 <details class="card" style="margin-top:12px"><summary class="channelTitle"><div><h3>Create new cloud channel</h3><div class="muted" style="font-size:12px">Name, description and up to eight fields.</div></div><span class="fieldBadge">+</span></summary><form id="cloudCreateForm" class="remoteForm"><label>Name</label><input name="name" maxlength="80" required placeholder="e.g. Home climate"><label>Description</label><input name="description" maxlength="255" placeholder="Optional"><div class="fieldNames"><div><label>Field 1</label><input name="field1" maxlength="80" placeholder="Temperature"></div><div><label>Field 2</label><input name="field2" maxlength="80" placeholder="Humidity"></div><div><label>Field 3</label><input name="field3" maxlength="80"></div><div><label>Field 4</label><input name="field4" maxlength="80"></div><div><label>Field 5</label><input name="field5" maxlength="80"></div><div><label>Field 6</label><input name="field6" maxlength="80"></div><div><label>Field 7</label><input name="field7" maxlength="80"></div><div><label>Field 8</label><input name="field8" maxlength="80"></div></div><div class="row"><div><label>Tags</label><input name="tags" maxlength="160" placeholder="home, climate"></div><div><label>External URL</label><input name="url" maxlength="200" placeholder="https://..."></div></div><div class="fieldNames"><div><label>Latitude</label><input name="latitude" type="number" min="-90" max="90" step="any" placeholder="Optional"></div><div><label>Longitude</label><input name="longitude" type="number" min="-180" max="180" step="any" placeholder="Optional"></div><div><label>Elevation (m)</label><input name="elevation" type="number" min="-10000" max="100000" step="any" placeholder="Optional"></div></div><label>Metadata</label><input name="metadata" maxlength="512" placeholder="Optional"><label class="checkLine"><input name="publicFlag" type="checkbox"> Show channel publicly</label><button class="btn" style="margin-top:12px" type="submit">Create channel</button></form></details>
 <div class="sectionHead"><div><h2>Local channel profiles</h2><div class="muted" style="font-size:12px">Up to six reusable channel assignments.</div></div></div><div id="channelGrid" class="channelGrid"></div>
 <div class="card dangerCard" style="margin-top:16px"><div class="settingsCardHead"><div class="cardIcon">⚠️</div><div><h2>Factory reset</h2><div class="settingsDescription">Clears local Wi-Fi, password, sensors and stored history. ThingSpeak channels are untouched.</div></div></div><form data-api="/api/factory-reset"><label>Enter RESET to confirm</label><input name="confirm" autocomplete="off"><button class="btn danger" style="margin-top:12px" type="submit">Reset W-Charger</button></form></div></section>
 </main>
-<div id="sensorModal" class="modal"><div class="modalCard"><div class="modalHead"><div><h2 id="wizardTitle">Configure sensor</h2><div id="wizardSubtitle" class="muted" style="font-size:12px"></div></div><button type="button" class="close" id="closeWizard" aria-label="Close">×</button></div><div id="wizardProgress" class="wizardProgress"></div><form id="sensorWizardForm"><input id="wizardMac" name="mac" type="hidden"><input name="channelId" type="hidden" value="0"><input name="writeKey" type="hidden" value="">
+<div id="sensorModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="wizardTitle"><div class="modalCard"><div class="modalHead"><div><h2 id="wizardTitle">Configure sensor</h2><div id="wizardSubtitle" class="muted" style="font-size:12px"></div></div><button type="button" class="close" id="closeWizard" aria-label="Close">×</button></div><div id="wizardProgress" class="wizardProgress"></div><form id="sensorWizardForm"><input id="wizardMac" name="mac" type="hidden"><input name="channelId" type="hidden" value="0"><input name="writeKey" type="hidden" value="">
 <div class="wizardStep"><label for="wizardName">Name</label><input id="wizardName" name="name" maxlength="24"><label for="wizardSensorType">Sensor board</label><select id="wizardSensorType" name="sensorType"><option value="1">BME280 · temperature, humidity, pressure</option><option value="2">BME680 · climate + IAQ</option><option value="6">BMP280 · temperature, pressure</option><option value="7">BME688 · climate + IAQ (BSEC2)</option><option value="8">CCS811 · eCO₂ and TVOC</option><option value="9">TOF400C-VL53L1X · laser distance (up to 4 m)</option><option value="10">AS7341 · 10-channel optical spectrum</option><option value="3">LSM6DSOX · acceleration &amp; angular rate</option><option value="4">TMP117 · precision temperature</option><option value="5">MAX30102 · heart rate &amp; optical</option><option value="0">Auto detect</option><option value="255">Battery only (no I²C sensor)</option></select><div id="sensorProfileChips" class="sensorProfileChips"></div><div id="sensorTypeHint" class="helper"></div><div id="wizardIntervalGroup"><label id="wizardIntervalLabel">Measurement interval</label><div id="wizardInterval" class="intervalControl"></div></div><details class="calibrationBox"><summary id="wizardCalibrationSummary">Calibration &amp; correction</summary><div id="wizardTempOffsetGroup" class="calSection"><label for="wizardTemperatureOffset">BME680/BME688 temperature offset (°C)</label><input id="wizardTemperatureOffset" name="temperatureOffsetC" type="number" min="-10" max="10" step="0.1" value="0.466"></div><div id="iaqCalibrationGuide" class="calSection"><b id="iaqCalibrationTitle">IAQ learning state (BSEC ULP · 5 min)</b><div id="iaqCalibrationState" class="helper"></div><button id="resetIaqCalibration" class="btn secondary" type="button" style="margin-top:8px">Restart IAQ learning state</button></div><div id="wizardMotionCalGroup" class="calSection" style="display:none"><b>Motion resting reference</b><div id="wizardMotionCalState" class="helper"></div><div class="actionRow" style="margin-top:8px"><button id="wizardZeroMotion" class="btn secondary" type="button">Zero axes here</button><button id="wizardClearMotion" class="btn secondary" type="button">Clear reference</button></div></div><div class="calSection"><b>Battery voltage calibration</b><div id="batteryCalibrationState" class="helper"></div><label for="batteryReferenceVoltage">Multimeter reference voltage (V)</label><input id="batteryReferenceVoltage" name="batteryReferenceVoltage" type="number" min="2" max="5" step="0.001" placeholder="e.g. 3.842"><label class="checkLine"><input id="resetBatteryCalibration" name="resetBatteryCalibration" type="checkbox"> Reset calibration to default</label></div></details></div>
 <div class="wizardStep"><h3>Cloud upload (optional)</h3><label class="checkLine"><input id="wizardUpload" name="uploadEnabled" type="checkbox"> Upload measurements to ThingSpeak</label><label for="wizardProfile">ThingSpeak channel</label><select id="wizardProfile" name="profileSlot"></select><div id="profileHint" class="helper"></div><button type="button" id="showQuickChannel" class="btn secondary" style="margin-top:10px">+ Add another channel</button><div id="quickChannel" class="quickChannel"><div class="row"><div><label>Channel name</label><input id="quickName" maxlength="24"></div><div><label>Channel ID</label><input id="quickId" type="number" min="1"></div></div><div class="row"><div><label>Read API Key</label><input id="quickRead" type="text" maxlength="32"></div><div><label>Write API Key</label><input id="quickWrite" type="text" maxlength="32"></div></div><div class="actionRow"><button type="button" id="saveQuickChannel" class="btn">Save existing channel</button><button type="button" id="autoCreateChannel" class="btn secondary">Create channel automatically</button></div></div></div>
-<div class="wizardStep"><h3>ThingSpeak field mapping</h3><p class="muted" style="font-size:12.5px;margin:4px 0 10px">Only fields supported by this sensor are shown.</p><div class="fieldGrid"><div class="fieldRow" data-ts-field="temperature"><label>Temperature</label><select id="wizardTemperature" name="temperatureField"></select></div><div class="fieldRow" data-ts-field="humidity"><label>Humidity</label><select id="wizardHumidity" name="humidityField"></select></div><div class="fieldRow" data-ts-field="pressure"><label>Pressure</label><select id="wizardPressure" name="pressureField"></select></div><div class="fieldRow" data-ts-field="iaq"><label>IAQ</label><select id="wizardIaq" name="iaqField"></select></div><div class="fieldRow" data-ts-field="gas"><label>Gas resistance</label><select id="wizardGasResistance" name="gasResistanceField"></select></div><div class="fieldRow" data-ts-field="battery"><label>Battery</label><select id="wizardBattery" name="batteryField"></select></div></div></div><div class="wizardNav"><button id="deleteSensor" type="button" class="btn danger">Delete sensor</button><button id="resetSensor" type="button" class="btn danger">Reset sensor</button><button id="wizardBack" type="button" class="btn secondary">Back</button><button id="wizardNext" type="button" class="btn">Next</button></div></form></div></div><div id="toast" class="toast"></div>
+<div class="wizardStep"><h3>ThingSpeak field mapping</h3><p class="muted" style="font-size:12.5px;margin:4px 0 10px">Only fields supported by this sensor are shown.</p><div class="fieldGrid"><div class="fieldRow" data-ts-field="temperature"><label>Temperature</label><select id="wizardTemperature" name="temperatureField"></select></div><div class="fieldRow" data-ts-field="humidity"><label>Humidity</label><select id="wizardHumidity" name="humidityField"></select></div><div class="fieldRow" data-ts-field="pressure"><label>Pressure</label><select id="wizardPressure" name="pressureField"></select></div><div class="fieldRow" data-ts-field="iaq"><label>IAQ</label><select id="wizardIaq" name="iaqField"></select></div><div class="fieldRow" data-ts-field="gas"><label>Gas resistance</label><select id="wizardGasResistance" name="gasResistanceField"></select></div><div class="fieldRow" data-ts-field="battery"><label>Battery</label><select id="wizardBattery" name="batteryField"></select></div></div></div><div class="wizardNav"><details class="maintenance" id="maintenance"><summary>Reset or delete</summary><button id="deleteSensor" type="button" class="btn danger">Delete sensor</button><button id="resetSensor" type="button" class="btn danger">Reset sensor</button></details><button id="wizardBack" type="button" class="btn secondary">Back</button><button id="wizardNext" type="button" class="btn">Next</button></div></form></div></div><div id="toast" class="toast" role="status"></div>
 <script>
 let csrf='',config={},statusData={sensors:[],cloud:{}},remoteChannels=[],wizardStep=0,currentSensor=null,wizardGeneration=0,sensorSaveActive=false,chartMetrics={},chartWindows={},stationHistory={},historyRevisions={},historyBuckets={},statusRequestActive=false,statusRequestStartedAt=0,statusFailureCount=0,sensorRenderSignature='';const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),intervalPresets=[1,2,5,10,30,60,300,600,900,1800,3600];async function requestJson(url,timeout=8000){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);try{const response=await fetch(url,{cache:'no-store',signal:controller.signal});if(response.status===401){location.replace('/login');throw new Error('Authentication required')}if(!response.ok)throw new Error(`HTTP ${response.status}`);return await response.json()}finally{clearTimeout(timer)}}document.body.insertAdjacentHTML('beforeend','<div id="restartOverlay" class="restartOverlay"><div class="restartBox"><div class="restartSpinner"></div><h2>W-Charger is restarting</h2><p id="restartStatus" class="muted">Applying settings. The station will be detected automatically.</p><button id="retryRestart" class="btn secondary" style="display:none" type="button">Try again</button></div></div>');wchargerTheme.bind();
-document.querySelectorAll('.nav button[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='overview'){openDashboardHome();return}history.replaceState(null,'','#settings');showView('settings')});function showView(id){document.querySelectorAll('.nav button[data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===id));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===id))}if(location.hash==='#settings')showView('settings');addEventListener('hashchange',()=>showView(location.hash==='#settings'?'settings':'overview'));
+document.querySelectorAll('.nav button[data-view]').forEach(b=>b.onclick=()=>{if(b.dataset.view==='overview'){openDashboardHome();return}history.replaceState(null,'','#settings');showView('settings')});let sensorsRenderDirty=false;function showView(id){if(!$(id).classList.contains('on'))window.scrollTo(0,0);document.querySelectorAll('.nav button[data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===id));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===id));if(id==='overview'&&sensorsRenderDirty){sensorsRenderDirty=false;renderSensors((statusData.sensors||[]).filter(n=>n.provisioned))}}if(location.hash==='#settings')showView('settings');addEventListener('hashchange',()=>showView(location.hash==='#settings'?'settings':'overview'));
 function age(ms){if(!ms&&ms!==0)return'–';if(ms<15000)return'just now';const m=Math.round(ms/60000);if(m<60)return`${m} min ago`;const h=Math.round(m/60);return h<48?`${h} h ago`:`${Math.round(h/24)} d ago`}function metric(v,d=1){return v!==null&&v!==''&&Number.isFinite(Number(v))?Number(v).toFixed(d):'–'}function fieldOptions(value){let html='<option value="0">Do not upload</option>';for(let i=1;i<=8;i++)html+=`<option value="${i}" ${Number(value)===i?'selected':''}>Field ${i}</option>`;return html}function fieldName(v){return Number(v)?`Field ${v}`:'Do not upload'}
 function sensorTypeName(type){return({0:'Auto detect',1:'BME280',2:'BME680',3:'LSM6DSOX',4:'TMP117',5:'MAX30102',6:'BMP280',7:'BME688',8:'CCS811',9:'TOF400C-VL53L1X',10:'AS7341',255:'No environmental sensor'})[Number(type)]||'Unknown'}function iaqAccuracyText(value){return['0 · learning','1 · low','2 · medium','3 · high'][Number(value)]||'unknown'}function iaqBand(value){const v=Number(value);if(!Number.isFinite(v))return null;if(v<=50)return{range:'0–50',category:'Excellent',advice:'Indoor air quality is excellent.',color:'#169bd5'};if(v<=100)return{range:'51–100',category:'Good',advice:'Indoor air quality is good.',color:'#2db84d'};if(v<=150)return{range:'101–150',category:'Lightly polluted',advice:'Consider ventilating the room.',color:'#f1df16',ink:'#172019'};if(v<=200)return{range:'151–200',category:'Moderately polluted',advice:'Ventilation is recommended.',color:'#ff6b16'};if(v<=250)return{range:'201–250',category:'Heavily polluted',advice:'Ventilate the room and check for pollutant sources.',color:'#9b1464'};if(v<=350)return{range:'251–350',category:'Severely polluted',advice:'Ventilate thoroughly and reduce pollutant sources.',color:'#df101b'};return{range:'351–500',category:'Extremely polluted',advice:'Ventilate immediately and investigate pollutant sources.',color:'#8b0000'}}function iaqCalibrationText(n){if(![2,7].includes(Number(n?.sensorType)))return'No BME680/BME688 reading available yet.';const accuracy=Number(n.iaqAccuracy||0),elapsed=Number(n.iaqCalibrationElapsedMinutes||0),normalOperation=Number(n.iaqCalibrationPhase||0)>=3,flags=Number(n.telemetryFlags||0),rawFallback=Boolean(flags&32),elapsedText=elapsed===1?'1 minute':`${elapsed} minutes`,source=rawFallback?'Direct Bosch raw reading; the last valid BSEC IAQ is retained when available':'Bosch BSEC Static IAQ',state=rawFallback?'No fresh IAQ was available in this cycle; BSEC retries at the next 5-minute measurement':!normalOperation?`Learning has run for ${elapsedText} and ends automatically when BSEC accuracy first reaches 1; its duration depends on changing air conditions`:'Normal IAQ operation is active; BSEC continues refining the baseline in the background',radio=Math.max(1,Math.round(Number(n.sleepSeconds||300)/60));return `Accuracy ${iaqAccuracyText(accuracy)} · ${state}. Source: ${source}. Internal ULP measurement every 5 min; radio and ThingSpeak strictly every ${radio} min.`}
 function sensorModeInfo(n){const mode=Number(n?.operatingMode),type=Number(n?.sensorType);if(mode===6)return{label:'Battery protection',css:'energy',detail:'Sensors off; deep sleep with battery report once every 24 hours'};if(mode===5&&type===8)return{label:'Continuous gas sensing',css:'energy',detail:'The CCS811 stays powered between reports.'};if(mode===5)return{label:'Live precision measurement',css:'recovery',detail:type===5?'Active optical recording (25 Hz waveform / 1 s pulse); sensor and CPU stay powered':'Active temperature recording (1 s cycle); sensor and CPU stay powered'};if(mode===4)return{label:'Continuous motion',css:'recovery',detail:'Active 104 Hz FIFO recording; sensor and CPU stay powered'};if(mode===1)return{label:'Setup mode',css:'setup',detail:'Broadcast discovery on all 13 channels'};if(mode===2&&type===5)return{label:'Standby (light sleep)',css:'energy',detail:'Sensor rail off; light sleep with GPIO9 (SW2) wake and 5-second station check-in'};if(mode===2&&[3,4].includes(type))return{label:'Interval measurement',css:'energy',detail:'Sensor rail off between intervals; light sleep with GPIO9 (SW2) wake'};if(mode===2)return{label:'Energy-saving mode',css:'energy',detail:'Sensor rail off, ESP32-C3 deep sleep and unicast on the saved channel'};if(mode===3)return{label:'Channel recovery',css:'recovery',detail:'Saved channel failed; searching for the station'};return{label:'Mode unknown',css:'unknown',detail:'Waiting for a current sensor report'}}function sensorModeBadge(n){const mode=sensorModeInfo(n);return `<span class="modeBadge ${mode.css}" title="${mode.detail}">${mode.label}</span>`}
@@ -555,7 +773,7 @@ async function apiPost(path,body){
   catch(e){if(e.name==='AbortError')throw new Error('The station did not confirm the action in time. Check its current status before retrying.');throw e}
   finally{clearTimeout(timer)}
 }function notify(text,bad=false){$('toast').textContent=text;$('toast').className='toast on'+(bad?' bad':'');clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('toast').className='toast',4000)}
-async function loadConfig(){config=await requestJson('/api/config');renderStorageStatus(config.storageAvailable);csrf=config.csrfToken;$('defaultInterval').innerHTML=intervalControl('defaultSleep',config.defaultSleepSeconds);bindIntervals();$('fallbackChannel').value=config.fallbackChannel||1;$('userApiKey').value=config.userApiKey||'';$('apName').textContent=config.apSsid||'W-Charger';$('apState').textContent=config.apActive?`Active · ${config.apIp||'192.168.4.1'}`:'Disabled · available only during initial setup or network recovery';$('apPassword').value=config.accessPointPassword||'';const protectedAccess=Boolean(config.adminPasswordSet),state=$('passwordState'),banner=$('securityBanner');state.className='securityStatus'+(protectedAccess?' protected':'');state.textContent=protectedAccess?'Password protection is active':'No website password is set';banner.style.display='none';$('logoutLink').style.display=protectedAccess?'inline-flex':'none';$('newAdminPassword').value='';$('newAdminPassword').disabled=false;$('confirmAdminPasswordSettings').value='';$('confirmAdminPasswordSettings').disabled=false;$('removeAdminPassword').checked=false;$('removeAdminPassword').disabled=!protectedAccess;setSsidOptions([{ssid:config.wifiSsid}],config.wifiSsid);renderChannels()}
+async function loadConfig(){config=await requestJson('/api/config');renderStorageStatus(config.storageAvailable);csrf=config.csrfToken;$('defaultInterval').innerHTML=intervalControl('defaultSleep',config.defaultSleepSeconds);bindIntervals();$('fallbackChannel').value=config.fallbackChannel||1;$('userApiKey').value=config.userApiKey||'';$('apName').textContent=config.apSsid||'W-Charger';$('apState').textContent=config.apActive?`Active · ${config.apIp||'192.168.4.1'}`:'Disabled · available only during initial setup or network recovery';$('apPassword').value=config.accessPointPassword||'';const protectedAccess=Boolean(config.adminPasswordSet),state=$('passwordState'),banner=$('securityBanner');state.className='securityStatus'+(protectedAccess?' protected':'');state.textContent=protectedAccess?'Password protection is active':'No website password is set';banner.style.display='none';$('logoutLink').style.display=protectedAccess?'inline-flex':'none';$('newAdminPassword').value='';$('newAdminPassword').disabled=false;$('confirmAdminPasswordSettings').value='';$('confirmAdminPasswordSettings').disabled=false;$('removeAdminPassword').checked=false;$('removeAdminPassword').disabled=!protectedAccess;setSsidOptions([{ssid:config.wifiSsid}],config.wifiSsid);renderChannels();if(typeof changeLabel!=='undefined'&&changeLabel){changeLabel.textContent='Station settings';changeLabel.className=''}}
 function renderChannels(){const profiles=config.thingSpeakChannels||[];$('channelGrid').innerHTML=profiles.map(p=>`<form class="channelCard" data-api="/api/channel-profile"><input type="hidden" name="slot" value="${p.slot}"><div class="channelTitle"><h3>${esc(p.name)}</h3><span class="fieldBadge">ID ${p.channelId}</span></div><label>Name</label><input name="name" maxlength="24" value="${esc(p.name)}"><label>Channel ID</label><input name="channelId" type="number" min="1" value="${p.channelId}"><div class="row"><div><label>Read API Key</label><input class="keyText" name="readApiKey" type="text" maxlength="32" value="${esc(p.readApiKey)}"></div><div><label>Write API Key</label><input class="keyText" name="writeApiKey" type="text" maxlength="32" value="${esc(p.writeApiKey)}"></div></div><div class="actionRow"><button class="btn" type="submit">Save</button><button class="btn danger deleteProfile" type="button" data-slot="${p.slot}">Remove</button></div></form>`).join('')+(profiles.length<6?`<form class="channelCard" data-api="/api/channel-profile"><div class="channelTitle"><h3>Add new channel</h3></div><label>Name</label><input name="name" maxlength="24" placeholder="e.g. Upstairs"><label>Channel ID</label><input name="channelId" type="number" min="1" required><div class="row"><div><label>Read API Key</label><input class="keyText" name="readApiKey" type="text" maxlength="32"></div><div><label>Write API Key</label><input class="keyText" name="writeApiKey" type="text" maxlength="32"></div></div><button class="btn" type="submit" style="margin-top:15px">Add channel</button></form>`:'');bindForms();document.querySelectorAll('.deleteProfile').forEach(b=>b.onclick=()=>deleteProfile(Number(b.dataset.slot)))}
 function remoteById(id){return remoteChannels.find(c=>c.id===Number(id))}function remoteFieldInputs(c){return(c.fields||Array(8).fill('')).map((v,i)=>`<div><label>Field ${i+1}</label><input name="field${i+1}" maxlength="80" value="${esc(v)}"></div>`).join('')}
 function renderRemoteChannels(){const grid=$('remoteChannelGrid');if(!remoteChannels.length){grid.innerHTML='<div class="card empty"><div class="pulse">☁</div><h3>No account channels loaded</h3><p class="muted">Check the User API Key or create your first channel.</p></div>';return}grid.innerHTML=remoteChannels.map(c=>`<details class="remoteCard"><summary><div class="remoteSummary"><div><h3>${esc(c.name)}</h3><code>Channel ${c.id}</code></div><span class="fieldBadge">${c.publicFlag?'Public':'Private'}</span></div><div class="remoteMeta"><span class="channelTag">${c.localSlot>=0?'✓ Sensor profile':'Not stored locally'}</span><span class="channelTag">Latest entry ${c.lastEntryId||'–'}</span></div><div class="urlBox"><code>${esc(c.channelUrl)}</code><button type="button" class="btn secondary copyRemote" data-url="${esc(c.channelUrl)}">Copy</button></div><div class="urlBox"><code>${esc(c.feedUrl)}</code><button type="button" class="btn secondary copyRemote" data-url="${esc(c.feedUrl)}">API URL</button></div></summary><form class="remoteForm remoteEdit"><input type="hidden" name="channelId" value="${c.id}"><label>Name</label><input name="name" maxlength="80" required value="${esc(c.name)}"><label>Description</label><input name="description" maxlength="255" value="${esc(c.description)}"><div class="fieldNames">${remoteFieldInputs(c)}</div><div class="row"><div><label>Tags</label><input name="tags" maxlength="160" value="${esc(c.tags)}"></div><div><label>External URL</label><input name="url" maxlength="200" value="${esc(c.url)}"></div></div><div class="fieldNames"><div><label>Latitude</label><input name="latitude" type="number" min="-90" max="90" step="any" value="${esc(c.latitude)}"></div><div><label>Longitude</label><input name="longitude" type="number" min="-180" max="180" step="any" value="${esc(c.longitude)}"></div><div><label>Elevation in metres</label><input name="elevation" type="number" min="-10000" max="100000" step="any" value="${esc(c.elevation)}"></div></div><label>Metadata</label><input name="metadata" maxlength="512" value="${esc(c.metadata)}"><label><input name="publicFlag" type="checkbox" style="width:auto" ${c.publicFlag?'checked':''}> Show channel publicly</label><div class="row"><div><label>Read API Key</label><input class="keyText" type="text" readonly value="${esc(c.readApiKey)}"></div><div><label>Write API Key</label><input class="keyText" type="text" readonly value="${esc(c.writeApiKey)}"></div></div><div class="actionRow"><button class="btn" type="submit">Save cloud settings</button><button class="btn secondary importRemote" type="button" data-id="${c.id}">${c.localSlot>=0?'Update local profile':'Use for sensors'}</button><a class="btn secondary" target="_blank" rel="noopener" href="${esc(c.channelUrl)}">Open in ThingSpeak ↗</a></div><div class="dangerZone"><button class="btn danger clearRemote" type="button" data-id="${c.id}">Clear all measurements</button><button class="btn danger deleteRemote" type="button" data-id="${c.id}">Permanently delete channel</button></div></form></details>`).join('');document.querySelectorAll('.remoteEdit').forEach(f=>f.onsubmit=submitRemoteEdit);document.querySelectorAll('.importRemote').forEach(b=>b.onclick=async()=>{try{await importRemoteChannel(Number(b.dataset.id),false)}catch(e){notify(e.message,true)}});document.querySelectorAll('.clearRemote').forEach(b=>b.onclick=()=>clearRemoteChannel(Number(b.dataset.id)));document.querySelectorAll('.deleteRemote').forEach(b=>b.onclick=()=>deleteRemoteChannel(Number(b.dataset.id)));document.querySelectorAll('.copyRemote').forEach(b=>b.onclick=e=>{e.preventDefault();copyRemoteUrl(b.dataset.url)})}
@@ -598,7 +816,7 @@ async function copyRemoteUrl(url){try{await navigator.clipboard.writeText(url);n
 async function deleteProfile(slot){if(!confirm('Remove this channel profile? Assigned sensor uploads will be disabled.'))return;try{const j=await apiPost('/api/delete-channel-profile',new URLSearchParams({slot:String(slot)}));notify(j.message);await loadConfig();await loadStatus()}catch(e){notify(e.message,true)}}
 async function syncLegacyHistories(sensors,serial=historyLoadSerial){await Promise.all(sensors.map(async n=>{const revision=Number(n.live?n.liveRevision:n.historyRevision||0);if(n.live){if(n.recording?.session&&feedbackSessions[n.mac]!==n.recording.session){feedbackSessions[n.mac]=n.recording.session;stationHistory[n.mac]=[];delete historyRevisions[n.mac];delete recoveryMeasurements[n.mac]}if(historyRevisions[n.mac]===revision&&stationHistory[n.mac]){stationHistory[n.mac]=stationHistory[n.mac].filter(p=>p.receivedT>=Date.now()-60000);return}try{const cutoff=Date.now()-60000,previous=(stationHistory[n.mac]||[]).filter(p=>(p.sensorType==null||p.sensorType===n.sensorType)&&p.receivedT>=cutoff),last=previous.at(-1),url='/api/history?mac='+encodeURIComponent(n.mac)+'&source=live';let data=await requestJson(url+(last?.id!=null?'&afterMs='+last.id:'')),now=Date.now(),base=previous;if(last?.id!=null&&!(data.points||[]).length&&(n.recording?.state===2||[4,5].includes(Number(n.operatingMode)))&&Number(n.ageMs)<5000){data=await requestJson(url);now=Date.now();base=[];}if(serial!==historyLoadSerial||selectedSensorMac!==n.mac)return;stationHistory[n.mac]=[...base,...(data.points||[]).map(p=>({...p,t:now-Number(p.measurementAgeMs??p.ageMs),receivedT:now-Number(p.ageMs),estimateT:now-Number(p.estimateAgeMs??p.ageMs),wave:(p.wave||[]).map(w=>({...w,t:now-Number(w.ageMs)}))}))].filter(p=>p.receivedT>=now-60000).slice(-1201);historyBuckets[n.mac]=Number(data.bucketSeconds);historyRevisions[n.mac]=revision}catch(e){if(!stationHistory[n.mac])stationHistory[n.mac]=[]}return;}if(stationHistory[n.mac]&&historyRevisions[n.mac]===revision)return;try{const previous=stationHistory[n.mac]||[],incremental=Number(n.sleepSeconds)<60&&historyBuckets[n.mac]===Number(n.sleepSeconds)&&previous.length&&revision>=Number(historyRevisions[n.mac]||0),since=incremental?Math.floor(previous[previous.length-1].t/1000):0,data=await requestJson('/api/history?mac='+encodeURIComponent(n.mac)+'&since='+since);if(serial!==historyLoadSerial||selectedSensorMac!==n.mac)return;stationHistory[n.mac]=incremental?[...new Map([...previous,...(data.points||[])].map(p=>[p.t,p])).values()].sort((a,b)=>a.t-b.t).slice(-900):data.points||[];historyBuckets[n.mac]=Number(data.bucketSeconds||n.sleepSeconds||1800);historyRevisions[n.mac]=revision}catch(e){if(!stationHistory[n.mac])stationHistory[n.mac]=[]}}))}
 let dashboardRefreshSeconds=1,selectUpdateDeferred=false;function setDashboardRefresh(value){dashboardRefreshSeconds=Number(value);window._scheduleDashboardPoll?.()}
-async function loadStatus(initialStatus=null){if(statusRequestActive&&Date.now()-statusRequestStartedAt<15000)return;if(recordingTransfers)return;statusRequestActive=true;statusRequestStartedAt=Date.now();try{const s=initialStatus?await initialStatus:await requestJson('/api/status?ts='+Date.now());statusFailureCount=0;if(!csrf||Number(s.uptimeMs)<Number(statusData.uptimeMs)){if(Number(s.uptimeMs)<Number(statusData.uptimeMs)){stationHistory={};historyRevisions={};historyBuckets={};for(const mac of Object.keys(historyPartial)){delete historyPartial[mac];delete historyRanges[mac]}}loadConfig().catch(()=>{})}for(const n of s.sensors||[]){const old=(statusData.sensors||[]).find(x=>x.mac===n.mac);if(old&&(Number(old.sensorType)!==Number(n.sensorType)||Number(old.configuredSensorType)!==Number(n.configuredSensorType))){delete stationHistory[n.mac];delete historyRevisions[n.mac];delete historyBuckets[n.mac];delete historyPartial[n.mac];delete historyRanges[n.mac];delete chartMetrics[n.mac];delete chartEnds[n.mac];delete feedbackSessions[n.mac];delete recoveryMeasurements[n.mac];const v=recordingViews[n.mac];if(v){v.controller?.abort();v.request=(v.request||0)+1;v.selected='';v.points=[];v.busy=false;v.error='';v.listChecked=0;}}}statusData=s;const refresh=$('dashboardRefresh');if(refresh){const live=(s.sensors||[]).some(n=>n.live&&n.provisioned);refresh.disabled=live;if(live){refresh.innerHTML=`<option>Automatic · ${livePollMs()} ms</option>`}else if(refresh.options.length===1){refresh.innerHTML=[1,2,5,10].map(v=>`<option value="${v}" ${v===dashboardRefreshSeconds?'selected':''}>${v} second${v===1?'':'s'}</option>`).join('')}}await syncHistories(s.sensors||[]);$('connection').classList.toggle('ok',s.wifi.connected);$('connection').querySelector('span').textContent=s.wifi.connected?`Wi-Fi connected · ${s.wifi.ip}`:(s.wifi.apActive?'Setup Wi-Fi active':'Wi-Fi offline');$('currentWifi').textContent=s.wifi.connected?`Connected to ${s.wifi.ssid} · ${s.wifi.ip} · radio channel ${s.wifi.channel}`:`Not connected · saved: ${config.wifiSsid||'no home Wi-Fi'}`;const configured=(s.sensors||[]).filter(n=>n.provisioned),pending=(s.sensors||[]).filter(n=>!n.provisioned);$('sensorCount').textContent=configured.length;$('onlineCount').textContent=configured.filter(n=>n.online).length;$('pendingCount').textContent=pending.length;renderStorageStatus(s.storageAvailable);renderCloud(s.cloud||{});renderPending(pending);syncRecordingLists(configured.filter(n=>n.mac===selectedSensorMac));const renderSignature=JSON.stringify(configured.map(n=>[n.mac,n.name,n.pcbVersion,n.sensorType,n.configuredSensorType,n.configPending,n.motionReference,n.online,n.revision,n.appliedRevision,n.temperature,n.humidity,n.pressure,n.iaq,n.iaqAccuracy,n.gasResistanceOhms,n.batteryMv,n.telemetryFlags,n.operatingMode,n.sleepSeconds,n.reportIntervalMs,n.historyRevision,n.history?.points,n.history?.pendingPoints,n.ax,n.ay,n.az,n.gx,n.gy,n.gz,n.peakAcceleration,n.peakAngularRate,n.motionOverrun,n.liveRevision,n.heartRate,n.pulseStatus,n.pulseQuality,n.eco2,n.tvoc,n.ccsStatus,n.ccsError,n.distanceMm,n.signalRateKcps,n.ambientRateKcps,n.rangeStatus,n.spectral,n.spectralGain,n.spectralStatus,n.recording,n.seen?(n.live?Math.floor(Date.now()/Math.max(1000,livePollMs())):age(n.ageMs)):0]));if(!$('sensorModal').classList.contains('on')&&renderSignature!==sensorRenderSignature){sensorRenderSignature=renderSignature;renderSensors(configured)}}catch(e){statusFailureCount++;$('connection').classList.remove('ok');$('connection').querySelector('span').textContent='Station unreachable';$('currentWifi').textContent='Connection status could not be loaded.';$('cloudMessage').style.display='flex';$('cloudMessage').className='cloudMessage bad';$('cloudMessage').innerHTML='<div>!</div><div><b>Station unreachable</b><small>Status could not be loaded. Retrying automatically.</small></div>'}finally{statusRequestActive=false;statusRequestStartedAt=0}}
+async function loadStatus(initialStatus=null){if(statusRequestActive&&Date.now()-statusRequestStartedAt<15000)return;if(recordingTransfers)return;statusRequestActive=true;statusRequestStartedAt=Date.now();try{const s=initialStatus?await initialStatus:await requestJson('/api/status?ts='+Date.now());statusFailureCount=0;if(!csrf||Number(s.uptimeMs)<Number(statusData.uptimeMs)){if(Number(s.uptimeMs)<Number(statusData.uptimeMs)){stationHistory={};historyRevisions={};historyBuckets={};for(const mac of Object.keys(historyPartial)){delete historyPartial[mac];delete historyRanges[mac]}}loadConfig().catch(()=>{})}for(const n of s.sensors||[]){const old=(statusData.sensors||[]).find(x=>x.mac===n.mac);if(old&&(Number(old.sensorType)!==Number(n.sensorType)||Number(old.configuredSensorType)!==Number(n.configuredSensorType))){delete stationHistory[n.mac];delete historyRevisions[n.mac];delete historyBuckets[n.mac];delete historyPartial[n.mac];delete historyRanges[n.mac];delete chartMetrics[n.mac];delete chartEnds[n.mac];delete feedbackSessions[n.mac];delete recoveryMeasurements[n.mac];const v=recordingViews[n.mac];if(v){v.controller?.abort();v.request=(v.request||0)+1;v.selected='';v.points=[];v.busy=false;v.error='';v.listChecked=0;}}}statusData=s;const refresh=$('dashboardRefresh');if(refresh){const live=(s.sensors||[]).some(n=>n.live&&n.provisioned);refresh.disabled=live;if(live){refresh.innerHTML=`<option>Automatic · ${livePollMs()} ms</option>`}else if(refresh.options.length===1){const selectedRefresh=dashboardDraft?.refresh??dashboardRefreshSeconds;refresh.innerHTML=[1,2,5,10].map(v=>`<option value="${v}" ${v===selectedRefresh?'selected':''}>${v} second${v===1?'':'s'}</option>`).join('')}}await syncHistories(s.sensors||[]);$('connection').classList.toggle('ok',s.wifi.connected);$('connection').querySelector('span').textContent=s.wifi.connected?`Wi-Fi connected · ${s.wifi.ip}`:(s.wifi.apActive?'Setup Wi-Fi active':'Wi-Fi offline');$('currentWifi').textContent=s.wifi.connected?`Connected to ${s.wifi.ssid} · ${s.wifi.ip} · radio channel ${s.wifi.channel}`:`Not connected · saved: ${config.wifiSsid||'no home Wi-Fi'}`;const configured=(s.sensors||[]).filter(n=>n.provisioned),pending=(s.sensors||[]).filter(n=>!n.provisioned);$('sensorCount').textContent=configured.length;$('onlineCount').textContent=configured.filter(n=>n.online).length;$('pendingCount').textContent=pending.length;renderStorageStatus(s.storageAvailable);renderCloud(s.cloud||{});renderPending(pending);syncRecordingLists(configured.filter(n=>n.mac===selectedSensorMac));const renderSignature=JSON.stringify(configured.map(n=>[n.mac,n.name,n.pcbVersion,n.sensorType,n.configuredSensorType,n.configPending,n.motionReference,n.online,n.revision,n.appliedRevision,n.temperature,n.humidity,n.pressure,n.iaq,n.iaqAccuracy,n.gasResistanceOhms,n.batteryMv,n.telemetryFlags,n.operatingMode,n.sleepSeconds,n.reportIntervalMs,n.historyRevision,n.history?.points,n.history?.pendingPoints,n.ax,n.ay,n.az,n.gx,n.gy,n.gz,n.peakAcceleration,n.peakAngularRate,n.motionOverrun,n.liveRevision,n.heartRate,n.pulseStatus,n.pulseQuality,n.eco2,n.tvoc,n.ccsStatus,n.ccsError,n.distanceMm,n.signalRateKcps,n.ambientRateKcps,n.rangeStatus,n.spectral,n.spectralGain,n.spectralStatus,n.recording,n.seen?(n.live?Math.floor(Date.now()/Math.max(1000,livePollMs())):age(n.ageMs)):0]));if(renderSignature!==sensorRenderSignature){sensorRenderSignature=renderSignature;if(!$('sensorModal').classList.contains('on')&&$('overview').classList.contains('on')){sensorsRenderDirty=false;renderSensors(configured)}else{sensorsRenderDirty=true}}}catch(e){statusFailureCount++;$('connection').classList.remove('ok');$('connection').querySelector('span').textContent='Station unreachable';$('currentWifi').textContent='Connection status could not be loaded.';$('cloudMessage').style.display='flex';$('cloudMessage').className='cloudMessage bad';$('cloudMessage').innerHTML='<div>!</div><div><b>Station unreachable</b><small>Status could not be loaded. Retrying automatically.</small></div>'}finally{statusRequestActive=false;statusRequestStartedAt=0}}
 function renderStorageStatus(available){for(const id of ['storageMessage','settingsStorageMessage']){const box=$(id);box.style.display=available===false?'flex':'none';if(available===false)box.innerHTML='<div>!</div><div><b>Local storage unavailable</b><small>Existing files were preserved. New recordings and persistent history cannot be saved. Settings and live measurements remain available. Export accessible data and check the station storage before resetting it.</small></div>'}}
 function renderCloud(c){
   const box=$('cloudMessage'),nodes=(statusData.sensors||[]).filter(n=>n.provisioned);
@@ -634,7 +852,10 @@ function patchSensorDom(current,next){
   for(const child of old)if(!used.has(child))child.remove();
   if(current.matches('select'))current.value=next.value;
 }
+let lastOverview='';
 function updateSensorGrid(html){
+ if(!selectedSensorMac&&html===lastOverview)return;
+ lastOverview=selectedSensorMac?'':html;
   const grid=$('sensorGrid'),cursors=[...grid.querySelectorAll('svg[data-cursor-time]')].map(svg=>({svg,time:Number(svg.dataset.cursorTime),active:svg._cursorPinned||svg.querySelector('.liveCursor,.hoverCursor')?.style.display!=='none',snapshot:svg._cursorSnapshot})),next=document.createElement('div');
   for(const attr of grid.attributes)next.setAttribute(attr.name,attr.value);next.innerHTML=html;patchSensorDom(grid,next);
   for(const {svg,time,active,snapshot} of cursors)if(active&&svg.isConnected&&Number.isFinite(time)){
@@ -650,6 +871,7 @@ function updateSensorGrid(html){
     (svg.classList.contains('liveSvg')?liveHover:chartMove)({currentTarget:svg,clientX:box.left+x/600*box.width});
   }
   fitChartLabels();
+  applyChartGrowAnimation();
 }
 const observedCharts=new Set(),chartLabelObserver=typeof ResizeObserver==='function'?new ResizeObserver(entries=>{for(const {target} of entries)fitChartLabel(target)}):null;
 function fitChartLabel(svg){const width=svg.getBoundingClientRect().width;if(width>0)svg.style.setProperty('--chart-label-size',(12*600/width).toFixed(2)+'px')}
@@ -666,15 +888,24 @@ const history=getHistory(source.mac),last=history.length?history[history.length-
 const p=(config.thingSpeakChannels||[]).find(x=>x.slot===n.profileSlot),gas=n.gasResistanceOhms?metric(n.gasResistanceOhms/1000,1):'–',cloudOk=n.uploadEnabled&&p&&statusData.cloud&&Number(statusData.cloud.lastEntryId)>0&&Number(statusData.cloud.lastHttpStatus)===200,cloud=n.uploadEnabled&&p?`<a class="channelTag ${cloudOk?'ok':''}" target="_blank" rel="noopener" href="https://thingspeak.com/channels/${p.channelId}">${cloudOk?'●':'○'} ${esc(p.name)} · Channel ${p.channelId} ↗</a>`:'',flags=Number(n.telemetryFlags||0),isBoschGas=[2,7].includes(Number(n.sensorType)),iaqValue=isBoschGas&&Number(n.iaqAccuracy)===0?'–':metric(n.iaq,0);
 const calText=iaqCalibrationText(n),calibrationReady=isBoschGas&&Number(n.iaqCalibrationPhase||0)>=3,ccsErr=Number(n.sensorType)===8?Number(n.ccsError)||0:0,ccsSt=Number(n.sensorType)===8&&n.ccsStatus!=null?Number(n.ccsStatus):null,ccsMaxResOnly=ccsErr===8,ccsErrText=Number(n.sensorType)===8&&(ccsErr||ccsSt!=null)?`CCS811 STATUS 0x${(ccsSt||0).toString(16).toUpperCase().padStart(2,'0')}${ccsErr?` · ERROR_ID 0x${ccsErr.toString(16).toUpperCase().padStart(2,'0')} (${ccs811ErrorLabel(ccsErr)})`:''}.`:'',health=flags&256?'<div class="cloudMessage warn" style="margin:10px 0 0"><div>!</div><div><b>Battery protection active</b><small>Sensors are off. Battery is checked once every 24 hours. Recharge to resume.</small></div></div>':n.sensorInitializing?'':flags&8?'<div class="cloudMessage bad" style="margin:10px 0 0"><div>!</div><div><b>Configured sensor type does not match</b><small>Check I²C wiring and selected sensor type in Edit.</small></div></div>':(flags&1)&&ccsSt===0x90&&!ccsErr?'<div class="cloudMessage warn" style="margin:10px 0 0"><div>○</div><div><b>CCS811 sample unavailable</b><small>At the last check the sensor application was running. STATUS 0x90 means no new sample was ready.</small></div></div>':(flags&1)&&ccsMaxResOnly?'<div class="cloudMessage warn" style="margin:10px 0 0"><div>○</div><div><b>CCS811 resistance above range (MAX_RESISTANCE)</b><small>I²C is responding; the MOX element may still be settling or open-circuit.</small></div></div>':(flags&1)&&!(Number(n.sensorType)===5&&n.recording&&n.recording.state!==2)?`<div class="cloudMessage bad" style="margin:10px 0 0"><div>!</div><div><b>Environmental sensor could not be read</b><small>${ccsErrText?esc(ccsErrText)+' ':''}Check power, SDA/SCL and I²C address (AS7341: 0x39 · VL53L1X: 0x29 · CCS811: 0x5A/0x5B · MAX30102: 0x57 · TMP117: 0x48–0x4B · LSM6DSOX: 0x6A/0x6B · Bosch: 0x76/0x77).</small></div></div>`:flags&32?`<div class="cloudMessage warn" style="margin:10px 0 0"><div>○</div><div style="flex:1"><b>${sensorTypeName(n.sensorType)} direct measurement active</b><small>${calText}</small></div></div>`:flags&4&&!calibrationReady?`<div class="cloudMessage" style="margin:10px 0 0"><div>●</div><div style="flex:1"><b>${sensorTypeName(n.sensorType)} is learning its IAQ baseline</b><small>${calText}</small></div></div>`:'';
 const accuracy=calibrationReady?`<span class="accuracyBadge">IAQ accuracy ${esc(iaqAccuracyText(n.iaqAccuracy))}</span>`:'',modeBadge=sensorModeBadge(n),contactState=n.seen?age(n.ageMs):restored?'Last saved · waiting':'No measurement yet',intervalMeta=Number(n.sensorType)===5?'Manual (SW2)':`${historyStepLabel(n.sleepSeconds||1)}`;
-return `<article data-ui-key="${esc(n.mac)}" class="card sensor ${[3,4,5].includes(Number(n.sensorType))?'motion':''}"><div class="sensorTop"><div><h3>${esc(n.name)}</h3><div class="sensorIdentity"><code class="detailTechId">${esc(n.mac)} · PCB V${n.pcbVersion} · </code><span class="detailSensorType">${sensorTypeName(n.sensorType)}</span>${modeBadge}${accuracy}<small class="detailFirmware" data-firmware="${esc(n.mac)}">${esc(firmwareLabel(n.mac))}</small></div></div><div class="sensorActions"><a class="btn secondary" href="/updates?mac=${esc(n.mac)}">Firmware</a><button type="button" class="btn secondary" onclick="openSensorWizard('${esc(n.mac)}')">Edit</button><i class="${n.online?'fresh':'fresh stale'}" title="${n.online?'Online':'Offline / sleeping'}"></i></div></div><div class="detailMetaBar"><span>${esc(contactState)} · ${esc(intervalMeta)}</span><span class="detailRssi">${n.seen&&n.rssi!=null&&Number.isFinite(Number(n.rssi))?`RSSI ${n.rssi} dBm`:'RSSI –'}</span></div>${n.detectedSensorType!=null?`<div class="helper" role="status">Selected: ${sensorTypeName(n.sensorType)} · last detected: ${sensorTypeName(n.detectedSensorType)}. ${n.configPending?'Waiting for the node to stop the previous driver and initialize the selected sensor at its next contact.':'The selected sensor did not respond. Check its connection and power.'}</div>`:n.configPending?'<div class="helper" role="status">Settings queued · will apply at next sensor contact.</div>':''}${health}${n.sensorType===3?motionReferenceControls(n):''}${n.motionOverrun?'<div class="helper">FIFO overflow: this interval contains a recording gap.</div>':''}${n.live&&!n.sensorInitializing?liveTiming(n):''}<div class="values">${n.sensorType===3?motionTiles(n):n.sensorType===5?pulseTiles(n):n.sensorType===8?ccs811Tiles(n):n.sensorType===9?tofTiles(n):n.sensorType===10?spectralTiles(n):''}${valueTile(n,'Temperature',metric(n.temperature,n.sensorType===4?3:1),'°C','temperatureField')}${valueTile(n,'Humidity',metric(n.humidity),'%','humidityField')}${valueTile(n,'Pressure',metric(n.pressure,0),'hPa','pressureField')}${isBoschGas?iaqTile(n,iaqValue):''}${isBoschGas?valueTile(n,'Gas resistance',gas,'kΩ','gasResistanceField'):''}${batteryTile(n)}</div>${n.sensorType===10?spectralSpectrumCard(n):''}<div class="sensorFoot">${cloud?`<div data-ui-key="cloud-tag"><b>ThingSpeak</b> ${cloud}</div>`:''}${chartPanel(n,history)}</div></article>`
-}).join('');updateSensorGrid(decorateSensorDetail(html))}
+const rssiText=n.seen&&n.rssi!=null&&Number.isFinite(Number(n.rssi))?` · RSSI ${n.rssi} dBm`:'';
+const deviceSummary=`${n.mac} · PCB V${n.pcbVersion||4}${rssiText} · ${firmwareLabel(n.mac)} · ${sensorModeInfo(n).detail}`;
+const valuesHtml=`${n.sensorType===3?motionTiles(n):n.sensorType===5?pulseTiles(n):n.sensorType===8?ccs811Tiles(n):n.sensorType===9?tofTiles(n):n.sensorType===10?spectralTiles(n):''}${valueTile(n,'Temperature',metric(n.temperature,n.sensorType===4?3:1),'°C','temperatureField')}${valueTile(n,'Humidity',metric(n.humidity),'%','humidityField')}${valueTile(n,'Pressure',metric(n.pressure,0),'hPa','pressureField')}${isBoschGas?iaqTile(n,iaqValue):''}${isBoschGas?valueTile(n,'Gas resistance',gas,'kΩ','gasResistanceField'):''}${batteryTile(n)}`;
+const storageHtml=n.normalHistory||!n.live?historyStorageInfoHtml(n,history):'';
+return `<article data-ui-key="${esc(n.mac)}" class="card sensor ${[3,4,5].includes(Number(n.sensorType))?'motion':''}"><div class="sensorTop"><div><h3>${esc(n.name)}</h3><div class="sensorIdentity"><code class="detailTechId">${esc(n.mac)} · PCB V${n.pcbVersion} · </code><span class="detailSensorType">${sensorTypeName(n.sensorType)}</span>${modeBadge}${accuracy}<small class="detailFirmware" data-firmware="${esc(n.mac)}">${esc(firmwareLabel(n.mac))}</small></div></div><div class="sensorActions"><a class="btn secondary" href="/updates?mac=${esc(n.mac)}">Firmware</a><button type="button" class="btn secondary" onclick="openSensorWizard('${esc(n.mac)}')">Sensor settings</button><i class="${n.online?'fresh':'fresh stale'}" title="${n.online?'Online':'Offline / sleeping'}"></i></div></div><div class="detailMetaBar"><span>${esc(contactState)} · ${esc(intervalMeta)}</span><span class="detailRssi">${n.seen&&n.rssi!=null&&Number.isFinite(Number(n.rssi))?`RSSI ${n.rssi} dBm`:'RSSI –'}</span></div>${n.detectedSensorType!=null?`<div class="helper" role="status">Selected: ${sensorTypeName(n.sensorType)} · last detected: ${sensorTypeName(n.detectedSensorType)}. ${n.configPending?'Waiting for the node to stop the previous driver and initialize the selected sensor at its next contact.':'The selected sensor did not respond. Check its connection and power.'}</div>`:n.configPending?'<div class="helper" role="status">Settings queued · will apply at next sensor contact.</div>':''}${health}${n.sensorType===3?motionReferenceControls(n):''}${n.motionOverrun?'<div class="helper">FIFO overflow: this interval contains a recording gap.</div>':''}<div class="sensorFoot">${chartPanel(n,history)}</div><details class="currentReadings" data-ui-key="current-readings"${(readingsExpanded[n.mac]??true)?' open':''}><summary>Current readings</summary><div class="values">${valuesHtml}</div></details>${n.sensorType===10?spectralSpectrumCard(n):''}<details class="deviceInformation" data-ui-key="device-information"${deviceExpanded[n.mac]?' open':''}><summary>Device details</summary><div class="deviceContent"><div class="muted" style="font-size:12px">${esc(deviceSummary)}</div>${n.live&&!n.sensorInitializing?liveTiming(n):''}${storageHtml}${n.uploadEnabled&&cloud?`<div data-ui-key="cloud-tag"><b>ThingSpeak</b> ${cloud}</div>`:''}</div></details></article>`
+}).join('');updateSensorGrid(html)}
 // Approximate resting voltage at 5% steps. Only the low tail is board-specific.
 const lipoMv=[3610,3690,3710,3730,3750,3770,3790,3800,3820,3840,3850,3870,3910,3950,3980,4020,4080,4110,4150,4200];
 function batteryPercent(mv,pcb){
-  let low=pcb===3?3300:pcb===4?2750:0;
-  if(!low)return '–';
+  let low=pcb===3?3300:pcb===4?2800:0;
+  if(!low)return null;
   if(mv<=low)return 0;
-  for(let i=0;i<lipoMv.length;i++){
+  if(pcb===4){
+    if(mv<=3350)return Math.round((mv-2800)/550);
+    if(mv<=lipoMv[0])return Math.round(1+4*(mv-3350)/(lipoMv[0]-3350));
+    low=lipoMv[0];
+  }
+  for(let i=pcb===4?1:0;i<lipoMv.length;i++){
     const high=lipoMv[i];
     if(mv<=high)return Math.round(5*(i+(mv-low)/(high-low)));
     low=high;
@@ -683,11 +914,14 @@ function batteryPercent(mv,pcb){
 }
 function batteryTile(n){
   const mv=Math.round(n.batteryMv),valid=mv>=2000&&mv<=5000&&!(n.telemetryFlags&2);
-  const percent=valid?batteryPercent(mv,Number(n.pcbVersion)):'–';
-  const voltage=valid?metric(mv/1000,3):'–';
-  return valueTile(n,'Battery',percent,'%','batteryField',voltage);
+  const pct=valid?batteryPercent(mv,Number(n.pcbVersion)):null;
+  const hasPct=pct!==null;
+  const low=Boolean(Number(n.telemetryFlags)&256)||(hasPct&&pct<=10);
+  const voltage=valid?metric(mv/1000,3):'';
+  const warn=low?'<span class="tileSub badTag">Low battery</span>':'';
+  return valueTile(n,'Battery',hasPct?pct:'–',hasPct?'%':'','batteryField',voltage,low?' batteryLow':'',warn);
 }
-function valueTile(n,label,value,unit,key,voltage){if((Number(n.telemetryFlags)&256)&&key!=='batteryField')return '';if(key!=='batteryField'&&(Number(n.telemetryFlags)&1))value='–';const t=Number(n.sensorType);if([3,5,8,9,10].includes(t)&&key!=='batteryField')return '';if(t===6&&key==='humidityField')return '';if(t===4&&!['temperatureField','batteryField'].includes(key))return '';if(t===255&&key!=='batteryField')return '';const field=n[key],selectedMetric={temperatureField:'temperature',humidityField:'humidity',pressureField:'pressure',iaqField:'iaq',gasResistanceField:'gas',batteryField:'battery'}[key],badge=n.uploadEnabled&&Number(field)?`<span class="fieldBadge">${fieldName(field)}</span>`:'';return `<button type="button" class="value${tileActiveClass(n.mac,selectedMetric)}" onclick="openMetricChart('${esc(n.mac)}','${selectedMetric}')"><span>${label}</span><b>${value}${unit?` <small>${unit}</small>`:''}${voltage?`<small class="batteryVoltage">${voltage} V</small>`:''}</b>${badge}</button>`}
+function valueTile(n,label,value,unit,key,voltage,extraClass='',subHtml=''){if((Number(n.telemetryFlags)&256)&&key!=='batteryField')return '';if(key!=='batteryField'&&(Number(n.telemetryFlags)&1))value='–';const t=Number(n.sensorType);if([3,5,8,9,10].includes(t)&&key!=='batteryField')return '';if(t===6&&key==='humidityField')return '';if(t===4&&!['temperatureField','batteryField'].includes(key))return '';if(t===255&&key!=='batteryField')return '';const field=n[key],selectedMetric={temperatureField:'temperature',humidityField:'humidity',pressureField:'pressure',iaqField:'iaq',gasResistanceField:'gas',batteryField:'battery'}[key],badge=n.uploadEnabled&&Number(field)?`<span class="fieldBadge">${fieldName(field)}</span>`:'';return `<button type="button" class="value${tileActiveClass(n.mac,selectedMetric)}${extraClass}" onclick="openMetricChart('${esc(n.mac)}','${selectedMetric}')"><span>${label}</span><b>${value}${unit?` <small>${unit}</small>`:''}${voltage?`<small class="batteryVoltage">${voltage} V</small>`:''}</b>${subHtml}${badge}</button>`}
 function ccs811ErrorLabel(code){const b=Number(code)||0,names=['WRITE_REG_INVALID','READ_REG_INVALID','MEASMODE_INVALID','MAX_RESISTANCE','HEATER_FAULT','HEATER_SUPPLY'],out=[];for(let i=0;i<names.length;i++)if(b&(1<<i))out.push(names[i]);return out.join(', ')||'unknown'}
 function eco2Band(v){const x=Number(v);if(!Number.isFinite(x)||x<400)return null;if(x<=800)return{category:'Excellent',color:'#169bd5',advice:'Fresh indoor air.'};if(x<=1200)return{category:'Good',color:'#2db84d',advice:'Normal indoor CO₂.'};if(x<=2000)return{category:'Moderate',color:'#f1df16',ink:'#172019',advice:'Consider ventilating.'};return{category:'High CO₂',color:'#df101b',advice:'Ventilate immediately.'}}
 function ccs811Tiles(n){if(Number(n.telemetryFlags)&256)return '';const valid=!(Number(n.telemetryFlags)&1)&&(Number(n.capabilities)&4096)&&n.eco2!=null,band=valid?eco2Band(n.eco2):null;const eco2Html=band?`<button type="button" class="value iaqTile${tileActiveClass(n.mac,'eco2')}" style="--iaq-color:${band.color};--iaq-ink:${band.ink||'#fff'}" onclick="openMetricChart('${esc(n.mac)}','eco2')"><span>eCO₂</span><div class="iaqTop"><b>${metric(n.eco2,0)} <small>ppm</small></b><span class="iaqCategory">${band.category}</span></div><small class="iaqAdvice">${band.advice}</small></button>`:`<button type="button" class="value iaqTile${tileActiveClass(n.mac,'eco2')}" onclick="openMetricChart('${esc(n.mac)}','eco2')"><span>eCO₂</span><b>– <small>ppm</small></b><small class="iaqAdvice">${Number(n.iaqCalibrationPhase)===1&&Number(n.iaqCalibrationRemainingMinutes)>0&&!(Number(n.telemetryFlags)&1)?'CCS811 conditioning · '+Number(n.iaqCalibrationRemainingMinutes)+' min remaining at last report.':'Waiting for CCS811 sample.'}</small></button>`;return eco2Html+`<button type="button" class="value${tileActiveClass(n.mac,'tvoc')}" onclick="openMetricChart('${esc(n.mac)}','tvoc')"><span>TVOC</span><b>${valid?metric(n.tvoc,0):'–'} <small>ppb</small></b></button>`}
@@ -816,7 +1050,7 @@ function recordingControls(n){
   const r=n.recording,v=recordingViews[n.mac]||{},labels=['USB setup required','Ready · press SW2 to record','Recording · press SW2 to stop','Synchronizing to station','Synchronized','Storage full · stopped','Storage fault · stopped','Preparing'],duration=v.info?recordingAvailableMs(v.info):0;
   const sessions=v.sessions||[],latestComplete=!v.selected&&sessions.find(x=>x.complete);
   const syncPct=v.waitingForSync&&v.waitingInfo?.expected?Math.min(100,Math.round(100*(v.waitingInfo.stored||0)/Math.max(1,v.waitingInfo.expected))):v.busy&&v.loadingRecords?Math.min(100,Math.round(100*(v.loadedRecords||0)/Math.max(1,v.loadingRecords))):r?.state===3&&r.capacity?Math.max(5,Math.min(100,Math.round(100*(1-Number(r.pending||0)/Math.max(1,Number(r.capacity)))))):null;
-  return `<div class="recordingPanel" data-ui-key="recordings"><div class="chartHead"><b>${r?labels[r.state]||'Recording status':'Manual recordings'}</b><div class="actionRow" style="margin:0">${latestComplete?`<button type="button" class="btn" onclick="selectRecording('${esc(n.mac)}','${esc(latestComplete.session)}')">View latest recording</button>`:''}<button type="button" class="btn secondary" onclick="loadRecordings('${esc(n.mac)}')">Recordings</button></div></div>${syncPct!=null?`<div class="syncBar" role="progressbar" aria-valuenow="${syncPct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${syncPct}%"></i></div>`:''}${r?`<p class="muted">${r.pending} / ${r.capacity} buffered on sensor${r.dropped?` · ${r.dropped} lost`:''}.</p>`:''}<div class="chartHead" data-ui-key="recording-selection"><select aria-label="Recording selection" onchange="selectRecording('${esc(n.mac)}',this.value)"><option value="">Live · last minute</option>${sessions.map(x=>`<option value="${x.session}" ${v.selected===x.session?'selected':''}>${x.epochMs?new Date(x.epochMs).toLocaleString():'Session '+x.session.slice(-6)} · ${(x.durationMs/60000).toFixed(1)} min · ${x.complete?'complete':x.stored+'/'+x.expected+' records'}</option>`).join('')}</select><small class="muted">${v.sessions?`Free space: ${Math.floor((v.freeBytes||0)/1024)} KiB`:'Loading saved recordings …'}</small></div>${v.sessions&&!sessions.length?'<p class="muted">No saved recordings yet. Press SW2 to start/stop; completed recordings sync automatically.</p>':''}${v.selected?`<div class="recordingNav" data-ui-key="recording-navigation"><label>View <select aria-label="Recording view" onchange="setRecordingView('${esc(n.mac)}',this.value)"><option value="full" ${v.view!=='minute'?'selected':''}>Full recording</option><option value="minute" ${v.view==='minute'?'selected':''}>Minute detail</option></select></label><button type="button" class="btn secondary" ${v.view!=='minute'||v.endMs<=Math.min(60000,duration)?'disabled':''} onclick="moveRecording('${esc(n.mac)}',-60000)">Previous minute</button><span>${v.view==='minute'?Math.max(0,(v.endMs-60000)/1000).toFixed(0):'0'}–${(v.endMs/1000).toFixed(0)} s</span><button type="button" class="btn secondary" ${v.view!=='minute'||v.endMs>=duration?'disabled':''} onclick="moveRecording('${esc(n.mac)}',60000)">Next minute</button><button type="button" class="btn secondary" ${v.busy||v.refreshing||v.missing?'disabled':''} onclick="reloadRecording('${esc(n.mac)}')">${v.waitingForSync?'Show available data':'Load latest data'}</button><button type="button" class="btn secondary" ${v.exportBusy?'disabled':''} onclick="exportRecording('${esc(n.mac)}')">Export recording</button><button type="button" class="btn danger" ${v.exportBusy?'disabled':''} onclick="deleteRecording('${esc(n.mac)}')">Delete recording</button></div>`:''}${v.waitingForSync?`<p class="muted" role="status">Waiting for synchronization · ${v.waitingInfo?.stored||0} / ${v.waitingInfo?.expected||0} records. No partial graph is drawn automatically.</p>`:''}${v.selected&&!v.waitingForSync&&v.updatesAvailable?'<p class="muted" role="status">New synchronized data available. The graph stays fixed until you choose Load latest data.</p>':''}${v.selected&&v.missing?'<p class="muted" role="status">Recording no longer on station. The loaded graph remains available.</p>':''}${v.exportBusy?`<p class="muted" role="status" data-ui-key="recording-export">Exporting recording · ${Number(v.exportProgress)||0} records loaded <button type="button" class="btn secondary" onclick="cancelRecordingExport('${esc(n.mac)}')">Cancel export</button></p>`:''}${v.busy?`<p class="muted" data-ui-key="recording-progress">Loading recording …${v.loadingRecords?` (${v.loadedRecords||0}/${v.loadingRecords})`:''}</p>`:''}${v.error?`<p class="muted" role="status" data-ui-key="recording-error">${esc(v.error)} <button type="button" class="btn secondary" onclick="selectRecording('${esc(n.mac)}','${esc(v.selected)}',${Number(v.endMs)||0})">Retry</button></p>`:''}</div>`;
+  return `<div class="recordingPanel" data-ui-key="recordings"><div class="chartHead"><b>${r?labels[r.state]||'Recording status':'Manual recordings'}</b><div class="actionRow" style="margin:0">${latestComplete?`<button type="button" class="btn" onclick="selectRecording('${esc(n.mac)}','${esc(latestComplete.session)}')">View latest recording</button>`:''}<button type="button" class="btn secondary" onclick="loadRecordings('${esc(n.mac)}')">Refresh list</button></div></div>${syncPct!=null?`<div class="syncBar" role="progressbar" aria-valuenow="${syncPct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${syncPct}%"></i></div>`:''}${r?`<p class="muted">${r.pending} / ${r.capacity} buffered on sensor${r.dropped?` · ${r.dropped} lost`:''}.</p>`:''}<div class="chartHead" data-ui-key="recording-selection"><label class="recordingChoose">Recording<select aria-label="Recording selection" onchange="selectRecording('${esc(n.mac)}',this.value)"><option value="">Live · last minute</option>${sessions.map(x=>`<option value="${x.session}" ${v.selected===x.session?'selected':''}>${x.epochMs?new Date(x.epochMs).toLocaleString():'Session '+x.session.slice(-6)} · ${(x.durationMs/60000).toFixed(1)} min · ${x.complete?'complete':x.stored+'/'+x.expected+' records'}</option>`).join('')}</select></label><small class="muted">${v.sessions?`Free space: ${Math.floor((v.freeBytes||0)/1024)} KiB`:'Loading saved recordings …'}</small></div>${v.sessions&&!sessions.length?'<p class="muted">No saved recordings yet. Press SW2 to start/stop; completed recordings sync automatically.</p>':''}${v.selected?`<div class="recordingNav" data-ui-key="recording-navigation"><label>View <select aria-label="Recording view" onchange="setRecordingView('${esc(n.mac)}',this.value)"><option value="full" ${v.view!=='minute'?'selected':''}>Full recording</option><option value="minute" ${v.view==='minute'?'selected':''}>Minute detail</option></select></label><button type="button" class="btn secondary" ${v.view!=='minute'||v.endMs<=Math.min(60000,duration)?'disabled':''} onclick="moveRecording('${esc(n.mac)}',-60000)">Previous minute</button><span>${v.view==='minute'?Math.max(0,(v.endMs-60000)/1000).toFixed(0):'0'}–${(v.endMs/1000).toFixed(0)} s</span><button type="button" class="btn secondary" ${v.view!=='minute'||v.endMs>=duration?'disabled':''} onclick="moveRecording('${esc(n.mac)}',60000)">Next minute</button></div><div class="recordFiles" data-ui-key="recording-files"><button type="button" class="btn secondary" ${v.busy||v.refreshing||v.missing?'disabled':''} onclick="reloadRecording('${esc(n.mac)}')">${v.waitingForSync?'Show available data':'Load latest data'}</button><button type="button" class="btn secondary" ${v.exportBusy?'disabled':''} onclick="exportRecording('${esc(n.mac)}')">Export recording</button><button type="button" class="btn danger" ${v.exportBusy?'disabled':''} onclick="deleteRecording('${esc(n.mac)}')">Delete recording</button></div>`:''}${v.waitingForSync?`<p class="muted" role="status">Waiting for synchronization · ${v.waitingInfo?.stored||0} / ${v.waitingInfo?.expected||0} records. No partial graph is drawn automatically.</p>`:''}${v.selected&&!v.waitingForSync&&v.updatesAvailable?'<p class="muted" role="status">New synchronized data available. The graph stays fixed until you choose Load latest data.</p>':''}${v.selected&&v.missing?'<p class="muted" role="status">Recording no longer on station. The loaded graph remains available.</p>':''}${v.exportBusy?`<p class="muted" role="status" data-ui-key="recording-export">Exporting recording · ${Number(v.exportProgress)||0} records loaded <button type="button" class="btn secondary" onclick="cancelRecordingExport('${esc(n.mac)}')">Cancel export</button></p>`:''}${v.busy?`<p class="muted" data-ui-key="recording-progress">Loading recording …${v.loadingRecords?` (${v.loadedRecords||0}/${v.loadingRecords})`:''}</p>`:''}${v.error?`<p class="muted" role="status" data-ui-key="recording-error">${esc(v.error)} <button type="button" class="btn secondary" onclick="selectRecording('${esc(n.mac)}','${esc(v.selected)}',${Number(v.endMs)||0})">Retry</button></p>`:''}</div>`;
 }
 function recordingAvailableMs(info){return info.complete?Number(info.durationMs)||0:Math.min(Number(info.durationMs)||0,Number(info.availableMs??info.durationMs)||0)}
 async function loadRecordings(mac,silent=false){
@@ -940,9 +1174,11 @@ function chartDisplayPoints(segment,filter){
     return {...p,v:neighbours.reduce((sum,q)=>sum+q.v,0)/neighbours.length};
   });
 }
-function chartScale(values,minSpan=0,reference=null){
-  let low=Infinity,high=-Infinity;for(const value of values){low=Math.min(low,value);high=Math.max(high,value)}
-  if(reference!==null){low=Math.min(low,reference);high=Math.max(high,reference)}
+function isSortedByT(points){for(let i=1;i<points.length;i++)if(points[i].t<points[i-1].t)return false;return true}
+function chartScale(values,minSpan=0,reference=null,preMin=Infinity,preMax=-Infinity){
+  let low=preMin,high=preMax;
+  if(low===Infinity&&values){for(let i=0;i<values.length;i++){const v=values[i];if(v<low)low=v;if(v>high)high=v}}
+  if(reference!==null){if(reference<low)low=reference;if(reference>high)high=reference}
   const centre=(low+high)/2,span=Math.max(high-low,minSpan,Math.abs(centre)*.001,.02)*1.16;
   low=centre-span/2;high=centre+span/2;
   const rough=span/4,power=10**Math.floor(Math.log10(rough)),step=[1,2,2.5,5,10].map(v=>v*power).find(v=>v>=rough)||power*10;
@@ -1066,11 +1302,37 @@ function liveHover(e){
 function liveCharts(n,history){const endTime=n._archiveEnd??Date.now(),type=Number(n.sensorType),chartSeconds=n._archiveWindowSeconds??60,footer=`<div class="muted" style="font-size:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px"><span>${n._archiveEnd!=null?'Saved recording snapshot':'Live RAM window (1 min)'} · gaps retained</span>${n._archiveEnd!=null?'':`<button type="button" class="btn secondary" onclick="exportHistory('${esc(n.mac)}')">CSV</button>`}</div>`,colors=['var(--series-blue)','var(--series-orange)','var(--series-purple)'],filter=chartFilters[n.mac]||'raw',toolbar='<div class="chartToolbar">'+chartFilterControl(n)+'<span class="chartFilterNote">'+(n.motionReference?.enabled&&type===3?'Axes relative to resting reference; CSV keeps raw samples':filter==='smooth'?'3-sample visual smooth · cursor & CSV keep raw samples':'Raw samples')+'</span></div>',fast=n._archiveEnd!=null||n.recording?.state===2||[4,5].includes(Number(n.operatingMode)),gapMs=n._archiveEnd!=null?250:fast?500:Math.max(250,Number(n.sleepSeconds||1)*1500);if(type===3){const plotted=history.map(p=>{const q={...p};for(const key of ['ax','ay','az','gx','gy','gz'])if(p[key]!=null)q[key]=motionValue(n,key,p[key]);return q});return toolbar+`<div style="width:100%">${livePlot('Acceleration X / Y / Z','g',['ax','ay','az'].map((k,i)=>liveSeries(plotted,k,colors[i],['X','Y','Z'][i])),chartSeconds,n.motionReference?.enabled ? .05 : 2,0,gapMs,3,endTime,filter)}${livePlot('Angular rate X / Y / Z','°/s',['gx','gy','gz'].map((k,i)=>liveSeries(plotted,k,colors[i],['X','Y','Z'][i])),chartSeconds,n.motionReference?.enabled?1:20,0,gapMs,n.motionReference?.enabled?2:1,endTime,filter)}${footer}</div>`}if(type===4){const points=history.filter(p=>p.temperature!=null&&Number.isFinite(Number(p.temperature))),values=points.map(p=>Number(p.temperature)),stable=temperatureFeedback(points,endTime).stable;return toolbar+`<div style="width:100%">${livePlot('Temperature trend','°C',[liveSeries(history,'temperature','var(--brand)','TMP117')],chartSeconds,.1,null,fast?1800:Math.max(1800,Number(n.sleepSeconds||1)*1500),3,endTime,filter)}<p class="muted" style="font-size:12px;margin:0 0 8px">${values.length?`Range ${Math.min(...values).toFixed(3)}–${Math.max(...values).toFixed(3)} °C · Δ ${(values.at(-1)-values[0]).toFixed(3)} °C · `:''}${stable?'Stable over last 10 s':'Settling'}</p>${footer}</div>`}const detail=pulseWindows[n.mac]??(n._archiveEnd!=null?0:10),windowSeconds=detail===0?chartSeconds:detail,wave=history.flatMap(p=>(p.wave||[]).map(w=>({...w,gap:p.gap}))).filter(w=>w.t>=endTime-windowSeconds*1000&&w.t<=endTime),series=['red','infrared'].map((key,i)=>{const valid=wave.filter(w=>!w.gap&&Number(w[key])>0),mean=valid.reduce((sum,w)=>sum+Number(w[key]),0)/Math.max(1,valid.length);return{key,label:key==='red'?'Red':'Infrared',color:i?'var(--series-blue)':'var(--series-orange)',points:valid.map(w=>({t:w.t,v:100*(Number(w[key])/mean-1)}))}});return toolbar+`<div style="width:100%">${livePlot('Heart rate trend','bpm',[liveSeries(history,'heartRate','var(--series-purple)','Pulse','estimateT')],chartSeconds,20,null,1800,0,endTime,filter)}<label class="chartFilter" style="margin-bottom:6px">Waveform window <select aria-label="Pulse waveform window" onchange="setPulseWindow('${esc(n.mac)}',this.value)">${(n._archiveEnd!=null?[0,10,60]:[10,60]).map(v=>`<option value="${v}" ${v===detail?'selected':''}>${v===0?'Full recording view':v+' seconds'}</option>`).join('')}</select></label>${livePlot('Optical pulse waveform','% from window mean',series,windowSeconds,.1,0,100,2,endTime,filter)}${footer}</div>`}
 const chartDefinitions={heartRate:{label:'Heart rate',unit:'bpm',cap:512,digits:1},red:{label:'Red optical signal',unit:'counts',cap:256,digits:0},infrared:{label:'Infrared optical signal',unit:'counts',cap:256,digits:0},ax:{label:'Acceleration X',unit:'g',cap:128,digits:3},ay:{label:'Acceleration Y',unit:'g',cap:128,digits:3},az:{label:'Acceleration Z',unit:'g',cap:128,digits:3},gx:{label:'Angular rate X',unit:'°/s',cap:128,digits:1},gy:{label:'Angular rate Y',unit:'°/s',cap:128,digits:1},gz:{label:'Angular rate Z',unit:'°/s',cap:128,digits:1},peakAcceleration:{label:'Peak acceleration magnitude',unit:'g',cap:128,digits:3},peakAngularRate:{label:'Peak angular rate magnitude',unit:'°/s',cap:128,digits:1},temperature:{label:'Temperature',unit:'°C',cap:1,digits:3},humidity:{label:'Humidity',unit:'%',cap:2,digits:1},pressure:{label:'Pressure',unit:'hPa',cap:4,digits:0},iaq:{label:'Static IAQ',unit:'',cap:8,digits:0},gas:{label:'Gas resistance',unit:'kΩ',cap:64,digits:1},eco2:{label:'eCO₂ (CCS811)',unit:'ppm',cap:4096,digits:0},tvoc:{label:'TVOC (CCS811)',unit:'ppb',cap:4096,digits:0},distanceMm:{label:'Distance (VL53L1X)',unit:'mm',cap:2048,digits:0},signalRate:{label:'Signal rate',unit:'kcps',cap:2048,digits:0},ambientRate:{label:'Ambient rate',unit:'kcps',cap:2048,digits:0},spectralClear:{label:'Clear spectrum',unit:'counts',cap:1024,digits:0},spectralNir:{label:'NIR spectrum',unit:'counts',cap:1024,digits:0},battery:{label:'Battery voltage',unit:'V',cap:16,digits:3}};
 function availableChartMetrics(n){if(Number(n.telemetryFlags)&256)return ['battery'];const t=Number(n.sensorType),caps=Number(n.capabilities||16)|(t===3?128:t===4?1:t===5?768:t===6?5:t===8?4096:t===9?2048:t===10?1024:0);return Object.keys(chartDefinitions).filter(key=>(caps&chartDefinitions[key].cap)!==0)}
+const chartViewState={},pendingChartAnim={};
+function queueChartAnim(mac,metricChange=false){
+  const prev=chartViewState[mac];
+  pendingChartAnim[mac]={prevWindowMs:prev?prev.windowMs:86400000,metricChange,at:Date.now()};
+}
+function applyChartGrowAnimation(){
+  if(!selectedSensorMac)return;
+  const anim=pendingChartAnim[selectedSensorMac];
+  if(!anim||historyLoading[selectedSensorMac])return;
+  if(Date.now()-anim.at>12000){delete pendingChartAnim[selectedSensorMac];return}
+  const svg=document.querySelector('#sensorGrid .historySvg'),body=svg?.querySelector('.chartPlotBody');
+  if(!svg||!body||typeof body.animate!=='function')return;
+  delete pendingChartAnim[selectedSensorMac];
+  body.getAnimations?.().forEach(a=>a.cancel());
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const nextW=Number(svg.dataset.window)||86400000,padLeft=Number(svg.dataset.padLeft||64),plotW=Number(svg.dataset.plotWidth||520);
+  if(anim.metricChange){
+    body.animate([{transform:'translateY(5px)',opacity:.5},{transform:'translateY(0)',opacity:1}],{duration:190,easing:'cubic-bezier(.22,1,.36,1)'});
+    return;
+  }
+  if(!anim.prevWindowMs||nextW===anim.prevWindowMs)return;
+  body.style.transformOrigin=(padLeft+plotW)+'px 90px';
+  const expanding=nextW>anim.prevWindowMs;
+  const fromScale=expanding?Math.max(.26,Math.min(.86,anim.prevWindowMs/nextW)):Math.min(1.36,Math.max(1.12,Math.sqrt(anim.prevWindowMs/nextW)));
+  body.animate([{transform:`scaleX(${fromScale.toFixed(3)})`,opacity:.72},{transform:'scaleX(1)',opacity:1}],{duration:expanding?260:210,easing:'cubic-bezier(.22,1,.36,1)'});
+}
 function refreshChartHistory(mac){
   const n=(statusData.sensors||[]).find(sensor=>sensor.mac===mac);
   if(!n?.normalHistory||selectedSensorMac!==mac)return;
   const requested=chartWindows[mac]??86400,range=historyRanges[mac];
-  if(historyPrefetch?.mac===mac&&historyPrefetch.controller===historyLoadController&&!historyLoadController.signal.aborted&&chartEnds[mac]==null&&requested!=='all'&&Number(requested)<=604800){
+  if(historyPrefetch?.mac===mac&&historyPrefetch.controller===historyLoadController&&!historyLoadController.signal.aborted&&chartEnds[mac]==null&&requested!=='all'&&Number(requested)<=(historyPrefetch.windowSeconds||604800)){
     const after=Math.max(0,Math.floor((Date.now()-Number(requested)*1000)/1000)-1);
     if(range&&after>=range.after)delete historyLoading[mac];else historyLoading[mac]=true;
     return;
@@ -1078,7 +1340,7 @@ function refreshChartHistory(mac){
   historyLoadController?.abort();historyLoadController=null;historyLoadSerial++;delete historyLoading[mac];
   syncHistories(statusData.sensors||[]).then(()=>{if(selectedSensorMac===mac)renderSensors((statusData.sensors||[]).filter(sensor=>sensor.provisioned));});
 }
-function setChartWindow(mac,value){chartWindows[mac]=value==='all'?'all':Number(value);refreshChartHistory(mac);renderSensors(statusData.sensors.filter(n=>n.provisioned))}
+function setChartWindow(mac,value){queueChartAnim(mac,false);chartWindows[mac]=value==='all'?'all':Number(value);refreshChartHistory(mac);renderSensors(statusData.sensors.filter(n=>n.provisioned))}
 async function exportHistory(mac){
   if(historyPartial[mac]){
     if(historyLoadController&&historyPrefetch?.controller===historyLoadController){historyLoadController.abort();historyLoadController=null;historyLoadSerial++;delete historyLoading[mac];}
@@ -1089,7 +1351,8 @@ async function exportHistory(mac){
   }
   const records=getHistory(mac),points=records.flatMap(p=>[{...p,kind:'report',spectralClear:Array.isArray(p.spectral)?p.spectral[8]:'',spectralNir:Array.isArray(p.spectral)?p.spectral[9]:'',spectralAll:Array.isArray(p.spectral)?p.spectral.join(';'):''},...(p.wave||[]).map(w=>({...w,kind:'optical'}))]).sort((a,b)=>a.t-b.t),keys=['kind','t','receivedT','estimateT','windowMs','heartRate','red','infrared','ax','ay','az','gx','gy','gz','peakAcceleration','peakAngularRate','steps','activeSeconds','quality','pulseStatus','gap','temperature','humidity','pressure','iaq','iaqAccuracy','gas','eco2','tvoc','distanceMm','signalRate','ambientRate','rangeStatus','spectralClear','spectralNir','spectralAll','battery'];const csv=keys.join(',')+'\n'+points.map(p=>keys.map(k=>p[k]??'').join(',')).join('\n'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='sensor-'+mac.replaceAll(':','')+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
-function setChartMetric(mac,key){chartMetrics[mac]=key;renderSensors(statusData.sensors.filter(n=>n.provisioned))}
+function setChartMetric(mac,key){queueChartAnim(mac,true);chartMetrics[mac]=key;renderSensors(statusData.sensors.filter(n=>n.provisioned))}
+function historyWindowLabel(seconds){return({300:'5 min',900:'15 min',3600:'1 h',43200:'12 h',86400:'1 day',604800:'7 days',1209600:'14 days'})[seconds]||historyStepLabel(seconds)}
 function historyStepLabel(seconds){const value=Math.max(.2,Number(seconds)||1);if(value<1)return`${Math.round(value*1000)} milliseconds`;if(value%31536000===0){const years=value/31536000;return`${years} ${years===1?'year':'years'}`}if(value%86400===0){const days=value/86400;return`${days} ${days===1?'day':'days'}`}if(value%3600===0){const hours=value/3600;return`${hours} ${hours===1?'hour':'hours'}`}if(value%60===0){const minutes=value/60;return`${minutes} ${minutes===1?'minute':'minutes'}`}return`${value} ${value===1?'second':'seconds'}`}function historyContinuitySeconds(history,bucketSeconds){const base=Math.max(.2,Number(bucketSeconds)||1),cutoff=0,times=history.map(p=>Number(p.t)).filter(t=>Number.isFinite(t)&&t>=cutoff).sort((a,b)=>a-b),occurrences=new Map;for(let i=1;i<times.length;i++){const gap=Math.round((times[i]-times[i-1])/1000);if(gap<base||gap>86400)continue;occurrences.set(gap,(occurrences.get(gap)||0)+1)}let continuity=base;occurrences.forEach((count,gap)=>{if(gap>continuity&&(count>=2||(times.length<6&&gap<=3600)))continuity=gap});return continuity}function moveChartHistory(mac,direction){
   if(direction===0){delete chartEnds[mac];refreshChartHistory(mac);renderSensors((statusData.sensors||[]).filter(n=>n.provisioned));return}
   const n=(statusData.sensors||[]).find(n=>n.mac===mac);if(!n)return;
@@ -1098,7 +1361,7 @@ function historyStepLabel(seconds){const value=Math.max(.2,Number(seconds)||1);i
   refreshChartHistory(mac);renderSensors((statusData.sensors||[]).filter(n=>n.provisioned));
 }
 function historyRangeLabel(start,end){
-  const format=time=>new Date(time).toLocaleString([],{year:'numeric',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const format=time=>new Date(time).toLocaleString([],{year:'numeric',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   return format(start)+' – '+format(end);
 }
 function chartMove(e){
@@ -1113,37 +1376,79 @@ function chartMove(e){
   chartReadout(svg,best.t,[{label:svg.dataset.label,v:best.v,color:'var(--brand)'}]);
   g.querySelector('.tooltip').textContent=chartTimestamp(svg,best.t)+' · '+best.v.toFixed(Number(svg.dataset.digits))+' '+svg.dataset.unit;
 }
-function chartSvg(samples,definition,bucketSeconds,continuitySeconds,windowSeconds=86400,filter='raw',end=Date.now(),loading=false){
+function chartSvg(rawSamples,definition,bucketSeconds,continuitySeconds,windowSeconds=86400,filter='raw',end=Date.now(),loading=false){
   const now=end,windowMs=Math.max(1,windowSeconds)*1000,start=now-windowMs;
-  samples=samples.filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.v)&&p.t>=start&&p.t<=now).sort((a,b)=>a.t-b.t);
-  if(!samples.length)return loading?'<div class="chartLoadingBox">Loading selected history …</div>':'<div class="muted chartEmpty">No measurements in the selected '+historyStepLabel(windowSeconds)+' window ('+esc(historyRangeLabel(start,now))+'). Sensor readings arrive every '+historyStepLabel(bucketSeconds)+'.</div>';
-  let minV=Infinity,maxV=-Infinity,sumV=0;
-  for(const p of samples){if(p.v<minV)minV=p.v;if(p.v>maxV)maxV=p.v;sumV+=p.v}
-  const avgV=sumV/samples.length,scale=chartScale(samples.map(p=>p.v)),span=scale.high-scale.low,lay=chartLayout(scale,definition.digits),x=t=>lay.padLeft+(t-start)*lay.plotW/windowMs,y=v=>156-(v-scale.low)*132/span,maximumGap=Math.max(350,Number(continuitySeconds||bucketSeconds||1800)*1500),segments=chartSegments(samples,maximumGap),visible=samples.length>1200?new Set(chartReducePoints(samples)):null,simplified=samples.length>1200,gradId='cg_'+String(definition.key||definition.label||'v').replace(/[^a-zA-Z0-9]/g,''),grid=[];
+  const samples=[];let minV=Infinity,maxV=-Infinity,sumV=0,sorted=true,prevT=-Infinity;
+  for(let i=0;i<rawSamples.length;i++){
+    const p=rawSamples[i];
+    if(Number.isFinite(p.t)&&Number.isFinite(p.v)&&p.t>=start&&p.t<=now){
+      if(p.t<prevT)sorted=false;
+      prevT=p.t;
+      if(p.v<minV)minV=p.v;
+      if(p.v>maxV)maxV=p.v;
+      sumV+=p.v;
+      samples.push(p);
+    }
+  }
+  if(!samples.length)return loading?'<div class="chartLoadingBox">Loading selected history …</div>':'<div class="muted chartEmpty">No measurements in the selected '+historyWindowLabel(windowSeconds)+' window ('+esc(historyRangeLabel(start,now))+'). Sensor readings arrive every '+historyStepLabel(bucketSeconds)+'.</div>';
+  if(!sorted)samples.sort((a,b)=>a.t-b.t);
+  const avgV=sumV/samples.length,scale=chartScale(null,0,null,minV,maxV),span=scale.high-scale.low,lay=chartLayout(scale,definition.digits),x=t=>lay.padLeft+(t-start)*lay.plotW/windowMs,y=v=>156-(v-scale.low)*132/span,maximumGap=Math.max(350,Number(continuitySeconds||bucketSeconds||1800)*1500),segments=chartSegments(samples,maximumGap),simplified=samples.length>1200,gradKey=String(definition.key||definition.label||'v').replace(/[^a-zA-Z0-9]/g,''),gradId='cg_'+gradKey,clipId='cc_'+gradKey,grid=[];
   for(let v=scale.low;v<=scale.high+scale.step*.1;v+=scale.step)grid.push('<line class="grid" x1="'+lay.padLeft+'" x2="'+lay.right+'" y1="'+y(v)+'" y2="'+y(v)+'"/><text x="'+(lay.padLeft-8)+'" y="'+(y(v)+4)+'" text-anchor="end">'+v.toFixed(definition.digits)+'</text>');
   for(const f of lay.xFractions){
-    const t=start+f*windowMs,gx=x(t),label=f===1&&now>=Date.now()-1500?'now':windowMs>86400000?new Date(t).toLocaleDateString([],{day:'2-digit',month:'2-digit',...(windowMs>=31536000000?{year:'2-digit'}:{})}):new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',...(windowMs<=900000?{second:'2-digit'}:{})});
+    const t=start+f*windowMs,gx=x(t),label=f===1&&now>=Date.now()-1500?'now':windowMs>86400000?new Date(t).toLocaleDateString([],{day:'2-digit',month:'2-digit',...(windowMs>=31536000000?{year:'2-digit'}:{})}):new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
     grid.push('<line class="minor" x1="'+gx+'" y1="24" x2="'+gx+'" y2="156"/><text x="'+gx+'" y="177" text-anchor="'+(f===0?'start':f===1?'end':'middle')+'">'+esc(label)+'</text>');
   }
-  const lines=segments.map(segment=>{
-    const selected=visible?segment.filter(p=>visible.has(p)):segment;if(!selected.length)return '';
-    const display=filter==='smooth'?chartDisplayPoints(segment,filter).filter((_,i)=>!visible||visible.has(segment[i])):selected;
-    const reduced=chartReducePoints(display);
-    const path=points=>points.map((p,i)=>(i?'L':'M')+x(p.t).toFixed(2)+','+y(p.v).toFixed(2)).join('');
-    const area=reduced.length>1?'<path class="seriesArea" d="'+path(reduced)+'L'+x(reduced[reduced.length-1].t).toFixed(2)+',156L'+x(reduced[0].t).toFixed(2)+',156Z" fill="url(#'+gradId+')"/>':'';
-    const raw=filter==='smooth'&&selected.length>1?'<path class="rawTrace" d="'+path(chartReducePoints(selected))+'" stroke="var(--brand)" fill="none" stroke-width="1"/>':'';
-    const trace=reduced.length>1?'<path class="seriesTrace" d="'+path(reduced)+'" stroke="var(--brand)" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>':'';
-    const marked=selected.length<=120?selected:selected.filter((p,i)=>i===0||i===selected.length-1);
-    return area+raw+trace+marked.map(p=>'<circle class="sample sampleDot" cx="'+x(p.t)+'" cy="'+y(p.v)+'" r="'+(selected.length===1?4:2.6)+'" fill="var(--brand)"/>').join('');
-  }).join(''),unit=definition.unit||'',u=unit?' '+esc(unit):'',d=definition.digits;
+  const path=pts=>{let d='';for(let i=0;i<pts.length;i++)d+=(i?'L':'M')+x(pts[i].t).toFixed(2)+','+y(pts[i].v).toFixed(2);return d};
+  let lines='';
+  if(simplified&&segments.length>120){
+    const kept=new Set(chartReducePoints(samples,900));
+    for(const segment of segments){
+      const selected=segment.filter(p=>kept.has(p));if(!selected.length)continue;
+      const display=filter==='smooth'?chartDisplayPoints(segment,filter).filter((_,i)=>kept.has(segment[i])):selected;
+      const area=display.length>1?'<path class="seriesArea" d="'+path(display)+'L'+x(display[display.length-1].t).toFixed(2)+',156L'+x(display[0].t).toFixed(2)+',156Z" fill="url(#'+gradId+')"/>':'';
+      const raw=filter==='smooth'&&selected.length>1?'<path class="rawTrace" d="'+path(selected)+'" stroke="var(--brand)" fill="none" stroke-width="1"/>':'';
+      const trace=display.length>1?'<path class="seriesTrace" d="'+path(display)+'" stroke="var(--brand)" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>':'';
+      const marked=selected.length===1?selected:[selected[0],selected[selected.length-1]];
+      lines+=area+raw+trace+marked.map(p=>'<circle class="sample sampleDot" cx="'+x(p.t).toFixed(2)+'" cy="'+y(p.v).toFixed(2)+'" r="'+(selected.length===1?4:2.6)+'" fill="var(--brand)"/>').join('');
+    }
+  }else{
+    for(const segment of segments){
+      const budget=Math.max(12,Math.round(900*segment.length/samples.length));
+      const display=filter==='smooth'?chartDisplayPoints(segment,filter):segment;
+      const reduced=chartReducePoints(display,budget);
+      const area=reduced.length>1?'<path class="seriesArea" d="'+path(reduced)+'L'+x(reduced[reduced.length-1].t).toFixed(2)+',156L'+x(reduced[0].t).toFixed(2)+',156Z" fill="url(#'+gradId+')"/>':'';
+      const raw=filter==='smooth'&&segment.length>1?'<path class="rawTrace" d="'+path(chartReducePoints(segment,budget))+'" stroke="var(--brand)" fill="none" stroke-width="1"/>':'';
+      const trace=reduced.length>1?'<path class="seriesTrace" d="'+path(reduced)+'" stroke="var(--brand)" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>':'';
+      const marked=segment.length<=120?segment:[segment[0],segment[segment.length-1]];
+      lines+=area+raw+trace+marked.map(p=>'<circle class="sample sampleDot" cx="'+x(p.t).toFixed(2)+'" cy="'+y(p.v).toFixed(2)+'" r="'+(segment.length===1?4:2.6)+'" fill="var(--brand)"/>').join('');
+    }
+  }
+  const unit=definition.unit||'',u=unit?' '+esc(unit):'',d=definition.digits;
   const stats=`<span class="plotStats"><span class="plotStatPill">Min ${minV.toFixed(d)}${u}</span><span class="plotStatPill">Avg ${avgV.toFixed(d)}${u}</span><span class="plotStatPill">Max ${maxV.toFixed(d)}${u}</span><span class="plotPtsCount">${samples.length} pt${samples.length===1?'':'s'}${simplified?' · simplified':''}</span></span>`;
-  return '<div class="historyPlot"><div class="plotHeading"><b>'+esc(definition.label)+(unit?' <small class="muted">('+esc(unit)+')</small>':'')+'</b>'+stats+'</div><svg class="chart historySvg" viewBox="0 0 600 190" role="img" tabindex="0" aria-label="'+esc(definition.label)+' history for the selected time window" data-pad-left="'+lay.padLeft+'" data-plot-width="'+lay.plotW+'" data-digits="'+d+'" data-unit="'+esc(unit)+'" data-label="'+esc(definition.label)+'" '+chartSamplesAttribute(samples)+' data-start="'+start+'" data-end="'+end+'" data-window="'+windowMs+'" data-low="'+scale.low+'" data-span="'+span+'" data-filter="'+filter+'" onpointermove="chartPointerMove(event,chartMove)" onpointerdown="chartPointerDown(event,chartMove)" onpointerup="chartPointerUp(event,chartMove)" onpointercancel="delete this._chartGesture" onpointerleave="chartLeave(this)" onkeydown="chartKey(event,chartMove)"><defs><linearGradient id="'+gradId+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--brand)" stop-opacity=".18"/><stop offset="100%" stop-color="var(--brand)" stop-opacity="0"/></linearGradient></defs>'+grid.join('')+lines+'<g class="hoverCursor" style="display:none"><line class="cursor" y1="24" y2="156"/><circle class="cursorDot" r="4"/><text class="tooltip cursorSummary" x="'+lay.padLeft+'" y="188"></text></g></svg><div class="chartReadout"><span class="muted">Tap or hover chart for exact values.</span></div></div>';
+  return '<div class="historyPlot"><div class="plotHeading"><b>'+esc(definition.label)+(unit?' <small class="muted">('+esc(unit)+')</small>':'')+'</b>'+stats+'</div><svg class="chart historySvg" viewBox="0 0 600 190" role="img" tabindex="0" aria-label="'+esc(definition.label)+' history for the selected time window" data-pad-left="'+lay.padLeft+'" data-plot-width="'+lay.plotW+'" data-digits="'+d+'" data-unit="'+esc(unit)+'" data-label="'+esc(definition.label)+'" '+chartSamplesAttribute(samples)+' data-start="'+start+'" data-end="'+end+'" data-window="'+windowMs+'" data-low="'+scale.low+'" data-span="'+span+'" data-filter="'+filter+'" onpointermove="chartPointerMove(event,chartMove)" onpointerdown="chartPointerDown(event,chartMove)" onpointerup="chartPointerUp(event,chartMove)" onpointercancel="delete this._chartGesture" onpointerleave="chartLeave(this)" onkeydown="chartKey(event,chartMove)"><defs><linearGradient id="'+gradId+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--brand)" stop-opacity=".18"/><stop offset="100%" stop-color="var(--brand)" stop-opacity="0"/></linearGradient><clipPath id="'+clipId+'"><rect x="'+lay.padLeft+'" y="16" width="'+lay.plotW+'" height="148"/></clipPath></defs>'+grid.join('')+'<g class="chartPlotBody" clip-path="url(#'+clipId+')">'+lines+'</g><g class="hoverCursor" style="display:none"><line class="cursor" y1="24" y2="156"/><circle class="cursorDot" r="4"/><text class="tooltip cursorSummary" x="'+lay.padLeft+'" y="188"></text></g></svg><div class="chartReadout"><span class="muted">Tap or hover chart for exact values.</span></div></div>';
 }
 function channelOptions(selected=-1){const value=String(selected),local=config.thingSpeakChannels||[],localIds=new Set(local.map(p=>p.channelId));return `<option value="-1" ${value==='-1'?'selected':''}>Without ThingSpeak</option>`+local.map(p=>`<option value="${p.slot}" ${String(p.slot)===value?'selected':''}>Local: ${esc(p.name)} · ID ${p.channelId}</option>`).join('')+remoteChannels.filter(c=>!localIds.has(c.id)).map(c=>`<option value="r${c.id}" ${`r${c.id}`===value?'selected':''}>ThingSpeak: ${esc(c.name)} · ID ${c.id}</option>`).join('')}
-function openSensorWizard(mac,start=0){wizardGeneration++;currentSensor=statusData.sensors.find(n=>n.mac===mac);if(!currentSensor)return;wizardStep=start;$('wizardTitle').textContent=currentSensor.provisioned?'Edit sensor':'Add new sensor';$('wizardSubtitle').textContent=`${currentSensor.mac} · PCB V${currentSensor.pcbVersion} · detected: ${sensorTypeName(currentSensor.sensorType)}`;$('wizardMac').value=currentSensor.mac;$('wizardName').value=currentSensor.name;const selectedType=!currentSensor.provisioned&&Number(currentSensor.configuredSensorType)===0&&Number(currentSensor.sensorType)>0?currentSensor.sensorType:currentSensor.configuredSensorType;$('wizardSensorType').value=String(selectedType??0);$('wizardTemperatureOffset').value=Number(currentSensor.temperatureOffsetC??0.466).toFixed(3);$('wizardInterval').innerHTML=intervalControl('sleepSeconds',!currentSensor.provisioned&&[3,4].includes(Number(selectedType))?1:currentSensor.sleepSeconds);delete $('wizardInterval').dataset.bound;$('batteryReferenceVoltage').value='';$('resetBatteryCalibration').checked=false;$('batteryCalibrationState').textContent=`Latest: ${currentSensor.batteryMv?metric(currentSensor.batteryMv/1000,3)+' V':'unavailable'} · factor ${metric(currentSensor.batteryCalibrationFactor??1,4)}`;$('iaqCalibrationState').textContent=iaqCalibrationText(currentSensor);$('wizardProfile').innerHTML=channelOptions(currentSensor.profileSlot);$('wizardUpload').checked=currentSensor.uploadEnabled;[['wizardTemperature','temperatureField'],['wizardHumidity','humidityField'],['wizardPressure','pressureField'],['wizardIaq','iaqField'],['wizardGasResistance','gasResistanceField'],['wizardBattery','batteryField']].forEach(([id,key])=>$(id).innerHTML=fieldOptions(currentSensor[key]));$('quickChannel').classList.remove('on');bindIntervals($('sensorModal'));updateSensorTypeHint();updateProfileHint();drawWizard();$('sensorModal').classList.add('on')}
+let wizardOpener=null;
+function setWizardVisible(visible){
+  const modal=$('sensorModal');
+  if(visible&&!modal.classList.contains('on'))wizardOpener=document.activeElement;
+  modal.classList.toggle('on',visible);
+  for(const node of document.querySelectorAll('body > header,body > main'))node.inert=visible;
+  if(visible){
+    modal.scrollTop=0;
+    $('closeWizard').focus({preventScroll:true});
+  }else{
+    if(wizardOpener?.isConnected)wizardOpener.focus({preventScroll:true});
+    wizardOpener=null;
+  }
+}
+$('sensorModal').addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();closeWizard()}
+});
+function openSensorWizard(mac,start=0){$('maintenance').open=false;wizardGeneration++;currentSensor=statusData.sensors.find(n=>n.mac===mac);if(!currentSensor)return;wizardStep=start;$('wizardTitle').textContent=currentSensor.provisioned?'Edit sensor':'Add new sensor';$('wizardSubtitle').textContent=`${currentSensor.mac} · PCB V${currentSensor.pcbVersion} · detected: ${sensorTypeName(currentSensor.sensorType)}`;$('wizardMac').value=currentSensor.mac;$('wizardName').value=currentSensor.name;const selectedType=!currentSensor.provisioned&&Number(currentSensor.configuredSensorType)===0&&Number(currentSensor.sensorType)>0?currentSensor.sensorType:currentSensor.configuredSensorType;$('wizardSensorType').value=String(selectedType??0);$('wizardTemperatureOffset').value=Number(currentSensor.temperatureOffsetC??0.466).toFixed(3);$('wizardInterval').innerHTML=intervalControl('sleepSeconds',!currentSensor.provisioned&&[3,4].includes(Number(selectedType))?1:currentSensor.sleepSeconds);delete $('wizardInterval').dataset.bound;$('batteryReferenceVoltage').value='';$('resetBatteryCalibration').checked=false;$('batteryCalibrationState').textContent=`Latest: ${currentSensor.batteryMv?metric(currentSensor.batteryMv/1000,3)+' V':'unavailable'} · factor ${metric(currentSensor.batteryCalibrationFactor??1,4)}`;$('iaqCalibrationState').textContent=iaqCalibrationText(currentSensor);$('wizardProfile').innerHTML=channelOptions(currentSensor.profileSlot);$('wizardUpload').checked=currentSensor.uploadEnabled;[['wizardTemperature','temperatureField'],['wizardHumidity','humidityField'],['wizardPressure','pressureField'],['wizardIaq','iaqField'],['wizardGasResistance','gasResistanceField'],['wizardBattery','batteryField']].forEach(([id,key])=>$(id).innerHTML=fieldOptions(currentSensor[key]));$('quickChannel').classList.remove('on');bindIntervals($('sensorModal'));updateSensorTypeHint();updateProfileHint();drawWizard();setWizardVisible(true)}
 function wizardEffectiveType(){const type=Number($('wizardSensorType').value);return type===0?Number(currentSensor?.sensorType||0):type}
-function drawWizard(){const live=[3,4,5].includes(wizardEffectiveType()),existing=currentSensor&&currentSensor.provisioned;if(live&&wizardStep>0)wizardStep=0;document.querySelectorAll('.wizardStep').forEach((s,i)=>s.classList.toggle('on',i===wizardStep));$('wizardProgress').style.display=live?'none':'flex';$('wizardProgress').innerHTML=[0,1,2].map(i=>`<i class="${i<=wizardStep?'on':''}"></i>`).join('');$('resetSensor').style.display=existing&&wizardStep===0?'inline-flex':'none';$('deleteSensor').style.display=currentSensor&&!currentSensor.resetPending&&wizardStep===0?'inline-flex':'none';$('wizardBack').style.visibility=wizardStep?'visible':'hidden';$('wizardNext').disabled=Boolean(currentSensor?.resetPending);$('wizardNext').textContent=currentSensor?.resetPending?'Waiting for reset':live||wizardStep===2?(existing?'Save changes':'Add sensor'):wizardStep===1&&!$('wizardUpload').checked?(existing?'Save without cloud':'Add locally'):wizardStep===1?'Check fields':'Next'}function closeWizard(){wizardGeneration++;$('sensorModal').classList.remove('on');currentSensor=null}
-function moveWizard(d){if(d>0&&wizardStep===0&&$('wizardName').value.trim()&&[3,4,5].includes(wizardEffectiveType())){saveSensorWizard();return}if(d>0&&wizardStep===0&&!$('wizardName').value.trim()){notify('Please enter a sensor name.',true);return}if(d>0&&wizardStep===1&&$('wizardUpload').checked&&Number($('wizardProfile').value)<0){notify('Select a channel for cloud upload.',true);return}if(d>0&&wizardStep===1&&!$('wizardUpload').checked){saveSensorWizard();return}if(d>0&&wizardStep===2){saveSensorWizard();return}wizardStep=Math.max(0,Math.min(2,wizardStep+d));drawWizard()}
+function drawWizard(){const live=[3,4,5].includes(wizardEffectiveType()),existing=currentSensor&&currentSensor.provisioned;if(live&&wizardStep>0)wizardStep=0;document.querySelectorAll('.wizardStep').forEach((s,i)=>s.classList.toggle('on',i===wizardStep));$('wizardProgress').style.display=live?'none':'flex';$('wizardProgress').innerHTML=[0,1,2].map(i=>`<i class="${i<=wizardStep?'on':''}">${['1 · Sensor','2 · Cloud','3 · Fields'][i]}</i>`).join('');$('resetSensor').style.display=existing&&wizardStep===0?'inline-flex':'none';$('deleteSensor').style.display=currentSensor&&!currentSensor.resetPending&&wizardStep===0?'inline-flex':'none';$('maintenance').hidden=wizardStep!==0||!currentSensor||(!existing&&currentSensor.resetPending);$('wizardBack').hidden=!wizardStep;$('wizardNext').disabled=Boolean(currentSensor?.resetPending);$('wizardNext').textContent=currentSensor?.resetPending?'Waiting for reset':live||wizardStep===2?(existing?'Save changes':'Add sensor'):wizardStep===1&&!$('wizardUpload').checked?(existing?'Save without cloud':'Add locally'):wizardStep===1?'Check fields':'Next'}function closeWizard(){wizardGeneration++;setWizardVisible(false);currentSensor=null}
+function moveWizard(d){if(d>0&&wizardStep===0&&$('wizardName').value.trim()&&[3,4,5].includes(wizardEffectiveType())){saveSensorWizard();return}if(d>0&&wizardStep===0&&!$('wizardName').value.trim()){notify('Please enter a sensor name.',true);return}if(d>0&&wizardStep===1&&$('wizardUpload').checked&&Number($('wizardProfile').value)<0){notify('Select a channel for cloud upload.',true);return}if(d>0&&wizardStep===1&&!$('wizardUpload').checked){saveSensorWizard();return}if(d>0&&wizardStep===2){saveSensorWizard();return}wizardStep=Math.max(0,Math.min(2,wizardStep+d));drawWizard();$('sensorModal').scrollTop=0;}
 function updateProfileHint(){const choice=$('wizardProfile').value;if(choice.startsWith('r')){const c=remoteById(choice.slice(1));$('wizardUpload').disabled=!c||!c.writeApiKey;$('profileHint').textContent=c&&c.writeApiKey?`Cloud channel ${c.id} will be imported when you save. Write API Key: ${c.writeApiKey}`:'This cloud channel has no available Write API Key.';if(!c||!c.writeApiKey)$('wizardUpload').checked=false;return}const slot=Number(choice),p=(config.thingSpeakChannels||[]).find(x=>x.slot===slot);if(!p){$('profileHint').textContent=remoteChannels.length?'Select a local channel or one loaded directly from ThingSpeak.':'The sensor remains local. With a saved User API Key, your account channels are listed here too.';$('wizardUpload').checked=false;$('wizardUpload').disabled=true;return}$('wizardUpload').disabled=!p.writeApiKey;$('profileHint').textContent=p.writeApiKey?`Channel ${p.channelId} · Write API Key ${p.writeApiKey}`:`Channel ${p.channelId} has no Write API Key, so upload is unavailable.`;if(!p.writeApiKey)$('wizardUpload').checked=false}
 function supportedThingSpeakFields(t){if([2,7].includes(t))return new Set(['temperature','humidity','pressure','iaq','gas','battery']);if(t===1)return new Set(['temperature','humidity','pressure','battery']);if(t===6)return new Set(['temperature','pressure','battery']);if([8,9,10,255].includes(t))return new Set(['battery']);return new Set(['temperature','humidity','pressure','iaq','gas','battery'])}
 function sensorProfileMeta(actual){return({
@@ -1185,20 +1490,20 @@ async function resetCurrentIaqCalibration(){if(!currentSensor)return;const isCcs
 async function deleteCurrentSensor(){if(!currentSensor||!confirm('Remove this sensor and its local history from the station? If it remains powered, it will appear as a new sensor at its next check-in.'))return;const mac=currentSensor.mac;try{const j=await apiPost('/api/delete-sensor',new URLSearchParams({mac,pendingOnly:currentSensor.provisioned?'0':'1'}));delete stationHistory[mac];delete historyRevisions[mac];delete historyBuckets[mac];delete historyPartial[mac];delete historyRanges[mac];delete chartMetrics[mac];delete chartWindows[mac];delete chartEnds[mac];delete chartFilters[mac];delete feedbackSessions[mac];delete recoveryMeasurements[mac];const v=recordingViews[mac];if(v){v.controller?.abort();v.exportController?.abort();v.request=(v.request||0)+1;delete recordingViews[mac]}sensorRenderSignature='';notify(j.message);closeWizard();await loadStatus()}catch(e){notify(e.message,true)}}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));async function reconnectDashboard(target='/dashboard'){const overlay=$('restartOverlay'),status=$('restartStatus'),retry=$('retryRestart'),previousUptime=statusData.uptimeMs||Number.MAX_SAFE_INTEGER;retry.dataset.target=target;retry.style.display='none';overlay.classList.add('on');status.textContent='Applying settings. W-Charger is restarting …';await wait(3500);const started=Date.now();while(Date.now()-started<60000){status.textContent=`Looking for station automatically … ${Math.floor((Date.now()-started)/1000)+1} s`;const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4000);try{const r=await fetch('/api/status?reconnect='+Date.now(),{cache:'no-store',signal:controller.signal});if(r.status===401){status.textContent='Station is protected. Opening sign-in …';await wait(400);location.replace('/login');return}if(r.ok){const s=await r.json();if(s.uptimeMs<previousUptime||Date.now()-started>5000){status.textContent='W-Charger is reachable again. Reloading page …';await wait(500);location.replace(target);return}}}catch(e){}finally{clearTimeout(timer)}await wait(1200)}status.textContent='W-Charger is not reachable yet. Check the Wi-Fi connection and try again.';retry.style.display='inline-flex'}
 async function signOut(){const button=$('logoutLink');button.disabled=true;try{await apiPost('/logout',new URLSearchParams());location.replace('/login')}catch(e){button.disabled=false;notify(e.message,true)}}
-function bindForms(){document.querySelectorAll('form[data-api]').forEach(f=>{if(f.dataset.bound)return;f.addEventListener('submit',submitApi);f.dataset.bound='1'})}async function submitApi(e){e.preventDefault();const f=e.currentTarget,b=e.submitter||f.querySelector('[type=submit]');if(f.dataset.api==='/api/factory-reset'&&!confirm('Delete all local W-Charger settings? ThingSpeak channels remain unchanged.'))return;if(f.id==='settingsForm'){const password=$('newAdminPassword').value,confirmation=$('confirmAdminPasswordSettings').value,remove=$('removeAdminPassword').checked;if(remove&&password){notify('Choose either a new password or removal, not both.',true);return}if(password&&password.length<8){notify('The website password must contain at least 8 characters.',true);return}if(password!==confirmation){notify('The new website passwords do not match.',true);return}}if(b)b.disabled=true;try{const body=new URLSearchParams(new FormData(f));if(e.submitter?.dataset.restart==='1')body.set('restartNow','1');const j=await apiPost(f.dataset.api,body);notify(j.message);if(j.restart){reconnectDashboard(f.dataset.api==='/api/factory-reset'?'/':'/dashboard');return}if(j.authenticationChanged){location.replace('/login');return}await loadConfig();await loadStatus();if(f.dataset.api==='/api/station'&&config.userApiKey)await loadRemoteChannels(false)}catch(err){notify(err.message,true)}if(b)b.disabled=false}
+function bindForms(){document.querySelectorAll('form[data-api]').forEach(f=>{if(f.dataset.bound)return;f.addEventListener('submit',submitApi);f.dataset.bound='1'})}async function submitApi(e){e.preventDefault();const f=e.currentTarget,b=e.submitter||f.querySelector('[type=submit]');if(f.dataset.api==='/api/factory-reset'&&!confirm('Delete all local W-Charger settings? ThingSpeak channels remain unchanged.'))return;if(f.id==='settingsForm'){const password=$('newAdminPassword').value,confirmation=$('confirmAdminPasswordSettings').value,remove=$('removeAdminPassword').checked;if(remove&&password){chooseGroup(2);notify('Choose either a new password or removal, not both.',true);return}if(password&&password.length<8){notify('The website password must contain at least 8 characters.',true);return}if(password!==confirmation){chooseGroup(2);notify('The new website passwords do not match.',true);return}}if(b)b.disabled=true;try{const body=new URLSearchParams(new FormData(f));if(e.submitter?.dataset.restart==='1')body.set('restartNow','1');const j=await apiPost(f.dataset.api,body);if(f===prefsForm){changeLabel.textContent='Station settings';changeLabel.className=''}notify(j.message);if(j.restart){reconnectDashboard(f.dataset.api==='/api/factory-reset'?'/':'/dashboard');return}if(j.authenticationChanged){location.replace('/login');return}await loadConfig();await loadStatus();if(f.dataset.api==='/api/station'&&config.userApiKey)await loadRemoteChannels(false)}catch(err){notify(err.message,true)}if(b)b.disabled=false}
 async function scanSettingsWifi(){$('wifiScanButton').disabled=true;$('wifiScanButton').textContent='Scanning …';try{let data=await requestJson('/api/wifi-scan?refresh=1');for(let attempt=0;data.scanning&&attempt<20;attempt++){await wait(400);data=await requestJson('/api/wifi-scan')}setSsidOptions(data.networks||[],config.wifiSsid)}catch(e){notify('Wi-Fi scan failed.',true)}$('wifiScanButton').disabled=false;$('wifiScanButton').textContent='Search networks again'}function setSsidOptions(list,current){const names=[...new Set([current,...list.map(x=>x.ssid)].filter(Boolean))];$('settingsSsid').innerHTML=names.map(s=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`).join('')||'<option value="">No networks found</option>'}
 $('addSensorButton').onclick=()=>{$('pendingPanel').classList.add('on');apiPost('/api/enrollment',new URLSearchParams()).catch(()=>notify('Quick enrollment unavailable. Ordinary discovery continues.',true))};$('closePending').onclick=()=>$('pendingPanel').classList.remove('on');$('wifiScanButton').onclick=scanSettingsWifi;$('loadCloudChannels').onclick=()=>loadRemoteChannels(false);$('cloudCreateForm').onsubmit=createRemoteChannel;$('retryRestart').onclick=()=>reconnectDashboard($('retryRestart').dataset.target||'/dashboard');$('closeWizard').onclick=closeWizard;$('resetSensor').onclick=resetCurrentSensor;$('resetIaqCalibration').onclick=resetCurrentIaqCalibration;if($('wizardZeroMotion'))$('wizardZeroMotion').onclick=async()=>{if(!currentSensor)return;await setMotionZero(currentSensor.mac,false);currentSensor=statusData.sensors.find(n=>n.mac===currentSensor.mac)||currentSensor;updateSensorTypeHint()};if($('wizardClearMotion'))$('wizardClearMotion').onclick=async()=>{if(!currentSensor)return;await setMotionZero(currentSensor.mac,true);currentSensor=statusData.sensors.find(n=>n.mac===currentSensor.mac)||currentSensor;updateSensorTypeHint()};$('deleteSensor').onclick=deleteCurrentSensor;$('wizardBack').onclick=()=>moveWizard(-1);$('wizardNext').onclick=()=>moveWizard(1);$('wizardProfile').onchange=()=>{updateProfileHint();drawWizard()};$('wizardUpload').onchange=drawWizard;$('wizardSensorType').onchange=updateSensorTypeHint;$('showQuickChannel').onclick=()=>$('quickChannel').classList.toggle('on');$('saveQuickChannel').onclick=saveQuickChannel;$('autoCreateChannel').onclick=autoCreateChannel;$('removeAdminPassword').onchange=()=>{const remove=$('removeAdminPassword').checked;$('newAdminPassword').disabled=remove;$('confirmAdminPasswordSettings').disabled=remove;if(remove){$('newAdminPassword').value='';$('confirmAdminPasswordSettings').value=''}};$('sensorModal').onclick=e=>{if(e.target===$('sensorModal'))closeWizard()};const goHome=openDashboardHome;$('homeLogo').onclick=goHome;$('homeLogo').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();goHome()}};
 let firmwareVersions=[];function firmwareLabel(mac){const n=firmwareVersions.find(n=>n.mac===mac);return n?`Software ${n.version} · build ${n.build}`:'Software not reported / OTA base image required'}
 let selectedSensorMac=null,dashboardDraft=null,showHiddenSensors=false,historyLoadController=null,historyLoadSerial=0,historyPrefetch=null;
 let firmwareRequestActive=false;async function loadFirmwareVersions(){if(recordingTransfers||firmwareRequestActive||statusRequestActive||historyLoadController)return;firmwareRequestActive=true;try{const o=await requestJson('/api/ota');firmwareVersions=o.nodes||[];const byMac=new Map(firmwareVersions.map(n=>[n.mac,n]));for(const el of document.querySelectorAll('[data-firmware]')){const n=byMac.get(el.dataset.firmware),text=n?`Software ${n.version} · build ${n.build}`:'Software not reported / OTA base image required';if(el.textContent!==text)el.textContent=text}}catch(e){}finally{firmwareRequestActive=false}}
-document.getElementById('logoutLink').insertAdjacentHTML('beforebegin','<a class="navLink" href="/updates" aria-label="Firmware updates">📦 <span>Firmware updates</span></a>');
+document.getElementById('logoutLink').insertAdjacentHTML('beforebegin','<a class="navLink" href="/updates" aria-label="Firmware updates"><span>Updates</span></a>');
 loadFirmwareVersions();
 setInterval(()=>{if(!document.hidden)loadFirmwareVersions()},15000);
 const metricFocus={};
 const historyMetadata={},historyLoadErrors={},historySources={},historyPartial={},historyRanges={},historyLoading={},readingsExpanded={},deviceExpanded={},historyPayloads=new Map();let historyPayloadSequence=0;
 function dashboardPreferences(){return {order:[],hidden:[],columns:0,comfortable:false,...config.dashboard};}
 function orderedSensors(list){const prefs=dashboardPreferences(),positions=new Map(prefs.order.map((mac,i)=>[mac,i]));return [...list].sort((a,b)=>(positions.get(a.mac)??1000)-(positions.get(b.mac)??1000));}
-function dashboardChrome(){}
+
 function openSensorDetail(mac,metricKey){
   if(selectedSensorMac===mac&&metricKey){
     metricFocus[mac]=true;chartMetrics[mac]=metricKey;
@@ -1226,34 +1531,27 @@ function overviewSensor(source){
   const flags=Number(n.telemetryFlags||0),state=flags&256?'Battery protection active':n.configPending?'Settings pending':flags&1?'Measurement unavailable':n.seen?age(n.ageMs):'Waiting for sensor',intervalText=Number(n.sensorType)===5?'Manual (SW2)':`${historyStepLabel(n.sleepSeconds||1)} interval`;
   return `<article class="card sensor sensorSummary" tabindex="0" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openSensorDetail(this.dataset.uiKey)}" data-ui-key="${esc(n.mac)}" onclick="sensorCardClick(event,'${esc(n.mac)}')"><div class="sensorTop"><button type="button" class="sensorName" onclick="openSensorDetail('${esc(n.mac)}')"><i class="${n.online?'fresh':'fresh stale'}" aria-hidden="true"></i><span class="sensorNameText"><h3>${esc(n.name)}</h3><span class="muted">${sensorTypeName(n.sensorType)}</span></span></button><button type="button" class="btn secondary sensorOpen" aria-label="Open ${esc(n.name)}" onclick="openSensorDetail('${esc(n.mac)}')">›</button></div><div class="values">${values}</div><div class="meta"><span>${esc(state)}</span><span>${esc(intervalText)}</span></div></article>`;
 }
-function decorateSensorDetail(html){
-  const container=document.createElement('div');container.innerHTML=html;
-  const article=container.querySelector('.sensor');if(!article)return html;
-  const mac=selectedSensorMac,values=article.querySelector(':scope > .values'),foot=article.querySelector('.sensorFoot');
-  let readingsDetails=null;
-  if(values){readingsDetails=document.createElement('details');readingsDetails.className='currentReadings';readingsDetails.dataset.uiKey='current-readings';readingsDetails.open=readingsExpanded[mac]??true;readingsDetails.innerHTML='<summary>Current readings</summary>';values.before(readingsDetails);readingsDetails.append(values);}
-  if(foot&&readingsDetails){readingsDetails.before(foot);}
-  const readingFault=values?.querySelector('.readingFault');
-  if(readingFault&&readingsDetails)readingsDetails.before(readingFault);
-  const info=document.createElement('details');info.className='deviceInformation';info.dataset.uiKey='device-information';info.open=Boolean(deviceExpanded[mac]);info.innerHTML='<summary>Device details</summary><div class="deviceContent"></div>';const content=info.lastElementChild;
-  const sensor=(statusData.sensors||[]).find(n=>n.mac===mac);
-  const summaryLine=document.createElement('div');summaryLine.className='muted';summaryLine.style.fontSize='12px';
-  const rssiText=sensor?.seen&&sensor.rssi!=null&&Number.isFinite(Number(sensor.rssi))?` · RSSI ${sensor.rssi} dBm`:'';
-  summaryLine.textContent=`${sensor?.mac||mac} · PCB V${sensor?.pcbVersion||4}${rssiText} · ${firmwareLabel(mac)} · ${sensorModeInfo(sensor).detail}`;
-  content.append(summaryLine);
-  for(const node of [...article.children])if(node.matches('.helper.liveTiming'))content.append(node);
-  const storage=foot?.querySelector('.historyStorageInfo');if(storage)content.append(storage);
-  const cloud=foot?.querySelector(':scope > [data-ui-key="cloud-tag"]');
-  if(cloud){if(sensor?.uploadEnabled)content.append(cloud);else cloud.remove();}
-  article.append(info);return container.innerHTML;
+function historyStorageInfoHtml(n,history){
+  const metadata=n.history||{},bucketSeconds=Number(historyBuckets[n.mac]||n.sleepSeconds||1);
+  return `<div class="historyStorageInfo">${metadata.durablePoints??history.length} saved · ${metadata.pendingPoints||0} buffered · ${historyStepLabel(bucketSeconds)} steps${metadata.capacityPoints?' · capacity ~'+metadata.capacityPoints+' pts':''}${metadata.oldest?' · since '+esc(new Date(Number(metadata.oldest)*1000).toLocaleDateString()):''}${metadata.dropped?' · '+Number(metadata.dropped)+' dropped':''}${metadata.writeFailed?' · Storage full or unavailable':''}. Oldest history is removed when storage reaches capacity.</div>`;
 }
 $('sensorGrid').addEventListener('toggle',event=>{
   if(!selectedSensorMac)return;
   if(event.target.matches('.currentReadings'))readingsExpanded[selectedSensorMac]=event.target.open;
   if(event.target.matches('.deviceInformation'))deviceExpanded[selectedSensorMac]=event.target.open;
 },true);
+function switcher(all,visible){
+ const host=$('sensorDetailBack');
+ let menu=$('jump');
+ if(!selectedSensorMac)return;
+ if(!menu){menu=document.createElement('select');menu.id='jump';menu.ariaLabel='Switch sensor';menu.onchange=()=>openSensorDetail(menu.value);host.append(menu)}
+ const options=(showHiddenSensors?all:visible).map(n=>'<option value="'+esc(n.mac)+'">'+esc(n.name)+'</option>').join('');
+ if(menu._options!==options)menu.innerHTML=menu._options=options;
+ menu.value=selectedSensorMac;
+}
+
 function renderSensors(list){
-  dashboardChrome();const ordered=orderedSensors(list),prefs=dashboardPreferences();
+  const ordered=orderedSensors(list),prefs=dashboardPreferences();
   if(selectedSensorMac&&!ordered.some(n=>n.mac===selectedSensorMac))selectedSensorMac=null;
   const visible=ordered.filter(n=>!prefs.hidden.includes(n.mac)),hiddenCount=ordered.length-visible.length;
   $('dashboardTitle').textContent=selectedSensorMac?'Sensor details':'Your sensors';
@@ -1262,7 +1560,7 @@ function renderSensors(list){
   $('sensorDetailBack').hidden=!selectedSensorMac;$('dashboardTools').hidden=Boolean(selectedSensorMac);
   $('sensorGrid').className='sensorGrid'+(selectedSensorMac?' detailGrid':' overviewGrid')+(prefs.comfortable?' comfortable':'');
   $('sensorGrid').dataset.columns=String(prefs.columns||0);
-  if(selectedSensorMac){renderFullSensors(ordered.filter(n=>n.mac===selectedSensorMac));}
+  switcher(ordered,visible);if(selectedSensorMac){renderFullSensors(ordered.filter(n=>n.mac===selectedSensorMac));}
   else{updateSensorGrid((showHiddenSensors?ordered:visible).map(overviewSensor).join('')||'<div class="card empty">No visible sensors. Open Arrange to show sensors.</div>');}
 }
 function openDashboardLayout(){
@@ -1271,18 +1569,18 @@ function openDashboardLayout(){
 function drawDashboardLayout(){
   const panel=$('dashboardLayout');panel.hidden=false;const d=dashboardDraft;
   d.order=d.order.filter(mac=>(statusData.sensors||[]).some(n=>n.mac===mac&&n.provisioned));
-  const live=(statusData.sensors||[]).some(n=>n.live&&n.provisioned),refreshOptions=live?`<option>Automatic · ${livePollMs()} ms</option>`:[1,2,5,10].map(v=>`<option value="${v}" ${v===dashboardRefreshSeconds?'selected':''}>${v} second${v===1?'':'s'}</option>`).join('');
-  panel.innerHTML='<h2>Arrange dashboard</h2><div class="row"><label>Columns<select id="layoutColumns">'+[[0,'Automatic'],[1,'1 column'],[2,'2 columns'],[3,'3 columns']].map(([v,label])=>`<option value="${v}" ${Number(d.columns)===v?'selected':''}>${label}</option>`).join('')+'</select></label><label>Spacing<select id="layoutComfort"><option value="0">Compact</option><option value="1" '+(d.comfortable?'selected':'')+'>Comfortable</option></select></label></div><label class="dashboardRefreshControl">Page refresh<select id="dashboardRefresh" aria-label="Dashboard refresh interval" '+(live?'disabled':'')+' onchange="setDashboardRefresh(this.value)">'+refreshOptions+'</select></label><div class="layoutRows">'+d.order.map((mac,i)=>{const n=statusData.sensors.find(n=>n.mac===mac);if(!n)return '';return `<div class="layoutRow" draggable="true" data-layout-mac="${esc(mac)}"><span class="layoutName">${esc(n.name)}</span><button type="button" class="btn secondary" aria-label="Move ${esc(n.name)} up" onclick="moveDashboardSensor('${esc(mac)}',-1)" ${i?'':'disabled'}>↑</button><button type="button" class="btn secondary" aria-label="Move ${esc(n.name)} down" onclick="moveDashboardSensor('${esc(mac)}',1)" ${i===d.order.length-1?'disabled':''}>↓</button><label class="layoutVisibility"><input type="checkbox" aria-label="Show ${esc(n.name)}" data-visible-mac="${esc(mac)}" ${d.hidden.includes(mac)?'':'checked'}></label></div>`;}).join('')+'</div><p class="muted" style="font-size:12px">Hidden sensors continue measuring and saving data. Layout is shared on this station.</p><div class="actionRow"><button type="button" class="btn secondary" onclick="cancelDashboardLayout()">Cancel</button><button type="button" class="btn" id="saveDashboardLayoutButton" onclick="saveDashboardLayout()">Save layout</button></div>';
+  const live=(statusData.sensors||[]).some(n=>n.live&&n.provisioned),refreshOptions=live?`<option>Automatic · ${livePollMs()} ms</option>`:[1,2,5,10].map(v=>`<option value="${v}" ${v===(d.refresh??dashboardRefreshSeconds)?'selected':''}>${v} second${v===1?'':'s'}</option>`).join('');
+  panel.innerHTML='<h2>Arrange dashboard</h2><div class="row"><label>Columns<select id="layoutColumns">'+[[0,'Automatic'],[1,'1 column'],[2,'2 columns'],[3,'3 columns']].map(([v,label])=>`<option value="${v}" ${Number(d.columns)===v?'selected':''}>${label}</option>`).join('')+'</select></label><label>Spacing<select id="layoutComfort"><option value="0">Compact</option><option value="1" '+(d.comfortable?'selected':'')+'>Comfortable</option></select></label></div><label class="dashboardRefreshControl">Page refresh · this browser<select id="dashboardRefresh" aria-label="Dashboard refresh interval" '+(live?'disabled':'')+'>'+refreshOptions+'</select></label><div><b>Layout preview</b><span id="visibleTotal"></span><div id="layoutSketch"></div></div><div class="layoutRows"><b>Sensor order</b><span style="float:right">Visible</span>'+d.order.map((mac,i)=>{const n=statusData.sensors.find(n=>n.mac===mac);if(!n)return '';return `<div class="layoutRow" draggable="true" data-layout-mac="${esc(mac)}"><span class="layoutName">${esc(n.name)}</span><button type="button" class="btn secondary" aria-label="Move ${esc(n.name)} up" onclick="moveDashboardSensor('${esc(mac)}',-1)" ${i?'':'disabled'}>↑</button><button type="button" class="btn secondary" aria-label="Move ${esc(n.name)} down" onclick="moveDashboardSensor('${esc(mac)}',1)" ${i===d.order.length-1?'disabled':''}>↓</button><label class="layoutVisibility"><input type="checkbox" aria-label="Show ${esc(n.name)}" data-visible-mac="${esc(mac)}" ${d.hidden.includes(mac)?'':'checked'}></label></div>`;}).join('')+'</div><p class="muted" style="font-size:12px">Use the arrows or drag a sensor to move it. Hidden sensors keep recording. The layout is shared with everyone on this station.</p><div class="actionRow"><button type="button" class="btn secondary" onclick="cancelDashboardLayout()">Cancel</button><button type="button" class="btn" id="saveDashboardLayoutButton" onclick="saveDashboardLayout()">Save layout</button></div>';
   panel.querySelectorAll('[data-visible-mac]').forEach(c=>c.onchange=()=>{d.hidden=d.hidden.filter(mac=>mac!==c.dataset.visibleMac);if(!c.checked)d.hidden.push(c.dataset.visibleMac);});
   $('layoutColumns').onchange=()=>d.columns=Number($('layoutColumns').value);$('layoutComfort').onchange=()=>d.comfortable=$('layoutComfort').value==='1';
-  let dragged=null;panel.querySelectorAll('[data-layout-mac]').forEach(row=>{row.ondragstart=e=>{if(e.target.closest('button,input,select')){e.preventDefault();return;}dragged=row.dataset.layoutMac;e.dataTransfer.setData('text/plain',dragged);};row.ondragover=e=>e.preventDefault();row.ondrop=e=>{e.preventDefault();if(!dragged)return;const from=d.order.indexOf(dragged),to=d.order.indexOf(row.dataset.layoutMac);d.order.splice(from,1);d.order.splice(to,0,dragged);drawDashboardLayout();};});
+  layoutPreview();panel.onchange=()=>{d.refresh=Number($('dashboardRefresh').value)||dashboardRefreshSeconds;layoutPreview()};let dragged=null;panel.querySelectorAll('[data-layout-mac]').forEach(row=>{row.ondragstart=e=>{if(e.target.closest('button,input,select')){e.preventDefault();return;}dragged=row.dataset.layoutMac;e.dataTransfer.setData('text/plain',dragged);};row.ondragover=e=>e.preventDefault();row.ondrop=e=>{e.preventDefault();if(!dragged)return;const from=d.order.indexOf(dragged),to=d.order.indexOf(row.dataset.layoutMac);d.order.splice(from,1);d.order.splice(to,0,dragged);drawDashboardLayout();};});
 }
-function moveDashboardSensor(mac,step){const order=dashboardDraft.order,i=order.indexOf(mac),j=Math.max(0,Math.min(order.length-1,i+step));[order[i],order[j]]=[order[j],order[i]];drawDashboardLayout();}
+function moveDashboardSensor(mac,step){const order=dashboardDraft.order,i=order.indexOf(mac),j=Math.max(0,Math.min(order.length-1,i+step));[order[i],order[j]]=[order[j],order[i]];drawDashboardLayout();const row=$('dashboardLayout').querySelectorAll('.layoutRow')[j];(row.querySelectorAll('button')[step<0?0:1].disabled?row.querySelector('button:enabled'):row.querySelectorAll('button')[step<0?0:1])?.focus();}
 function cancelDashboardLayout(){dashboardDraft=null;$('dashboardLayout').hidden=true;}
 async function saveDashboardLayout(){
   const button=$('saveDashboardLayoutButton');if(button.disabled)return;button.disabled=true;
   const draft=dashboardDraft,submitted=structuredClone(draft);
-  try{await apiPost('/api/dashboard-layout',new URLSearchParams({columns:String(submitted.columns),comfortable:submitted.comfortable?'1':'0',order:submitted.order.join(','),hidden:submitted.hidden.filter(mac=>submitted.order.includes(mac)).join(',')}));config.dashboard=submitted;if(dashboardDraft===draft)cancelDashboardLayout();renderSensors(statusData.sensors.filter(n=>n.provisioned));notify('Dashboard layout saved.');}
+  try{await apiPost('/api/dashboard-layout',new URLSearchParams({columns:String(submitted.columns),comfortable:submitted.comfortable?'1':'0',order:submitted.order.join(','),hidden:submitted.hidden.filter(mac=>submitted.order.includes(mac)).join(',')}));if(submitted.refresh)setDashboardRefresh(submitted.refresh);delete submitted.refresh;config.dashboard=submitted;if(dashboardDraft===draft)cancelDashboardLayout();renderSensors(statusData.sensors.filter(n=>n.provisioned));notify('Dashboard layout saved.');}
   catch(error){notify(error.message,true);button.disabled=false;}
 }
 const historyColumnNames=new Set(['t','sensorType','pcbVersion','iaqAccuracy','gap','temperature','humidity','pressure','iaq','gas','battery','ax','ay','az','gx','gy','gz','peakAcceleration','peakAngularRate','eco2','tvoc','distanceMm','signalRate','ambientRate','rangeStatus','spectral','spectralGain','spectralIntMs']);
@@ -1301,16 +1599,84 @@ function decodeHistoryPage(data){
     if(!Number.isFinite(point.t))throw new Error('History timestamp is invalid');return point;
   });
 }
+function decodeBinaryHistory(buffer){
+  const len=buffer.byteLength;
+  if(len<56)throw new Error('History stream is incomplete');
+  const v=new DataView(buffer);
+  if(v.getUint32(0,true)!==0x32484357||v.getUint16(4,true)!==2)throw new Error('History stream format is invalid');
+  const headerBytes=v.getUint16(6,true);
+  if(headerBytes<48||headerBytes+8>len)throw new Error('History header is invalid');
+  const bucketSeconds=v.getUint32(8,true),capacityPoints=v.getUint32(12,true),pointsTotal=v.getUint32(16,true),durablePoints=v.getUint32(20,true),pendingPoints=v.getUint32(24,true),oldest=v.getUint32(28,true),newest=v.getUint32(32,true),until=v.getUint32(36,true);
+  const points=[];let o=headerBytes,sawTrailer=false,nextAfter=0;
+  while(o+4<=len){
+    const kind=v.getUint8(o),status=v.getUint8(o+1),count=v.getUint16(o+2,true);
+    if(kind===0){
+      if(o+8>len)throw new Error('History stream truncated');
+      nextAfter=v.getUint32(o+4,true);
+      if(status===1)throw new Error('History changed while loading. Retry the selected window.');
+      if(status!==0)throw new Error('History page failed CRC validation.');
+      sawTrailer=true;break;
+    }
+    o+=4;
+    if(kind===1){
+      if(o+count*24>len)throw new Error('History stream truncated');
+      for(let i=0;i<count;i++,o+=24){
+        const caps=v.getUint16(o+4,true),fl=v.getUint8(o+23),p={t:v.getUint32(o,true)*1000,sensorType:v.getUint8(o+21),pcbVersion:v.getUint8(o+22)};
+        if(caps&1)p.temperature=v.getInt16(o+6,true)/100;
+        if(caps&2)p.humidity=v.getUint16(o+8,true)/100;
+        if(caps&4)p.pressure=v.getUint16(o+10,true)/10;
+        p.iaqAccuracy=v.getUint8(o+20);
+        if((caps&8)&&p.iaqAccuracy)p.iaq=v.getUint16(o+12,true)/10;
+        if(caps&16)p.battery=v.getUint16(o+14,true)/1000;
+        if(caps&64)p.gas=v.getUint32(o+16,true)/1000;
+        if(fl&1)p.gap=true;
+        points.push(p);
+      }
+    }else if(kind===2){
+      if(o+count*16>len)throw new Error('History stream truncated');
+      for(let i=0;i<count;i++,o+=16){
+        const caps=v.getUint16(o+8,true),fl=v.getUint8(o+14),p={t:v.getUint32(o,true)*1000,sensorType:v.getUint8(o+12),pcbVersion:v.getUint8(o+13)};
+        if((caps&1)&&!(fl&1))p.temperature=v.getFloat32(o+4,true);
+        if(caps&16)p.battery=v.getUint16(o+10,true)/1000;
+        if(fl&1)p.gap=true;
+        points.push(p);
+      }
+    }else if(kind===3){
+      if(o+count*44>len)throw new Error('History stream truncated');
+      for(let i=0;i<count;i++,o+=44){
+        const caps=v.getUint16(o+4,true),fl=v.getUint8(o+10),p={t:v.getUint32(o,true)*1000,sensorType:v.getUint8(o+8),pcbVersion:v.getUint8(o+9)};
+        if((caps&128)&&!(fl&1)){p.ax=v.getFloat32(o+12,true);p.ay=v.getFloat32(o+16,true);p.az=v.getFloat32(o+20,true);p.gx=v.getFloat32(o+24,true);p.gy=v.getFloat32(o+28,true);p.gz=v.getFloat32(o+32,true);p.peakAcceleration=v.getFloat32(o+36,true);p.peakAngularRate=v.getFloat32(o+40,true);}
+        if(caps&16)p.battery=v.getUint16(o+6,true)/1000;
+        if(fl&1)p.gap=true;
+        points.push(p);
+      }
+    }else if(kind===4){
+      if(o+count*36>len)throw new Error('History stream truncated');
+      for(let i=0;i<count;i++,o+=36){
+        const caps=v.getUint16(o+4,true),fl=v.getUint8(o+10),p={t:v.getUint32(o,true)*1000,sensorType:v.getUint8(o+8),pcbVersion:v.getUint8(o+9)};
+        if(caps&16)p.battery=v.getUint16(o+6,true)/1000;
+        if(caps&1024){const sp=new Array(10);for(let c=0;c<10;c++)sp[c]=v.getUint16(o+12+c*2,true);p.spectral=sp;p.spectralClear=sp[8];p.spectralNir=sp[9];p.spectralIntMs=v.getUint16(o+32,true);p.spectralGain=v.getUint8(o+34);}
+        else if(caps&2048){p.distanceMm=v.getUint16(o+12,true);p.signalRate=v.getUint16(o+14,true);p.ambientRate=v.getUint16(o+16,true);p.rangeStatus=v.getUint8(o+18);}
+        else if(caps&4096){p.eco2=v.getUint16(o+12,true);p.tvoc=v.getUint16(o+14,true);}
+        if(fl&1)p.gap=true;
+        points.push(p);
+      }
+    }else throw new Error('Unknown history chunk type');
+  }
+  if(!sawTrailer)throw new Error('History stream truncated');
+  return {points,until,oldest,nextAfter,data:{format:'bin-v2',paged:true,bucketSeconds,capacityPoints,pointsTotal,durablePoints,pendingPoints,oldest,newest,until,nextAfter}};
+}
 function prefetchRecentHistory(n){
   const mac=n.mac,interval=Number(n.history?.intervalSeconds||n.sleepSeconds||0),count=Number(n.history?.points||0),oldest=Number(n.history?.oldest||0);
-  const estimated=Math.min(count,Math.ceil(604800/Math.max(1,interval)));
-  if(!interval||!count||estimated>1536||!oldest||oldest>=Math.floor((Date.now()-86400000)/1000))return;
+  const est7=Math.min(count,Math.ceil(604800/Math.max(1,interval))),est14=Math.min(count,Math.ceil(1209600/Math.max(1,interval)));
+  if(!interval||!count||est7>1536||!oldest||oldest>=Math.floor((Date.now()-86400000)/1000))return;
+  const windowSeconds=est14<=3072?1209600:604800;
   setTimeout(()=>{
     const current=(statusData.sensors||[]).find(sensor=>sensor.mac===mac),desired=chartWindows[mac]??86400,range=historyRanges[mac];
-    const after=Math.max(0,Math.floor((Date.now()-604800000)/1000)-1);
+    const after=Math.max(0,Math.floor((Date.now()-windowSeconds*1000)/1000)-1);
     if(document.hidden||recordingTransfers||(statusData.sensors||[]).some(sensor=>sensor.provisioned&&sensor.live)||selectedSensorMac!==mac||!current?.normalHistory||chartEnds[mac]!=null||desired==='all'||Number(desired)>86400||historyLoadController||!range||range.full||range.after<=after)return;
-    const promise=syncHistories(statusData.sensors||[],{prefetch:true});
-    const state={mac,controller:historyLoadController};historyPrefetch=state;
+    const promise=syncHistories(statusData.sensors||[],{prefetch:windowSeconds});
+    const state={mac,controller:historyLoadController,windowSeconds};historyPrefetch=state;
     promise.finally(()=>{if(historyPrefetch===state)historyPrefetch=null;if(selectedSensorMac===mac)renderSensors((statusData.sensors||[]).filter(sensor=>sensor.provisioned));});
   },0);
 }
@@ -1320,7 +1686,8 @@ async function syncHistories(sensors,options={}){
   if(historySources[n.mac]&&historySources[n.mac]!==source){historyLoadController?.abort();historyLoadController=null;historyLoadSerial++;delete stationHistory[n.mac];delete historyRevisions[n.mac];delete historyMetadata[n.mac];delete historyPartial[n.mac];delete historyRanges[n.mac];}
   historySources[n.mac]=source;
   if(!n.normalHistory){await syncLegacyHistories(selected,++historyLoadSerial);return;}
-  const revision=Number(n.historyRevision||0),desired=options.full?'all':options.prefetch?604800:(chartWindows[n.mac]??86400),end=chartEnds[n.mac]??Date.now();
+  const prefetchSeconds=typeof options.prefetch==='number'?options.prefetch:(options.prefetch?604800:0);
+  const revision=Number(n.historyRevision||0),desired=options.full?'all':prefetchSeconds||(chartWindows[n.mac]??86400),end=chartEnds[n.mac]??Date.now();
   const until=options.full||chartEnds[n.mac]==null?0:Math.floor(end/1000);
   const after=desired==='all'?0:Math.max(0,Math.floor((end-Number(desired)*1000)/1000)-1);
   const key=desired+':'+(until||'live'),range=historyRanges[n.mac],previous=stationHistory[n.mac]||[];
@@ -1329,27 +1696,39 @@ async function syncHistories(sensors,options={}){
   if(historyLoadController)return;
   const controller=new AbortController(),serial=++historyLoadSerial;historyLoadController=controller;let timedOut=false,retryForeground=false;
   const stillSelected=()=>serial===historyLoadSerial&&selectedSensorMac===n.mac&&!controller.signal.aborted;
+  const adoptedPrefetch=()=>Boolean(prefetchSeconds&&chartWindows[n.mac]!=='all'&&Number(chartWindows[n.mac])>86400&&Number(chartWindows[n.mac])<=prefetchSeconds);
   try{
     const incremental=Boolean(!options.full&&!until&&range&&range.live&&after>=range.after&&previous.length&&revision>=Number(historyRevisions[n.mac]||0)&&Number(n.history?.oldest||0)<=Math.floor(previous.at(-1).t/1000));
-    // A wider current window needs only the missing older prefix (plus any new
-    // tail if a measurement arrived). Require the oldest retained page to match.
     const expanding=Boolean(!options.full&&!until&&range&&range.live&&!range.full&&after<range.after&&range.after>0&&previous.length&&range.oldest>0&&Number(n.history?.oldest)===range.oldest);
-    if(!options.prefetch)historyLoading[n.mac]=true;if(!range||historyRevisions[n.mac]!==revision)historyPartial[n.mac]=true;delete historyLoadErrors[n.mac];
+    if(!prefetchSeconds)historyLoading[n.mac]=true;if(!range||historyRevisions[n.mac]!==revision)historyPartial[n.mac]=true;delete historyLoadErrors[n.mac];
     let pages=0;
     async function readRange(startAfter,startUntil,startOldest){
       let after=startAfter,until=startUntil,oldest=startOldest,points=[],data;
       do{
         const timer=setTimeout(()=>{timedOut=true;controller.abort();},15000);
-        try{const response=await fetch('/api/history?mac='+encodeURIComponent(n.mac)+'&source=normal&after='+after+'&until='+until+'&oldest='+oldest+'&limit=512&format=array-v1',{cache:'no-store',signal:controller.signal});if(response.status===401){location.replace('/login');throw new Error('Authentication required')}if(!response.ok)throw new Error('History request failed');data=await response.json();if(data.success===false)throw new Error(data.message||'History is unavailable');}
-        finally{clearTimeout(timer);}
-        const pagePoints=decodeHistoryPage(data);
-        const nextUntil=Number(data.until||0),nextOldest=Number(data.oldest||0);
+        let pagePoints,nextUntil,nextOldest,next;
+        try{
+          const response=await fetch('/api/history?mac='+encodeURIComponent(n.mac)+'&source=normal&after='+after+'&until='+until+'&oldest='+oldest+'&limit=0&format=bin-v2',{cache:'no-store',signal:controller.signal});
+          if(response.status===401){location.replace('/login');throw new Error('Authentication required')}
+          if(!response.ok)throw new Error('History request failed');
+          const ct=(response.headers.get('content-type')||'').toLowerCase();
+          if(ct.includes('application/octet-stream')){
+            const decoded=decodeBinaryHistory(await response.arrayBuffer());
+            pagePoints=decoded.points;nextUntil=decoded.until;nextOldest=decoded.oldest;next=decoded.nextAfter;data=decoded.data;
+          }else{
+            data=await response.json();
+            if(data.success===false)throw new Error(data.message||'History is unavailable');
+            pagePoints=decodeHistoryPage(data);
+            nextUntil=Number(data.until||0);nextOldest=Number(data.oldest||0);next=Number(data.nextAfter||0);
+          }
+        }finally{clearTimeout(timer);}
         if((until&&nextUntil!==until)||(oldest&&nextOldest!==oldest))throw new Error('History snapshot changed while loading');
-        points.push(...pagePoints);until=nextUntil;oldest=nextOldest;
-        const next=Number(data.nextAfter||0);if(!Number.isSafeInteger(next)||next<0||(next&&next<=after))throw new Error('History cursor did not advance');after=next;
+        for(let i=0;i<pagePoints.length;i++)points.push(pagePoints[i]);
+        until=nextUntil;oldest=nextOldest;
+        if(!Number.isSafeInteger(next)||next<0||(next&&next<=after))throw new Error('History cursor did not advance');after=next;
         if(++pages>1024)throw new Error('History exceeded its bounded storage capacity');
-        if(options.prefetch&&pages>=3&&after){const error=new Error('Background history limit reached');error.name='HistoryPrefetchLimit';throw error;}
-        if(options.prefetch&&after&&Number(chartWindows[n.mac])!==604800)await new Promise(resolve=>setTimeout(resolve,100));
+        if(prefetchSeconds&&pages>=6&&after){const error=new Error('Background history limit reached');error.name='HistoryPrefetchLimit';throw error;}
+        if(prefetchSeconds&&after&&!adoptedPrefetch())await new Promise(resolve=>setTimeout(resolve,80));
       }while(after&&!controller.signal.aborted);
       return {points,until,oldest,data};
     }
@@ -1359,50 +1738,106 @@ async function syncHistories(sensors,options={}){
       const tail=await readRange(Math.floor(previous.at(-1).t/1000),0,result.oldest);if(!stillSelected())return;
       tailPoints=tail.points;finalUntil=tail.until;result.data=tail.data;
     }
-    const retainedSpan=desired==='all'?0:Math.max(Number(desired)||0,604800);
+    const retainedSpan=desired==='all'?0:Math.max(Number(desired)||0,1209600);
     const maxRetainedAfter=retainedSpan?Math.max(0,Math.floor((end-retainedSpan*1000)/1000)-1):0;
     const cachedAfter=incremental?(range.full?range.after:Math.max(range.after,maxRetainedAfter)):after;
-    stationHistory[n.mac]=[...new Map([...((incremental||expanding)?previous:[]),...result.points,...tailPoints].filter(p=>p.t>=result.oldest*1000&&p.t>cachedAfter*1000).map(p=>[p.t,p])).values()].sort((a,b)=>a.t-b.t);
+    const minTs=result.oldest*1000,afterTs=cachedAfter*1000;
+    let merged;
+    if(!incremental&&!expanding){
+      merged=result.points.filter(p=>p.t>=minTs&&p.t>afterTs);
+      if(!isSortedByT(merged))merged.sort((a,b)=>a.t-b.t);
+    }else{
+      const seen=new Map();
+      for(const arr of [previous,result.points,tailPoints])for(let i=0;i<arr.length;i++){const p=arr[i];if(p.t>=minTs&&p.t>afterTs)seen.set(p.t,p)}
+      merged=[...seen.values()];if(!isSortedByT(merged))merged.sort((a,b)=>a.t-b.t);
+    }
+    stationHistory[n.mac]=merged;
     const full=!until&&(cachedAfter===0||(result.oldest>0&&cachedAfter<result.oldest));
     historyRanges[n.mac]={key,full,after:cachedAfter,until:finalUntil,oldest:result.oldest,live:!until};historyPartial[n.mac]=!full;
     historyMetadata[n.mac]=result.data;historyBuckets[n.mac]=Number(result.data.bucketSeconds||n.sleepSeconds||1);historyRevisions[n.mac]=revision;delete historyLoadErrors[n.mac];
-    if(!options.prefetch&&!options.full&&desired!=='all'&&Number(desired)<=86400)prefetchRecentHistory(n);
+    if(!prefetchSeconds&&!options.full&&desired!=='all'&&Number(desired)<=86400)prefetchRecentHistory(n);
   }catch(error){
-    if(error.name==='HistoryPrefetchLimit'&&options.prefetch)retryForeground=Number(chartWindows[n.mac])===604800;
-    else if(serial===historyLoadSerial&&selectedSensorMac===n.mac&&(timedOut||!controller.signal.aborted)&&(!options.prefetch||Number(chartWindows[n.mac])===604800))historyLoadErrors[n.mac]=timedOut?'History request timed out. Retry the selected window.':error.message;
+    if(error.name==='HistoryPrefetchLimit'&&prefetchSeconds)retryForeground=adoptedPrefetch();
+    else if(serial===historyLoadSerial&&selectedSensorMac===n.mac&&(timedOut||!controller.signal.aborted)&&(!prefetchSeconds||adoptedPrefetch()))historyLoadErrors[n.mac]=timedOut?'History request timed out. Retry the selected window.':error.message;
   }
   finally{
     if(historyLoadController===controller){historyLoadController=null;delete historyLoading[n.mac];}
     if(retryForeground&&serial===historyLoadSerial&&selectedSensorMac===n.mac)queueMicrotask(()=>syncHistories(statusData.sensors||[]).then(()=>{if(selectedSensorMac===n.mac)renderSensors((statusData.sensors||[]).filter(sensor=>sensor.provisioned));}));
   }
 }
+const historyWindowPresets=[300,900,3600,43200,86400,604800,1209600];
 function historyBounds(history,now=Date.now()){let oldest=now,newest=0,count=0;for(const p of history){const t=Number(p.t);if(Number.isFinite(t)&&t<=now){oldest=Math.min(oldest,t);newest=Math.max(newest,t);count++;}}return {oldest:count?oldest:now,newest:count?newest:now,count};}
 function environmentChartPanel(n,history){
   const available=availableChartMetrics(n),selected=available.includes(chartMetrics[n.mac])?chartMetrics[n.mac]:(available[0]||'battery');chartMetrics[n.mac]=selected;
   const relative=n.motionReference?.enabled&&['ax','ay','az','gx','gy','gz'].includes(selected),definition=relative?{...chartDefinitions[selected],label:chartDefinitions[selected].label+' · relative'}:chartDefinitions[selected],bounds=historyBounds(history),now=Date.now(),oldest=Number(n.history?.oldest)>0?Number(n.history.oldest)*1000:bounds.oldest,full=Math.max(1,Math.ceil((now-oldest)/1000));
   const desired=chartWindows[n.mac]??86400,windowSeconds=desired==='all'?full:Number(desired),end=chartEnds[n.mac]??now,start=end-windowSeconds*1000;
-  const bucketSeconds=Number(historyBuckets[n.mac]||n.sleepSeconds||1),continuity=historyContinuitySeconds(history,bucketSeconds),samples=liveSeries(history,selected,'','').points.map(p=>relative?{...p,v:motionValue(n,selected,p.v)}:p).filter(p=>p.t>=start&&p.t<=end).sort((a,b)=>a.t-b.t),saved=chartEnds[n.mac]!=null;
-  const presets=[1,10,30,60,300,900,3600,86400,604800,2592000,7776000,15552000,31536000,63072000].filter(v=>v<=Math.max(63072000,full)||v===windowSeconds);
-  const choices=[...new Set([...presets,...(desired==='all'?[]:[windowSeconds])])].sort((a,b)=>a-b);
+  chartViewState[n.mac]={windowMs:Math.max(1,windowSeconds)*1000,metric:selected};
+  const bucketSeconds=Number(historyBuckets[n.mac]||n.sleepSeconds||1),continuity=historyContinuitySeconds(history,bucketSeconds),rawSeries=liveSeries(history,selected,'','').points,samples=[];
+  for(let i=0;i<rawSeries.length;i++){const p=rawSeries[i];if(p.t>=start&&p.t<=end)samples.push(relative?{...p,v:motionValue(n,selected,p.v)}:p)}
+  if(!isSortedByT(samples))samples.sort((a,b)=>a.t-b.t);
+  const saved=chartEnds[n.mac]!=null;
+  const choices=[...new Set([...historyWindowPresets,...(desired==='all'?[]:[windowSeconds])])].sort((a,b)=>a-b);
   const metricOptions=available.map(key=>`<option value="${key}" ${key===selected?'selected':''}>${chartDefinitions[key].label}</option>`).join('');
-  const windows=choices.map(v=>`<option value="${v}" ${desired!=='all'&&v===windowSeconds?'selected':''}>${historyStepLabel(v)}</option>`).join('')+`<option value="all" ${desired==='all'?'selected':''}>All retained data</option>`;
+  const windows=choices.map(v=>`<option value="${v}" ${desired!=='all'&&v===windowSeconds?'selected':''}>${historyWindowLabel(v)}</option>`).join('')+`<option value="all" ${desired==='all'?'selected':''}>All measured data points</option>`;
   const metadata=n.history||{},mac=esc(n.mac),error=historyLoadErrors[n.mac],loading=Boolean(historyLoading[n.mac]);
   const statusLine=error?`<div class="historyError" role="status">${esc(error)} <button type="button" class="btn secondary" onclick="delete historyRevisions['${mac}'];syncHistories(statusData.sensors).then(()=>renderSensors(statusData.sensors.filter(n=>n.provisioned)))">Retry</button></div>`:loading?'<p role="status">Loading history …</p>':'';
-  return `<div class="chartPanel"><div class="chartPrimary"><select aria-label="History metric" onchange="setChartMetric('${mac}',this.value)">${metricOptions}</select><select aria-label="Chart time window" onchange="setChartWindow('${mac}',this.value)">${windows}</select></div><div class="chartNavigation"><div class="chartNavigationButtons"><button type="button" class="btn secondary" ${(Number(metadata.points)||bounds.count)&&start>oldest+1?'':'disabled'} aria-label="Previous window" onclick="moveChartHistory('${mac}',-1)">‹ Prev</button><button type="button" class="btn secondary" ${saved?'':'disabled'} aria-label="Next window" onclick="moveChartHistory('${mac}',1)">Next ›</button><button type="button" class="btn secondary" ${saved?'':'disabled'} onclick="moveChartHistory('${mac}',0)">Now</button></div><span class="muted chartRangeLabel">${esc(historyRangeLabel(start,end))}</span></div><div class="chartStatusSlot">${statusLine}</div><div class="chartStage">${chartSvg(samples,definition,bucketSeconds,continuity,windowSeconds,chartFilters[n.mac]||'raw',end,loading)}</div><details class="chartOptions" data-ui-key="history-options"><summary>Display &amp; export</summary><div class="chartOptionsBody">${chartFilterControl(n)}<button type="button" class="btn secondary" ${loading?'disabled':''} onclick="exportHistory('${mac}')">Export full history CSV</button></div></details><div class="historyStorageInfo">${metadata.durablePoints??history.length} saved · ${metadata.pendingPoints||0} buffered · ${historyStepLabel(bucketSeconds)} steps${metadata.capacityPoints?' · capacity ~'+metadata.capacityPoints+' pts':''}${metadata.oldest?' · since '+esc(new Date(Number(metadata.oldest)*1000).toLocaleDateString()):''}${metadata.dropped?' · '+Number(metadata.dropped)+' dropped':''}${metadata.writeFailed?' · Storage full or unavailable':''}. Oldest history is removed when storage reaches capacity.</div></div>`;
+  return `<div class="chartPanel"><div class="chartPrimary"><label>Measurement<select aria-label="History metric" onchange="setChartMetric('${mac}',this.value)">${metricOptions}</select></label><label>Time range<select aria-label="Chart time window" onchange="setChartWindow('${mac}',this.value)">${windows}</select></label></div><div class="chartNavigation"><div class="chartNavigationButtons"><button type="button" class="btn secondary" ${(Number(metadata.points)||bounds.count)&&start>oldest+1?'':'disabled'} aria-label="Previous window" onclick="moveChartHistory('${mac}',-1)">‹ Previous</button><button type="button" class="btn secondary" ${saved?'':'disabled'} aria-label="Next window" onclick="moveChartHistory('${mac}',1)">Next ›</button><button type="button" class="btn secondary" ${saved?'':'disabled'} onclick="moveChartHistory('${mac}',0)">Now</button></div><span class="muted chartRangeLabel">${esc(historyRangeLabel(start,end))}</span></div><div class="chartStatusSlot">${statusLine}</div><div class="chartStage">${chartSvg(samples,definition,bucketSeconds,continuity,windowSeconds,chartFilters[n.mac]||'raw',end,loading)}</div><details class="chartOptions" data-ui-key="history-options"><summary>Display &amp; export</summary><div class="chartOptionsBody">${chartFilterControl(n)}<button type="button" class="btn secondary" ${loading?'disabled':''} onclick="exportHistory('${mac}')">Export full history CSV</button></div></details></div>`;
 }
 function chartPanel(n,history){const manual=n.live&&!n.normalHistory&&!metricFocus[n.mac];return `<div class="recordingSection">${recordingControls(n)}${manual||(!metricFocus[n.mac]&&recordingViews[n.mac]?.selected)?recordingCharts(n,history):environmentChartPanel(n,history)}</div>`;}
 function chartSamplesAttribute(samples){if(samples.length<=2000)return 'data-samples="'+esc(JSON.stringify(samples))+'"';const key=String(++historyPayloadSequence);historyPayloads.set(key,samples);while(historyPayloads.size>32)historyPayloads.delete(historyPayloads.keys().next().value);return 'data-samples="[]" data-cache-key="'+key+'"';}
 function chartSeriesAttribute(series){let total=0;for(const s of series)total+=s.points.length;if(total<=4000)return 'data-series="'+esc(JSON.stringify(series))+'"';const key=String(++historyPayloadSequence);historyPayloads.set(key,series);while(historyPayloads.size>32)historyPayloads.delete(historyPayloads.keys().next().value);return 'data-series="[]" data-cache-key="'+key+'"';}
 function chartReducePoints(points,maximum=900){
-  if(points.length<=maximum)return points;const result=[],size=Math.ceil(points.length/Math.floor(maximum/4));
-  for(let start=0;start<points.length;start+=size){const end=Math.min(points.length,start+size);let low=start,high=start;for(let i=start+1;i<end;i++){if(points[i].v<points[low].v)low=i;if(points[i].v>points[high].v)high=i;}for(const i of [...new Set([start,low,high,end-1])].sort((a,b)=>a-b))result.push(points[i]);}return result;
+  if(points.length<=maximum)return points;
+  const result=[],size=Math.ceil(points.length/Math.floor(maximum/4));
+  for(let start=0;start<points.length;start+=size){
+    const end=Math.min(points.length,start+size),last=end-1;
+    let low=start,high=start;
+    for(let i=start+1;i<end;i++){if(points[i].v<points[low].v)low=i;if(points[i].v>points[high].v)high=i}
+    const a=low<high?low:high,b=low<high?high:low;
+    result.push(points[start]);
+    if(a>start)result.push(points[a]);
+    if(b>a)result.push(points[b]);
+    if(last>b)result.push(points[last]);
+  }
+  return result;
 }
 function nearestHistoryPoint(points,time){let low=0,high=points.length;while(low<high){const middle=(low+high)>>1;if(points[middle].t<time)low=middle+1;else high=middle;}const a=points[Math.max(0,low-1)],b=points[Math.min(points.length-1,low)];return !a?b:!b?a:Math.abs(a.t-time)<=Math.abs(b.t-time)?a:b;}
 
 function historyChartBounds(history,now=Date.now()){return historyBounds(history,now)}
 
+const prefsForm=$('settingsForm'),groups=[...prefsForm.querySelectorAll('.settingsCard')],tabs=document.createElement('nav');
+tabs.className='prefsNav';tabs.ariaLabel='Settings sections';
+prefsForm.before(tabs);
+const channelParts=[],danger=document.querySelector('#settings .dangerCard');
+for(let el=prefsForm.nextElementSibling;el&&el!==danger;el=el.nextElementSibling)channelParts.push(el);
+const tabNames=['Home Wi-Fi','Measurement','Access','Recovery Wi-Fi','ThingSpeak','Factory reset'];
+function chooseGroup(i){
+ [...tabs.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===i));
+ groups.forEach((g,j)=>g.hidden=j!==i);
+ prefsForm.hidden=i===5;danger.hidden=i!==5;
+ channelParts.forEach(x=>x.hidden=i!==4);
+}
+tabNames.forEach((name,i)=>{
+ const b=document.createElement('button');b.textContent=name;b.onclick=()=>chooseGroup(i);tabs.append(b);
+});
+chooseGroup(0);
+const changeLabel=prefsForm.querySelector('.saveBar b'),markDirty=()=>{changeLabel.textContent='Unsaved changes';changeLabel.className='dirty'};
+prefsForm.addEventListener('input',markDirty);
+prefsForm.addEventListener('change',markDirty);
+prefsForm.addEventListener('invalid',e=>{const i=groups.indexOf(e.target.closest('.settingsCard'));if(i>=0)chooseGroup(i)},true);
+function layoutPreview(){
+ const d=dashboardDraft,box=$('layoutSketch');if(!box||!d)return;
+ box.style.setProperty('--cols',d.columns||3);
+ box.classList.toggle('airy',!!d.comfortable);
+ const list=d.order.filter(mac=>!d.hidden.includes(mac));
+ $('visibleTotal').textContent=list.length+' of '+d.order.length+' visible';
+ box.innerHTML=list.map(mac=>'<span>'+esc(statusData.sensors.find(n=>n.mac===mac)?.name||mac)+'</span>').join('')||'All sensors hidden';
+}
+
+
 async function boot(){const configuration=loadConfig(),initialStatus=requestJson('/api/status?ts='+Date.now()).then(value=>({value}),error=>({error}));try{await configuration}catch(e){$('connection').classList.remove('ok');$('connection').querySelector('span').textContent='Station configuration unavailable · retrying';setTimeout(boot,2500);return}bindForms();await loadStatus(initialStatus.then(result=>{if(result.error)throw result.error;return result.value}));renderRemoteChannels();const nextPollMs=()=>statusFailureCount>0?Math.min(5000,Math.round(1500*Math.pow(1.5,Math.min(statusFailureCount-1,3)))):Math.max(100,livePollMs());const schedulePoll=()=>{clearTimeout(window._dashboardPollTimer);if(document.hidden)return;window._dashboardPollTimer=setTimeout(async()=>{if(!document.hidden){window.lastDashboardPoll=Date.now();await loadStatus();}schedulePoll();},nextPollMs());};window._scheduleDashboardPoll=schedulePoll;schedulePoll();const wakePoll=()=>{if(!document.hidden){statusFailureCount=0;loadStatus().finally(schedulePoll)}};document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakePoll();else clearTimeout(window._dashboardPollTimer)});window.addEventListener('online',wakePoll);window.addEventListener('focus',wakePoll)}boot();
 </script></body></html>
 )WCH";
+#endif
 
 }  // namespace station

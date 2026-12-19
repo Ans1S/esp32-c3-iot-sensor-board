@@ -330,6 +330,13 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
     q.payload.op = Op::Read;
     return true;
   };
+  struct AdcMeasurementGuard {
+    AdcReader& adc;
+    bool active = false;
+    ~AdcMeasurementGuard() {
+      if (active) adc.cancelBatteryMeasurement();
+    }
+  } adcGuard{adc, false};
   q.payload = {};
   q.payload.op = Op::Read;
   while (offset < manifest.imageSize && millis() - started < kSessionMs) {
@@ -402,8 +409,10 @@ void checkOta(EspNowTransport& radio, const SensorRuntimeConfig& config,
     const uint32_t blockRem = offset % 65536;
     if (blockRem >= 65536 - 2 * kSectorSize && blockRem < 65536 - 2 * kSectorSize + blockSize) {
       adc.startBatteryMeasurement();
+      adcGuard.active = true;
     }
     if (blockRem < blockSize) {
+      adcGuard.active = false;
       battery = adc.finishBatteryMeasurement(config.batteryCalibrationFactor);
       if (!battery.valid || battery.millivolts < minimumUpdateMv) {
         interruption = State::LowBattery; ok = false; break;

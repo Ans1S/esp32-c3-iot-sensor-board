@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "paged_history.h"
+#include "history_binary.h"
 
 namespace station {
 

@@ -18,6 +18,8 @@ uint32_t notifications = 0;
 unsigned sends = 0;
 unsigned otaRequests = 0;
 unsigned otaWireRequests = 0;
+unsigned batchAppends = 0;
+bool batchAppendReturn = true;
 bool driverBusy = false;
 bool failNextSendPeerNotFound = false;
 std::vector<uint32_t> persisted;
@@ -53,7 +55,10 @@ OtaService otaService;
 RecordingArchive recordingArchive;
 bool RecordingArchive::begin() { return true; }
 bool RecordingArchive::append(const uint8_t*, const lil::recording::Upload&) { return false; }
-bool RecordingArchive::appendBatch(const uint8_t*, const lil::recording::BatchUploadHeader&, const uint8_t*, size_t) { return false; }
+bool RecordingArchive::appendBatch(const uint8_t*, const lil::recording::BatchUploadHeader&, const uint8_t*, size_t) {
+  ++batchAppends;
+  return batchAppendReturn;
+}
 bool OtaService::needsHello(const uint8_t*) const { return false; }
 bool OtaService::respond(const uint8_t*, const lil::ota::Packet& request, lil::ota::Packet&) {
   assert(request.payload.op == lil::ota::Op::Read && request.payload.offset == 192);
@@ -279,6 +284,91 @@ int main() {
   assert(sends == sendsBeforeArchive + 2);
   driverBusy = false;
   testSendCallback(nullptr, ESP_NOW_SEND_SUCCESS);
+  // End-to-end 4-slot batch recording pipeline: RX pool -> persist pool -> ACK + fault/exhaustion checks.
+  {
+    using namespace lil::recording;
+    constexpr size_t kWidth = size(lil::protocol::EnvironmentalSensorType::kTmp117);
+    constexpr uint8_t kCount = 4;
+    std::vector<uint8_t> wire(sizeof(lil::protocol::PacketHeader) + sizeof(BatchUploadHeader) + kCount * kWidth);
+    BatchUploadHeader bh{};
+    bh.totalRecords = 10; bh.durationMs = 5000; bh.sessionEpochMs = 1700000000000ULL;
+    bh.type = lil::protocol::EnvironmentalSensorType::kTmp117;
+    bh.recordCount = kCount; bh.recordWidth = static_cast<uint16_t>(kWidth);
+    memcpy(wire.data() + sizeof(lil::protocol::PacketHeader), &bh, sizeof(bh));
+    Record lastRec{};
+    for (uint8_t i = 0; i < kCount; ++i) {
+      lil::protocol::TelemetryPayload tp{};
+      tp.sensorType = lil::protocol::EnvironmentalSensorType::kTmp117;
+      tp.temperatureC = 20.0F + float(i);
+      const auto rec = encode(0xCAFEBABE12345678ULL, i * 100, tp);
+      memcpy(wire.data() + sizeof(lil::protocol::PacketHeader) + sizeof(bh) + i * kWidth, &rec, kWidth);
+      lastRec = rec;
+    }
+    lil::protocol::finalizePacket(wire.data(), wire.size(), kRecordBatchMessage, 777,
+                                  wire.size() - sizeof(lil::protocol::PacketHeader));
+
+    // Fill all 4 RX pool slots simultaneously; 5th packet drops cleanly without leaking slots.
+    const auto dropsBefore = gateway.droppedPackets();
+    for (size_t s = 0; s < 4; ++s) {
+      testReceiveCallback(&info, wire.data(), static_cast<int>(wire.size()));
+    }
+    testReceiveCallback(&info, wire.data(), static_cast<int>(wire.size()));
+    assert(gateway.droppedPackets() == dropsBefore + 1);
+    for (size_t s = 0; s < 4; ++s) assert(gateway.batchRxBusy_[s].load());
+
+    // Drain 1st batch with corrupted CRC: must release RX slot and not enqueue to archive.
+    station::EspNowRxEvent rxBatch{};
+    assert(xQueueReceive(gateway.receiveQueue_, &rxBatch, 0) && rxBatch.batchRx);
+    gateway.batchRxPool_[rxBatch.batchSlot * station::EspNowGateway::kBatchWireCapacity + wire.size() - 1] ^= 1;
+    gateway.handle(rxBatch);
+    assert(!gateway.batchRxBusy_[rxBatch.batchSlot].load());
+    assert(gateway.archiveQueue_->data.empty());
+
+    // Drain 2nd batch from unprovisioned MAC: must release RX slot cleanly.
+    assert(xQueueReceive(gateway.receiveQueue_, &rxBatch, 0) && rxBatch.batchRx);
+    rxBatch.sourceMac[5] ^= 0xFF;
+    gateway.handle(rxBatch);
+    assert(!gateway.batchRxBusy_[rxBatch.batchSlot].load());
+    assert(gateway.archiveQueue_->data.empty());
+
+    // Drain 3rd & 4th valid batches simultaneously into persist pool, then persist both -> 2 ACKs!
+    for (int b = 0; b < 2; ++b) {
+      assert(xQueueReceive(gateway.receiveQueue_, &rxBatch, 0) && rxBatch.batchRx);
+      gateway.handle(rxBatch);
+      assert(!gateway.batchRxBusy_[rxBatch.batchSlot].load());
+    }
+    for (int b = 0; b < 2; ++b) {
+      station::EspNowArchiveEvent archEv{};
+      assert(xQueueReceive(gateway.archiveQueue_, &archEv, 0) && archEv.isBatch);
+      assert(gateway.batchPersistBusy_[archEv.batchSlot].load());
+      const unsigned appendsBefore = batchAppends;
+      gateway.persistArchive(archEv);
+      assert(batchAppends == appendsBefore + 1);
+      assert(!gateway.batchPersistBusy_[archEv.batchSlot].load());
+      station::EspNowRxEvent batchReply{};
+      assert(xQueueReceive(gateway.receiveQueue_, &batchReply, 0) && batchReply.archiveReply && !batchReply.batchRx);
+      AckPacket ack{};
+      memcpy(&ack, batchReply.data, sizeof(ack));
+      assert(lil::protocol::validate(ack, batchReply.length, kAckMessage));
+      assert(ack.payload.stored == 1 && ack.payload.session == lastRec.session &&
+             ack.payload.sampleMs == lastRec.sampleMs && ack.payload.recordCrc == checksum(lastRec));
+      const unsigned sendsBefore = sends;
+      gateway.handle(batchReply);
+      assert(sends == sendsBefore + 1);
+      driverBusy = false;
+      testSendCallback(nullptr, ESP_NOW_SEND_SUCCESS);
+    }
+    // Verify ZERO leaked slots across both pools!
+    for (size_t s = 0; s < 4; ++s) {
+      assert(!gateway.batchRxBusy_[s].load());
+      assert(!gateway.batchPersistBusy_[s].load());
+    }
+    // Negative length passed to receiveCallback must be rejected safely.
+    const auto invBefore = gateway.invalidPackets();
+    testReceiveCallback(&info, wire.data(), -5);
+    assert(gateway.invalidPackets() == invBefore + 1);
+  }
+
   const auto lateReceive = testReceiveCallback;
   const auto lateSend = testSendCallback;
   const auto beforePause = notifications;
@@ -287,6 +377,8 @@ int main() {
   lateReceive(nullptr, nullptr, 0);
   lateSend(nullptr, ESP_NOW_SEND_SUCCESS);
   assert(notifications == beforePause && gateway.invalidPackets() == beforeInvalid);
+  delete[] gateway.batchRxPool_;
+  delete[] gateway.batchPersistPool_;
   vQueueDelete(gateway.receiveQueue_);
   vQueueDelete(gateway.persistenceQueue_);
   vQueueDelete(gateway.archiveQueue_);

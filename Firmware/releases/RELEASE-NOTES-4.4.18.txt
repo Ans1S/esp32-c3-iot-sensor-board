@@ -1,0 +1,31 @@
+W-Charger 4.4.18 / 40418 - 2026-12-19
+
+Install the station application over USB on the compatible recording layout
+(offset 0x10000, preserving Wi-Fi, sensors, settings and history). Then upload
+the matching signed PCB V3 and/or PCB V4 sensor package on the station's
+Firmware updates page.
+
+Highlights since 4.4.17:
+- ESP32-S3 station: dual-slot compressed OTA staging (independent PCB V3 + V4
+  slots with fleet auto-rollout or single-node targeting, Core 0 compression
+  worker and Core 1 chunk prefetching), atomic slot-generation validation
+  eliminating ABBA lock-order inversion and stale chunk delivery across
+  sequential upgrades, WCH2 binary normal-history streaming with concurrent-
+  flush cursor safety, 4-slot atomic ESP-NOW batch recording pools, hardened
+  RecordingArchive batch replay/overlap validation, responsive dashboard & OTA
+  UI updates, 5 s captive-portal DNS TTL, RFC-7232 weak ETag matching, and
+  peak stack-frame reduction from 3,040 B to 1,152 B.
+- ESP32-C3 sensor V3/V4 & shared: RAII V4 ADC divider MOSFET power-leak guard
+  on early OTA aborts, Journal::acknowledgeBatch() state/bounds/commit guards,
+  RecordingStore::clearForReset() stack reduction (1,072 B -> < 192 B; peak
+  node stack 720 B), zero hot-loop RV32IMC hardware divisions (Journal::peekBatch
+  and exact /104 reciprocal in IMU readout), inlined Journal::Page::width() and
+  IEEE-754 float order comparisons (-33% soft-FP calls in PrecisionSensors::read).
+- Verification: 39 UBSan-sanitized C++ host suites including multi-update OTA,
+  fault rollback and multi-threaded dual-core race-condition stress tests;
+  all Python/crypto/gzip/publication checks and all 3 PlatformIO builds pass.
+- Preserves ESP-NOW protocol V5, V4 battery protection (2800/2950 mV), Bosch
+  forced/BSEC ULP schedules, SW2 recording semantics and OTA signing identity.
+
+See Firmware/CHANGELOG.md for full details and Firmware/HARDWARE_TESTPLAN.md
+for physical hardware acceptance checks.

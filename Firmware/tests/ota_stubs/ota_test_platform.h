@@ -110,9 +110,11 @@ namespace sensor {
 struct SensorRuntimeConfig { bool provisioned=true,stationKnown=true; uint8_t stationMac[6]{2}; float batteryCalibrationFactor=1; uint8_t wifiChannel=6; int8_t txPowerQuarterDbm=44; };
 struct BatteryReading { bool valid=true; uint16_t millivolts=4000; };
 inline BatteryReading updateBattery;
+inline bool adcPowerActive = false;
 struct AdcReader {
-  void startBatteryMeasurement() {}
-  BatteryReading readBattery(float) { return updateBattery; }
+  void startBatteryMeasurement() { adcPowerActive = true; }
+  void cancelBatteryMeasurement() { adcPowerActive = false; }
+  BatteryReading readBattery(float) { adcPowerActive = false; return updateBattery; }
   BatteryReading finishBatteryMeasurement(float f) { return readBattery(f); }
 };
 struct Hardware { uint8_t pcbVersion=4; };

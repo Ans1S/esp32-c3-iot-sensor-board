@@ -171,4 +171,80 @@ int main() {
   reset(); offerCompactRead=true; offerLargeBlock=true; idleCancelAt=20480;
   run();
   assert(aborted && !selected && helloRequests == 2);
+
+  // V4 ADC divider MOSFET power-leak guard: aborting between battery measurement
+  // start (57344) and finish (65536) MUST turn off ADC power via AdcMeasurementGuard.
+  for (bool large : {false, true}) {
+    reset();
+    offerCompactRead = true;
+    offerLargeBlock = large;
+    adcPowerActive = false;
+    breakAt = 59392;
+    run();
+    assert(aborted && !selected && !adcPowerActive);
+  }
+  // Same guarantee when aborted by station cancel between 57344 and 65536.
+  reset();
+  offerCompactRead = true;
+  offerLargeBlock = true;
+  adcPowerActive = false;
+  idleCancelAt = 59392;
+  run();
+  assert(aborted && !selected && !adcPowerActive);
+
+  // Mid-resume superseded by a newer release: client must discard the old
+  // checkpoint cleanly and flash the newer image from offset 0.
+  reset();
+  offerCompactRead = true;
+  offerLargeBlock = true;
+  breakAt = 24000;
+  run();
+  assert(aborted && !selected && cursor >= 16384);
+  // Station now serves release + 2 with different contents and size.
+  std::vector<uint8_t> imageV2(74500);
+  for (size_t i = 0; i < imageV2.size(); ++i) imageV2[i] = uint8_t((i * 29 + 7) & 0xFF);
+  image = imageV2;
+  offer.release = lil::ota::kRelease + 2;
+  offer.imageSize = static_cast<uint32_t>(image.size());
+  strcpy(offer.version, "4.0.2");
+  mbedtls_sha256_context hashV2;
+  mbedtls_sha256_init(&hashV2);
+  mbedtls_sha256_update(&hashV2, image.data(), image.size());
+  mbedtls_sha256_finish(&hashV2, offer.sha256);
+  breakAt = UINT32_MAX;
+  aborted = selected = false;
+  resumed = UINT32_MAX;
+  complete();
+  assert(began == 2 && resumed == UINT32_MAX && !adcPowerActive);
+
+  // Sequential multi-update lifecycle: complete release +1, confirm boot, then apply release +2.
+  reset();
+  offerCompactRead = true;
+  offerLargeBlock = true;
+  complete();
+  assert(began == 1 && !adcPowerActive);
+  // Simulate booting the new firmware and confirming trial boot.
+  bootState = ESP_OTA_IMG_PENDING_VERIFY;
+  beginOtaBootGuard();
+  offerEnabled = false;
+  Preferences confirmPrefs;
+  confirmPrefs.putUInt("attempted", lil::ota::kRelease);
+  run();
+  assert(bootConfirmed && !otaBootPending());
+  // Now station stages release +3; client pulls and flashes it completely.
+  std::vector<uint8_t> imageV3(81920);
+  for (size_t i = 0; i < imageV3.size(); ++i) imageV3[i] = uint8_t((i * 31 + 13) & 0xFF);
+  image = imageV3;
+  offer.release = lil::ota::kRelease + 3;
+  offer.imageSize = static_cast<uint32_t>(image.size());
+  strcpy(offer.version, "4.0.3");
+  mbedtls_sha256_context hashV3;
+  mbedtls_sha256_init(&hashV3);
+  mbedtls_sha256_update(&hashV3, image.data(), image.size());
+  mbedtls_sha256_finish(&hashV3, offer.sha256);
+  offerEnabled = true;
+  selected = aborted = false;
+  complete();
+  assert(began == 2 && !adcPowerActive);
+  puts("OTA client: ADC leak guard, superseded resume and sequential multi-update passed");
 }

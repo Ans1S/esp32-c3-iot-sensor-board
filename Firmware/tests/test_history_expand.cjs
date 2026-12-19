@@ -27,17 +27,17 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await page.goto('http://station.test/dashboard');await page.locator('.sensorSummary').first().click();
   await page.waitForFunction(mac=>stationHistory[mac]?.length===25&&!historyLoadController,mac);
   const original=await page.evaluate(mac=>stationHistory[mac].map(p=>p.t),mac),range=await page.evaluate(mac=>({...historyRanges[mac]}),mac);
-  staleNext=true;await page.getByLabel('Chart time window').selectOption('2592000');
+  staleNext=true;await page.getByLabel('Chart time window').selectOption('1209600');
   await page.getByText('History changed while loading.',{exact:false}).waitFor();
   assert.equal(requests[1].until,range.after);assert.equal(requests[1].oldest,range.oldest);
   assert.deepEqual(await page.evaluate(mac=>stationHistory[mac].map(p=>p.t),mac),original,'A stale snapshot must not replace the previous graph');
   points=points.slice(25);node.history.oldest=points[0].t/1000;node.history.points=points.length;node.historyRevision++;
   await page.waitForFunction(()=>!statusRequestActive&&!historyLoadController);
   const next=requests.length;await page.evaluate(()=>loadStatus());
-  await page.waitForFunction(mac=>stationHistory[mac]?.length===721&&!historyLoadController,mac);
+  await page.waitForFunction(mac=>stationHistory[mac]?.length===337&&!historyLoadController,mac);
   assert.equal(requests[next].oldest,0,'Changed retention reloads a fresh snapshot');
   assert.equal(requests[next].until,now,'Changed retention does not reuse the old ceiling');
-  assert.deepEqual(await page.evaluate(mac=>stationHistory[mac].map(p=>p.t),mac),points.filter(p=>p.t>=(now-2592000)*1000).map(p=>p.t));
+  assert.deepEqual(await page.evaluate(mac=>stationHistory[mac].map(p=>p.t),mac),points.filter(p=>p.t>=(now-1209600)*1000).map(p=>p.t));
   console.log('History expansion: exact boundary, stale-page recovery and refreshed snapshot passed');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

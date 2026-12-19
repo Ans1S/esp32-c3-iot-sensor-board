@@ -40,6 +40,14 @@ void AdcReader::startBatteryMeasurement() {
   measurementPending_ = true;
 }
 
+void AdcReader::cancelBatteryMeasurement() {
+  if (power_ == nullptr || !measurementPending_) {
+    return;
+  }
+  power_->adcPower(false);
+  measurementPending_ = false;
+}
+
 BatteryReading AdcReader::finishBatteryMeasurement(float calibrationFactor) {
   BatteryReading reading{};
   if (power_ == nullptr) {

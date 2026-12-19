@@ -64,6 +64,21 @@ class PagedHistory {
   size_t read(const uint8_t mac[6], uint32_t after, uint32_t until,
               uint32_t oldest, NormalHistoryPoint* output, size_t capacity,
               bool& stale, bool& readError);
+  // Zero-DOM binary streaming fast path ("WCH2", format=bin-v2).
+  // Releases mutex_ before invoking emit so slow TCP writes never block
+  // telemetry persistence or ESP-NOW replies. limit==0 streams the full range.
+  struct BinaryStreamResult {
+    bool ok = false;
+    bool stale = false;
+    bool readError = false;
+    uint32_t count = 0;
+    uint32_t nextAfter = 0;
+  };
+  using BinaryChunkEmitter = bool (*)(const uint8_t* bytes, size_t size, void* context);
+  BinaryStreamResult streamBinary(const uint8_t mac[6], uint32_t after, uint32_t until,
+                                  uint32_t oldest, uint32_t limit,
+                                  uint8_t* scratchBuf, size_t scratchCap,
+                                  BinaryChunkEmitter emit, void* emitContext);
  private:
   struct Page {
     uint8_t mac[6]{};

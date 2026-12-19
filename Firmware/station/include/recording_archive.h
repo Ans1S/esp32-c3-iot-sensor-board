@@ -28,6 +28,7 @@ class RecordingArchive {
   bool remove(const uint8_t mac[6], uint64_t session);
   size_t freeBytes() const;
  private:
+  bool needsArchiveReserve(size_t neededBytes) const;
   size_t freeBytesLocked() const;
   size_t cachedFreeBytesLocked() const;
   SemaphoreHandle_t mutex_ = nullptr;

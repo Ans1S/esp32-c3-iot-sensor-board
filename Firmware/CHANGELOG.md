@@ -1,5 +1,44 @@
 # Firmware change inventory
 
+## 4.4.18 / 40418 — 2026-12-19
+
+- **ESP32-S3 station:** Introduce dual-slot compressed OTA staging (independent
+  PCB V3 and PCB V4 slots within the existing 1.75 MiB raw partition, supporting
+  automatic fleet rollout and single-target updates) with Core 0 background
+  compression (`ota-stage`) and Core 1 chunk prefetching (`ota-prefetch`).
+  Eliminate ABBA lock-order inversion and stale-chunk leaks across sequential
+  updates via atomic slot-generation counters, remove cross-core `String` data
+  races on upload error reporting, roll back both slot metadata and per-node
+  progress on NVS failures, and prevent a stale rollback from an earlier release
+  from blacklisting a newly staged update. Add `WCH2` binary normal-history
+  streaming (`PagedHistory::streamBinary()` / `packVerifiedWireBatch()`) with
+  timestamp-cursor relocation across concurrent partial flushes and explicit
+  `stale` detection on mid-stream clears or node removal. Harden `RecordingArchive`
+  with thread-safe space-reservation checks, conservative 4 KiB block re-sync,
+  and byte-exact replay/partial-overlap verification. Add 4-slot atomic ESP-NOW
+  batch RX/persist pools, responsive dashboard and dual-slot OTA UI updates
+  (with optional compact `WCH_WEB_TOOLS` build profile), 5-second captive-portal
+  DNS TTL, RFC-7232 weak ETag matching, and stack-frame reductions cutting peak
+  station stack usage from 3,040 B to 1,152 B (`OtaService::forget` 3,040 → 64 B,
+  `upload` 656 → 64 B, `cancel` 720 → 96 B, `streamBinary` 544 → 240 B).
+- **ESP32-C3 sensor V3/V4 & shared:** Fix V4 ADC divider MOSFET power leak on
+  early OTA aborts between offsets 57,344 and 65,536 via RAII
+  `AdcMeasurementGuard` / `AdcReader::cancelBatteryMeasurement()`. Add
+  `peekBatchCount_` state, bounds and flash-commit guards to
+  `Journal::acknowledgeBatch()`, shrink `RecordingStore::clearForReset()` stack
+  from 1,072 B to < 192 B (peak sensor stack frame now 720 B), eliminate all
+  hot-path RV32IMC hardware divisions (`Journal::peekBatch()` and constant `/ 104`
+  in `Lsm6dsoxDriver::read()` / `MotionFeedbackTracker::value()`), inline
+  `Journal::Page::width()` (`16U << c`) and IEEE-754 integer-order helpers
+  (`float_bits.h`), reducing `PrecisionSensors::read()` soft-FP calls by 33%.
+- **Verification:** Expand host regression coverage to 39 UBSan-sanitized suites
+  including multi-update OTA, NVS/flash fault rollback, partial-flush streaming,
+  batch journal/archive/gateway pipelines and a new multi-threaded dual-core
+  race-condition stress suite (`concurrency_stress_test.cpp`).
+- Preserves ESP-NOW protocol V5, partition layouts, V4 battery protection
+  (2,800 / 2,950 mV), Bosch forced/ULP schedules, SW2 recording semantics and
+  the existing OTA signing identity.
+
 ## 4.4.17 / 40417 — 2026-12-16
 
 - **ESP32-C3 sensor V3/V4 & shared:** Replace Arduino `<WiFi.h>` with direct

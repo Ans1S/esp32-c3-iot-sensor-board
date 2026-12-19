@@ -10,7 +10,9 @@
 #include <esp_wifi.h>
 #ifdef ESP_PLATFORM
 #include <esp_task_wdt.h>
+#include <esp_timer.h>
 #endif
+#include "sensor_timing.h"
 #include <time.h>
 
 namespace station {
@@ -18,6 +20,13 @@ namespace station {
 std::atomic<EspNowGateway*> EspNowGateway::instance_{nullptr};
 
 namespace {
+inline uint32_t gatewayNowMs() {
+#ifdef ESP_PLATFORM
+  return static_cast<uint32_t>(lil::timing::signedUsToMs(esp_timer_get_time()));
+#else
+  return millis();
+#endif
+}
 // Keep enough headroom while HTTPS or the web UI is busy. The receive callback
 // stays non-blocking, so Wi-Fi/ESP-NOW system work is never held up by storage.
 constexpr size_t kReceiveQueueSize = 64;
@@ -94,19 +103,24 @@ bool EspNowGateway::begin(SensorRegistry& registry,
   if (receiveQueue_ == nullptr || persistenceQueue_ == nullptr || archiveQueue_ == nullptr) {
     return false;
   }
+  const size_t rxPoolBytes = kBatchPoolSlots * kBatchWireCapacity;
+  const size_t persistPoolBytes = kBatchPoolSlots * lil::recording::kMaxBatchPayloadBytes;
 #ifdef ESP_PLATFORM
-  batchRxBuffer_ = static_cast<uint8_t*>(
-      heap_caps_malloc(kBatchWireCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!batchRxBuffer_) {
-    batchRxBuffer_ = static_cast<uint8_t*>(
-        heap_caps_malloc(kBatchWireCapacity, MALLOC_CAP_8BIT));
+  batchRxPool_ = static_cast<uint8_t*>(
+      heap_caps_malloc(rxPoolBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!batchRxPool_) {
+    batchRxPool_ = static_cast<uint8_t*>(
+        heap_caps_malloc(rxPoolBytes, MALLOC_CAP_8BIT));
   }
-  batchPersistBuffer_ = static_cast<uint8_t*>(
-      heap_caps_malloc(lil::recording::kMaxBatchPayloadBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!batchPersistBuffer_) {
-    batchPersistBuffer_ = static_cast<uint8_t*>(
-        heap_caps_malloc(lil::recording::kMaxBatchPayloadBytes, MALLOC_CAP_8BIT));
+  batchPersistPool_ = static_cast<uint8_t*>(
+      heap_caps_malloc(persistPoolBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!batchPersistPool_) {
+    batchPersistPool_ = static_cast<uint8_t*>(
+        heap_caps_malloc(persistPoolBytes, MALLOC_CAP_8BIT));
   }
+#else
+  batchRxPool_ = new (std::nothrow) uint8_t[rxPoolBytes];
+  batchPersistPool_ = new (std::nothrow) uint8_t[persistPoolBytes];
 #endif
 
   pausedForReset_.store(true, std::memory_order_release);
@@ -116,13 +130,15 @@ bool EspNowGateway::begin(SensorRegistry& registry,
     return false;
   }
 #ifdef ESP_PLATFORM
-  // Pin flash persistence and archive workers to Core 1 while keeping the
-  // latency-sensitive ESP-NOW gateway on Core 0 alongside the Wi-Fi driver.
-  if (xTaskCreatePinnedToCore(persistenceTaskEntry, "telemetry-store", 6144, this, 1,
+  // Pin flash persistence and archive workers to Core 1 at priority 3 so
+  // bursty telemetry/archive commits preempt loopTask HTTP (prio 2) and
+  // background ThingSpeak TLS (prio 1), while keeping the latency-sensitive
+  // ESP-NOW gateway on Core 0 alongside the Wi-Fi driver.
+  if (xTaskCreatePinnedToCore(persistenceTaskEntry, "telemetry-store", 6144, this, 3,
                               &persistenceTask_, 1) != pdPASS) {
     return false;
   }
-  if (xTaskCreatePinnedToCore(archiveTaskEntry, "recording-store", 6144, this, 1,
+  if (xTaskCreatePinnedToCore(archiveTaskEntry, "recording-store", 6144, this, 3,
                               &archiveTask_, 1) != pdPASS) {
     return false;
   }
@@ -155,12 +171,13 @@ void EspNowGateway::receiveCallback(const esp_now_recv_info_t* info,
                                     const uint8_t* data, int length) {
   auto* const self = instance_.load(std::memory_order_acquire);
   if (!self || self->pausedForReset_.load(std::memory_order_acquire)) return;
-  if (!info || !info->src_addr || !supportedRequest(data, length)) {
+  if (!info || !info->src_addr || !data || length <= 0 ||
+      !supportedRequest(data, static_cast<size_t>(length))) {
     self->invalidPackets_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
 
-  EspNowRxEvent event{};
+  EspNowRxEvent event;
   event.receivedAt = 0;
   memcpy(event.sourceMac, info->src_addr, sizeof(event.sourceMac));
   event.rssi = info->rx_ctrl != nullptr ? info->rx_ctrl->rssi : 0;
@@ -168,15 +185,26 @@ void EspNowGateway::receiveCallback(const esp_now_recv_info_t* info,
   const auto msgType = static_cast<lil::protocol::MessageType>(
       data[offsetof(lil::protocol::PacketHeader, type)]);
   if (msgType == lil::recording::kRecordBatchMessage) {
-    if (!self->batchRxBuffer_ ||
-        self->batchRxBusy_.exchange(true, std::memory_order_acq_rel)) {
+    if (!self->batchRxPool_) {
       self->droppedPackets_.fetch_add(1, std::memory_order_relaxed);
       return;
     }
-    memcpy(self->batchRxBuffer_, data, event.length);
+    size_t slot = kBatchPoolSlots;
+    for (size_t i = 0; i < kBatchPoolSlots; ++i) {
+      if (!self->batchRxBusy_[i].exchange(true, std::memory_order_acq_rel)) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot == kBatchPoolSlots) {
+      self->droppedPackets_.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    memcpy(self->batchRxPool_ + slot * kBatchWireCapacity, data, event.length);
     event.batchRx = true;
+    event.batchSlot = static_cast<uint8_t>(slot);
     if (xQueueSend(self->receiveQueue_, &event, 0) != pdTRUE) {
-      self->batchRxBusy_.store(false, std::memory_order_release);
+      self->batchRxBusy_[slot].store(false, std::memory_order_release);
       self->droppedPackets_.fetch_add(1, std::memory_order_relaxed);
     }
     return;
@@ -225,6 +253,8 @@ void EspNowGateway::archiveTaskEntry(void* context) {
     if (xQueueReceive(gateway->archiveQueue_, &event, wait) == pdTRUE) {
       if (!gateway->pausedForReset_.load(std::memory_order_acquire)) {
         gateway->persistArchive(event);
+      } else if (event.isBatch && event.batchSlot < kBatchPoolSlots) {
+        gateway->batchPersistBusy_[event.batchSlot].store(false, std::memory_order_release);
       }
       // Yield cooperatively every 8 records instead of sleeping 1 ms per row.
       if ((++burstCount & 7U) == 0U) {
@@ -255,11 +285,13 @@ void EspNowGateway::taskLoop() {
     if (xQueueReceive(receiveQueue_, &event, wait) == pdTRUE) {
       if (!pausedForReset_.load(std::memory_order_acquire)) {
         handle(event);
+      } else if (event.batchRx && event.batchSlot < kBatchPoolSlots) {
+        batchRxBusy_[event.batchSlot].store(false, std::memory_order_release);
       }
     }
     // There is no safe way to correlate a late callback with a newer frame.
     // Flush buffered history and serialize against flash writes before restart.
-    if (sendGuard_.pending() && sendGuard_.stalled(millis(), kSendStallRestartMs)) {
+    if (sendGuard_.pending() && sendGuard_.stalled(gatewayNowMs(), kSendStallRestartMs)) {
       Serial.println("[ESP-NOW] Send callback stalled; restarting station");
       registry_->flushAllHistory();
       FilesystemGuard fsGuard;
@@ -290,7 +322,9 @@ void EspNowGateway::persistenceTaskLoop() {
 
 void EspNowGateway::persistArchive(const EspNowArchiveEvent& event) {
     auto releaseBatch = [&]() {
-      if (event.isBatch) batchPersistBusy_.store(false, std::memory_order_release);
+      if (event.isBatch && event.batchSlot < kBatchPoolSlots) {
+        batchPersistBusy_[event.batchSlot].store(false, std::memory_order_release);
+      }
     };
     if (pausedForReset_.load(std::memory_order_acquire)) { releaseBatch(); return; }
     uint32_t generation;
@@ -303,9 +337,13 @@ void EspNowGateway::persistArchive(const EspNowArchiveEvent& event) {
     if (event.isBatch) {
       const size_t width = event.batchHeader.recordWidth;
       const size_t count = event.batchHeader.recordCount;
+      const uint8_t* persistBuf =
+          (batchPersistPool_ && event.batchSlot < kBatchPoolSlots)
+              ? (batchPersistPool_ + size_t(event.batchSlot) * lil::recording::kMaxBatchPayloadBytes)
+              : nullptr;
       const uint8_t* lastRow =
-          (batchPersistBuffer_ && count > 0 && size_t(event.batchBytes) == count * width)
-              ? (batchPersistBuffer_ + (count - 1) * width)
+          (persistBuf && count > 0 && size_t(event.batchBytes) == count * width)
+              ? (persistBuf + (count - 1) * width)
               : nullptr;
       bool stored = false;
       if (lastRow) {
@@ -313,7 +351,7 @@ void EspNowGateway::persistArchive(const EspNowArchiveEvent& event) {
         memcpy(static_cast<void*>(&ack.payload), lastRow, identityBytes);
         memcpy(&ack.payload.recordCrc, lastRow + width - sizeof(uint32_t), sizeof(uint32_t));
         stored = recordingArchive.appendBatch(
-            event.sourceMac, event.batchHeader, batchPersistBuffer_, event.batchBytes);
+            event.sourceMac, event.batchHeader, persistBuf, event.batchBytes);
       }
       releaseBatch();
       ack.payload.stored = stored ? 1U : 0U;
@@ -387,9 +425,23 @@ void EspNowGateway::handleRecording(const EspNowRxEvent& event,
                                     lil::protocol::MessageType type) {
   using namespace lil::recording;
   uint32_t generation;
-  if (!registry_->provisioned(event.sourceMac, &generation)) return;
+  if (!registry_->provisioned(event.sourceMac, &generation)) {
+    if (event.batchRx && event.batchSlot < kBatchPoolSlots) {
+      batchRxBusy_[event.batchSlot].store(false, std::memory_order_release);
+    }
+    return;
+  }
   if (event.batchRx) {
-    const uint8_t* raw = batchRxBuffer_;
+    const uint8_t rxSlot = event.batchSlot;
+    auto releaseRx = [&]() {
+      if (rxSlot < kBatchPoolSlots) {
+        batchRxBusy_[rxSlot].store(false, std::memory_order_release);
+      }
+    };
+    const uint8_t* raw =
+        (batchRxPool_ && rxSlot < kBatchPoolSlots)
+            ? (batchRxPool_ + size_t(rxSlot) * kBatchWireCapacity)
+            : nullptr;
     const size_t len = event.length;
     constexpr size_t headerBytes = sizeof(lil::protocol::PacketHeader);
     constexpr size_t batchHdrBytes = sizeof(BatchUploadHeader);
@@ -402,27 +454,38 @@ void EspNowGateway::handleRecording(const EspNowRxEvent& event,
       if (bh.recordCount > 0 && bh.recordCount <= kMaxBatchRecords &&
           bh.recordWidth == size(bh.type) && bh.recordWidth > 0 &&
           packedBytes == size_t(bh.recordCount) * bh.recordWidth &&
-          packedBytes <= kMaxBatchPayloadBytes &&
-          batchPersistBuffer_ &&
-          !batchPersistBusy_.exchange(true, std::memory_order_acq_rel)) {
-        memcpy(batchPersistBuffer_, raw + headerBytes + batchHdrBytes, packedBytes);
-        EspNowArchiveEvent persistence{};
-        persistence.isBatch = true;
-        persistence.generation = generation;
-        memcpy(&persistence.sequence, raw + offsetof(lil::protocol::PacketHeader, sequence),
-               sizeof(persistence.sequence));
-        memcpy(persistence.sourceMac, event.sourceMac, 6);
-        persistence.batchHeader = bh;
-        persistence.batchBytes = static_cast<uint16_t>(packedBytes);
-        if (xQueueSend(archiveQueue_, &persistence, 0) == pdTRUE) {
-          enqueued = true;
+          packedBytes <= kMaxBatchPayloadBytes && batchPersistPool_) {
+        size_t persistSlot = kBatchPoolSlots;
+        for (size_t i = 0; i < kBatchPoolSlots; ++i) {
+          if (!batchPersistBusy_[i].exchange(true, std::memory_order_acq_rel)) {
+            persistSlot = i;
+            break;
+          }
+        }
+        if (persistSlot < kBatchPoolSlots) {
+          uint8_t* dst = batchPersistPool_ + persistSlot * kMaxBatchPayloadBytes;
+          memcpy(dst, raw + headerBytes + batchHdrBytes, packedBytes);
+          EspNowArchiveEvent persistence{};
+          persistence.isBatch = true;
+          persistence.batchSlot = static_cast<uint8_t>(persistSlot);
+          persistence.generation = generation;
+          memcpy(&persistence.sequence, raw + offsetof(lil::protocol::PacketHeader, sequence),
+                 sizeof(persistence.sequence));
+          memcpy(persistence.sourceMac, event.sourceMac, 6);
+          persistence.batchHeader = bh;
+          persistence.batchBytes = static_cast<uint16_t>(packedBytes);
+          if (xQueueSend(archiveQueue_, &persistence, 0) == pdTRUE) {
+            enqueued = true;
+          } else {
+            batchPersistBusy_[persistSlot].store(false, std::memory_order_release);
+            bumpSingleWriterCounter(persistenceDrops_);
+          }
         } else {
-          batchPersistBusy_.store(false, std::memory_order_release);
           bumpSingleWriterCounter(persistenceDrops_);
         }
       }
     }
-    batchRxBusy_.store(false, std::memory_order_release);
+    releaseRx();
     (void)enqueued;
     return;
   }
@@ -565,7 +628,7 @@ void EspNowGateway::handleTelemetry(const EspNowRxEvent& event) {
   response.payload.flags = (responseConfig.pendingFlags & (kSensorCommandFlags | lil::protocol::kEnrollmentActive)) |
                            lil::protocol::kStationOtaHintSupported;
 #ifdef ESP_PLATFORM
-  if (batchRxBuffer_ && batchPersistBuffer_) {
+  if (batchRxPool_ && batchPersistPool_) {
     response.payload.flags |= lil::protocol::kStationRecordBatchSupported;
   }
 #endif
@@ -636,7 +699,7 @@ void EspNowGateway::sendResponse(const uint8_t mac[6], const void* packet,
   lastSendMacKey_ = macKey;
   lastSendFailed_.store(false, std::memory_order_release);
   ulTaskNotifyTake(pdTRUE, 0);
-  sendGuard_.start(millis());
+  sendGuard_.start(gatewayNowMs());
   esp_err_t sendErr = esp_now_send(mac, static_cast<const uint8_t*>(packet), size);
   if (sendErr == ESP_ERR_ESPNOW_NOT_FOUND) {
     // Peer cache became stale; refresh the ESP-NOW peer entry and retry once.
