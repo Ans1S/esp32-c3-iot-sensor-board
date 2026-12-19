@@ -13,6 +13,9 @@ class Bme680Driver {
  public:
   bool begin(uint8_t address, float temperatureOffsetC, bool isBme688 = false);
   EnvironmentalReading read();
+  // Maintenance-only wake: run BSEC ULP without firing an untransmitted
+  // 320 C raw-fallback heater pulse if BSEC reports a future slot or error.
+  EnvironmentalReading readMaintenance();
   static void prepareForDeepSleep(uint32_t seconds, const Bme680Driver* active);
   uint32_t recommendedSleepSeconds(uint32_t fallbackSeconds) const;
   bool clearPersistentState();

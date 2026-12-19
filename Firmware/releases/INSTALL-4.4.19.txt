@@ -1,8 +1,8 @@
-W-Charger 4.4.17 / release 40417 / ESP-NOW protocol V5
+W-Charger 4.4.19 / release 40419 / ESP-NOW protocol V5
 
 STATION UPDATE WITH SAVED SETTINGS
 
-station-4.4.17.bin is an application-only ESP32-S3 station image. Use it on
+station-4.4.19.bin is an application-only ESP32-S3 station image. Use it on
 the existing compatible recording partition layout. Write the application at
 address 0x10000 without erasing flash. Wi-Fi, sensor identities, settings and
 stored files remain in their existing partitions.
@@ -11,18 +11,19 @@ From the source repository, the application-only update command is:
   python Firmware/upload.py station --application-only
 
 For an already built image with esptool 5 installed, an example is:
-  python -m esptool --chip esp32s3 --port COM5 write-flash 0x10000 station-4.4.17.bin
+  python -m esptool --chip esp32s3 --port COM5 write-flash 0x10000 station-4.4.19.bin
 Replace COM5 with the actual station USB port. Older layouts require the
 installation or migration described in Firmware/RECORDINGS.md. Disconnect a
 recovered battery before USB installation.
 
 SENSOR OTA
 
-On the station's Firmware updates page, select the configured node and upload
-sensor-v3-4.4.17.ota for PCB V3 or sensor-v4-4.4.17.ota for PCB V4. Stop an
-active SW2 recording first. The update starts at a successful scheduled contact.
-The device must trust the installation signing identity used for this package.
-Same-version OTA updates are rejected. The station BIN is not a sensor OTA.
+On the station's Firmware updates page, upload sensor-v3-4.4.19.ota for PCB V3
+and/or sensor-v4-4.4.19.ota for PCB V4 (automatic fleet rollout or single-node
+target). Stop an active SW2 recording first. The update starts at a successful
+scheduled contact. The device must trust the installation signing identity used
+for this package. Same-version OTA updates are rejected. The station BIN is not
+a sensor OTA.
 
 CHECKS AND LIMITS
 

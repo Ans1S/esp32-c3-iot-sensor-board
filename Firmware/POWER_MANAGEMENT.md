@@ -53,11 +53,12 @@ a manual recording where supported.
 | OTA | Download while awake only when an update is offered; bounded retries and session duration | Return to scheduled operation after completion/recovery |
 | V4 battery protection | Below 2.8 V or invalid ADC: no external measurements, one bounded battery reporting window every 24 hours; resume at 2.95 V | Sensor/ADC rails off, Wi-Fi off, deep sleep |
 
-Normal builds retain the 80 MHz CPU setting. `SENSOR_DIAGNOSTIC_LOGGING` and
-`CORE_DEBUG_LEVEL` default to zero; temporary OTA stage logging is removed.
-Experimental CPU/compiler settings remain in `sensor/platformio-experiments.ini`.
-Normal V4 builds enable battery protection; V3 retains its opt-in policy.
-See [review, limits and hardware checks](SENSOR_REVIEW.md).
+Normal builds run the ESP32-C3 at an 80 MHz base CPU frequency with QIO flash
+(keeping the 80 MHz APB clock unchanged for I2C, ADC, timers and ESP-NOW) and
+apply a scoped 160 MHz `CpuBoostGuard` only during CPU-bound BSEC2 math and OTA
+SHA-256 verification. `SENSOR_DIAGNOSTIC_LOGGING` and `CORE_DEBUG_LEVEL` default
+to zero; temporary OTA stage logging is removed. Normal V4 builds enable battery
+protection; V3 retains its opt-in policy. See [review, limits and hardware checks](SENSOR_REVIEW.md).
 
 ## Energy audit against the preceding repository release
 
@@ -65,9 +66,24 @@ Above the protection threshold, environmental nodes retain their deep-sleep
 cadence. `main.cpp` enters live mode for a successfully started LSM6DSOX,
 TMP117 or MAX30102 on a provisioned node; SW2 controls manual recording.
 `EnvironmentalSensor::end()` releases I2C and turns sensor power off;
-`SleepController::deepSleep()` applies GPIO shutdown/holds, disables Wi-Fi and
-starts timer deep sleep. V3/V4 retain their opposite GPIO10 polarities. V4's
-ADC divider is gated; V3's divider is physically permanent.
+`SleepController::deepSleep()` disables all stale wakeup sources, powers down
+`XTAL`, `RC_FAST` and `VDDSDIO`, disables Wi-Fi, disables input buffers and
+internal pull-ups/pull-downs on RTC GPIOs (GPIO3/GPIO4/GPIO5), explicitly
+releases all GPIO holds (`gpio_hold_dis()` / `gpio_deep_sleep_hold_dis()`) so
+digital domains do not stay powered in deep sleep, and starts timer deep sleep.
+V3/V4 retain their opposite GPIO10 polarities. V4's ADC divider is gated; V3's
+divider is physically permanent.
+
+BME680/BME688 maintenance wakes run `readMaintenance()` (skipping untransmitted
+320 °C raw-fallback heater pulses if BSEC defers to a future slot) and coalesce
+a fresh BSEC ULP reading with an imminent scheduled report (within 15 seconds)
+so 600 s and 900 s reporting intervals do not trigger a second wake and second
+heater pulse shortly after the BSEC slot. `lowPowerSensorWaitUs()` uses a 4 ms
+Light-sleep threshold, handles `ESP_ERR_SLEEP_REJECT` with bounded retries and
+avoids multi-millisecond active busy-waiting. On hardware, `AdcReader` performs
+at most one bounded re-measurement when a burst shows excessive pin spread
+(> 120 mV) or an implausible cell voltage (> 4,350 mV or out of range) without
+smoothing genuine readings.
 
 The update functionality does add bounded overhead: a version/offer exchange
 at an existing successful reporting contact, and a read of OTA state. It does

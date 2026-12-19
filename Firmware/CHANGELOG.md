@@ -1,5 +1,44 @@
 # Firmware change inventory
 
+## 4.4.19 / 40419 — 2026-12-19
+
+- **ESP32-C3 sensor V3/V4 energy optimization:**
+  - Switch both sensor targets to an 80 MHz base CPU clock with QIO flash
+    (retaining the 80 MHz APB clock across I2C, ADC, timers and ESP-NOW),
+    remove the dead `CONFIG_PM_ENABLE` / `esp_pm_configure()` block, and add a
+    scoped 160 MHz `CpuBoostGuard` exclusively for CPU-bound BSEC2 math and OTA
+    SHA-256 verification.
+  - Eliminate the BME680/BME688 double-wake and double-heater bug on 600 s and
+    900 s reporting intervals by coalescing a fresh BSEC ULP sample with any
+    report due within 15 seconds (`kBme680ReportCoalesceMs`), and skip
+    untransmitted 320 °C raw-fallback heater pulses during maintenance-only
+    wakes (`readMaintenance()`).
+  - Harden `lowPowerSensorWaitUs()` by checking `esp_light_sleep_start()`
+    return codes (up to 2 bounded retries on `ESP_ERR_SLEEP_REJECT`), lowering
+    the Light-sleep threshold from 8 ms to 4 ms, dropping any active CPU boost
+    during cooperative fallback waits, and eliminating multi-millisecond active
+    busy-waiting without 64-bit divisions.
+  - Explicitly disable input buffers and internal pull-ups/pull-downs on all
+    three RTC GPIOs (`GPIO3` ADC, `GPIO4` SCL, `GPIO5` SDA) before deep sleep,
+    explicitly clear all stale wakeup sources (`ESP_SLEEP_WAKEUP_ALL`) and power
+    down `XTAL`, `RC_FAST` and `VDDSDIO` in `SleepController::deepSleep()`, and
+    release the `GPIO9` internal pull-up after the cold-boot SW2 transfer check.
+    Preserves the `880f36f` deep-sleep GPIO hold fix (`gpio_hold_dis()` /
+    `gpio_deep_sleep_hold_dis()`; `gpio_deep_sleep_hold_en()` is absent from
+    both linked ELFs).
+  - Add bounded single re-measurement in `AdcReader` on ESP32-C3 hardware when
+    a burst shows excessive trimmed pin spread (> 120 mV), an implausible high
+    voltage (> 4,350 mV / out-of-range), or a sub-2,800 mV reading before
+    entering 24-hour protection, catching transient ADC glitches without
+    smoothing genuine cell voltages.
+- **Verification:** All 39 UBSan-sanitized host C++ suites (extended with
+  BME680 maintenance-only and 600 s coalescing regressions), Python package and
+  library-patch checks, all three PlatformIO production builds, signed OTA
+  package verification and RISC-V ELF disassembly checks passed.
+- Preserves ESP-NOW protocol V5, partition layouts, V4 battery protection
+  (2,800 / 2,950 mV), Bosch forced/ULP schedules, SW2 recording semantics,
+  station functionality and the existing OTA signing identity.
+
 ## 4.4.18 / 40418 — 2026-12-19
 
 - **ESP32-S3 station:** Introduce dual-slot compressed OTA staging (independent

@@ -1,6 +1,7 @@
 #include "ota_client.h"
 #include "espnow_transport.h"
 #include "hardware_profile.h"
+#include "low_power_wait.h"
 #include "power_options.h"
 #include <Preferences.h>
 #include <esp_app_desc.h>
@@ -95,6 +96,7 @@ bool saveCheckpoint(Preferences& p, Checkpoint& c, mbedtls_sha256_context& hash)
 bool verifyResumePrefix(const esp_partition_t* target, uint32_t prefixBytes,
                         const uint8_t expectedHash[32], uint8_t* sectorBuffer,
                         mbedtls_sha256_context& hash) {
+  CpuBoostGuard cpuBoost;
   for (uint32_t offset = 0; offset < prefixBytes;) {
     const size_t size = min(size_t(lil::ota::kSectorSize), static_cast<size_t>(prefixBytes - offset));
     if (esp_partition_read(target, offset, sectorBuffer, size) != ESP_OK ||

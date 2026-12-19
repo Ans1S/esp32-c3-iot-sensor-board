@@ -15,8 +15,8 @@
 # Build directories
 build/
 *.bin
-!Firmware/releases/station-4.4.17.bin
 !Firmware/releases/station-4.4.18.bin
+!Firmware/releases/station-4.4.19.bin
 *.elf
 *.map
 *.hex

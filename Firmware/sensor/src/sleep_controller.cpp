@@ -31,7 +31,16 @@ namespace sensor {
   if (sleepMicroseconds == 0) {
     sleepMicroseconds = 1000000ULL;
   }
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
   esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL, ESP_PD_OPTION_OFF);
+#ifdef ESP_PLATFORM
+#if SOC_PM_SUPPORT_RC_FAST_PD
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RC_FAST, ESP_PD_OPTION_OFF);
+#endif
+#if SOC_PM_SUPPORT_VDDSDIO_PD
+  esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_OFF);
+#endif
+#endif
   esp_sleep_enable_timer_wakeup(sleepMicroseconds);
   accountForDeepSleep(sleepMicroseconds);
   esp_deep_sleep_start();

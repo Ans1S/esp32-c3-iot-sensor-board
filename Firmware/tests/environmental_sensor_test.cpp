@@ -23,6 +23,7 @@ bool Bme280Driver::begin(uint8_t address) { startedAddress = address; startedTyp
 EnvironmentalReading Bme280Driver::read() { return conversion(); }
 bool Bme680Driver::begin(uint8_t address, float, bool isBme688) { startedAddress = address; startedType = isBme688 ? Type::kBme688 : Type::kBme680; return true; }
 EnvironmentalReading Bme680Driver::read() { return conversion(); }
+EnvironmentalReading Bme680Driver::readMaintenance() { return conversion(); }
 void Bme680Driver::prepareForDeepSleep(uint32_t, const Bme680Driver*) {}
 uint32_t Bme680Driver::recommendedSleepSeconds(uint32_t fallback) const { return fallback; }
 bool Bme680Driver::clearInactiveState() { return !Preferences::failClear; }

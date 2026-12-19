@@ -14,17 +14,56 @@
 namespace sensor {
 
 namespace {
-constexpr uint32_t kMinimumLightSleepUs = 8000;
+// Break-even between 80 MHz idle (~18 mA) and ESP32-C3 Light-sleep (~0.24 mA
+// with ~1.8 ms entry/wake overhead) is ~1.8 ms. Using 4 ms leaves >= 2.5 ms
+// of actual sleep after subtracting the 1.5 ms wake compensation, safely above
+// ESP-IDF's minimum sleep duration.
+constexpr uint32_t kMinimumLightSleepUs = 4000;
+constexpr uint32_t kLightSleepWakeOverheadUs = 1500;
+constexpr uint8_t kMaxLightSleepRejectRetries = 2;
 std::atomic<int32_t> lightSleepInhibitCount{0};
+std::atomic<int32_t> cpuBoostCount{0};
 
 void cooperativeDelayUs(uint32_t periodUs) {
+  const bool dropBoost =
+      periodUs >= kMinimumLightSleepUs &&
+      cpuBoostCount.load(std::memory_order_acquire) > 0;
+  if (dropBoost) setCpuFrequencyMhz(80);
   const int64_t deadlineUs = esp_timer_get_time() + periodUs;
-  if (periodUs >= 1000) delay(periodUs / 1000UL);
-  // RTOS tick alignment can shorten delay() by nearly one tick.
-  const int64_t remainingUs = deadlineUs - esp_timer_get_time();
-  if (remainingUs > 0) delayMicroseconds(static_cast<uint32_t>(remainingUs));
+  for (;;) {
+    const int64_t remainingUs = deadlineUs - esp_timer_get_time();
+    if (remainingUs <= 0) break;
+    if (remainingUs >= 2000) {
+      delay(static_cast<uint32_t>(remainingUs) / 1000UL);
+    } else if (remainingUs >= 1000) {
+      delay(1);
+    } else {
+      delayMicroseconds(static_cast<uint32_t>(remainingUs));
+      break;
+    }
+  }
+  if (dropBoost) setCpuFrequencyMhz(160);
 }
 }  // namespace
+
+void pushCpuBoost() {
+  if (cpuBoostCount.fetch_add(1, std::memory_order_acq_rel) == 0) {
+    setCpuFrequencyMhz(160);
+  }
+}
+
+void popCpuBoost() {
+  int32_t current = cpuBoostCount.load(std::memory_order_acquire);
+  while (current > 0) {
+    if (cpuBoostCount.compare_exchange_weak(current, current - 1,
+                                            std::memory_order_acq_rel)) {
+      if (current == 1) {
+        setCpuFrequencyMhz(80);
+      }
+      return;
+    }
+  }
+}
 
 void pushLowPowerWaitInhibit() {
   lightSleepInhibitCount.fetch_add(1, std::memory_order_acq_rel);
@@ -49,10 +88,13 @@ void lowPowerSensorWaitUs(uint32_t periodUs) {
   }
 
   const int64_t startedUs = esp_timer_get_time();
+  const int64_t deadlineUs = startedUs + static_cast<int64_t>(periodUs);
   // On the C3 both gates are in the low GPIO bank. Restore the commanded
   // output latch, even if the loaded V3 supply pin reads low at the pad.
   const uint32_t outputs = REG_READ(GPIO_OUT_REG);
   const int sensorPowerLevel = (outputs >> kHardware.sensorPowerPin) & 1U;
+  // Temporary Light-sleep pad hold only; unconditionally released below and
+  // never combined with gpio_deep_sleep_hold_en().
   const bool sensorPowerHeld =
       gpio_hold_en(kHardware.sensorPowerPin) == ESP_OK;
   const bool hasAdcEnable = kHardware.adcEnablePin != GPIO_NUM_NC;
@@ -62,20 +104,25 @@ void lowPowerSensorWaitUs(uint32_t periodUs) {
   }
   const bool adcEnableHeld =
       !hasAdcEnable || gpio_hold_en(kHardware.adcEnablePin) == ESP_OK;
-  bool timerEnabled = false;
+
   if (sensorPowerHeld && adcEnableHeld) {
-    // Subtract ~1.5 ms for ESP32-C3 light-sleep wakeup latency so the final
-    // cooperativeDelayUs lands tightly on the requested deadline.
-    constexpr uint32_t kLightSleepWakeOverheadUs = 1500;
-    const uint32_t sleepUs =
-        periodUs > kLightSleepWakeOverheadUs + 1000
-            ? periodUs - kLightSleepWakeOverheadUs
-            : periodUs;
-    timerEnabled = esp_sleep_enable_timer_wakeup(sleepUs) == ESP_OK;
-  }
-  if (timerEnabled) {
-    (void)esp_light_sleep_start();
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+    for (uint8_t attempt = 0; attempt <= kMaxLightSleepRejectRetries; ++attempt) {
+      const int64_t remainingUs = deadlineUs - esp_timer_get_time();
+      if (remainingUs < static_cast<int64_t>(kMinimumLightSleepUs)) break;
+      const uint64_t sleepUs =
+          static_cast<uint64_t>(remainingUs) > kLightSleepWakeOverheadUs + 1000ULL
+              ? static_cast<uint64_t>(remainingUs) - kLightSleepWakeOverheadUs
+              : static_cast<uint64_t>(remainingUs);
+      if (esp_sleep_enable_timer_wakeup(sleepUs) != ESP_OK) break;
+      const esp_err_t err = esp_light_sleep_start();
+      esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+      if (err == ESP_OK) break;
+      if (err != ESP_ERR_SLEEP_REJECT || attempt == kMaxLightSleepRejectRetries) {
+        break;
+      }
+      // Yield one tick so any transient interrupt/source clears before retry.
+      delay(1);
+    }
   }
 
   if (sensorPowerHeld) {
@@ -91,10 +138,9 @@ void lowPowerSensorWaitUs(uint32_t periodUs) {
     gpio_hold_dis(kHardware.adcEnablePin);
   }
 
-  const int64_t elapsedUs = esp_timer_get_time() - startedUs;
-  if (elapsedUs < static_cast<int64_t>(periodUs)) {
-    cooperativeDelayUs(
-        static_cast<uint32_t>(static_cast<int64_t>(periodUs) - elapsedUs));
+  const int64_t remainingUs = deadlineUs - esp_timer_get_time();
+  if (remainingUs > 0) {
+    cooperativeDelayUs(static_cast<uint32_t>(remainingUs));
   }
 }
 

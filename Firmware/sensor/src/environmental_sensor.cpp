@@ -391,6 +391,16 @@ EnvironmentalReading EnvironmentalSensor::readContinuous() {
   return read();
 }
 
+EnvironmentalReading EnvironmentalSensor::readMaintenance() {
+  if (initialized_ && !measurementBudgetExpired() &&
+      lil::protocol::isBoschGasSensor(detectedType_)) {
+    if (auto* bme = std::get_if<Bme680Driver>(&driver_)) {
+      return bme->readMaintenance();
+    }
+  }
+  return read();
+}
+
 EnvironmentalReading EnvironmentalSensor::read(bool pollFirst) {
   if (initialized_) {
     if (auto* imu = std::get_if<Lsm6dsoxDriver>(&driver_)) {

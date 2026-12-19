@@ -163,6 +163,25 @@ int main() {
   assert(boot() == 300 && sensorStarts == 1 && normalExchanges == 0 && radioStarts == 0);
   assert(testTelemetryFinalizations == (FLOW_OPTIMIZED ? 0 : 1));
   printf("Main BME680 maintenance: %zu telemetry CRC finalizations, no radio\n", testTelemetryFinalizations);
+  // A 600 s BME680 report whose deadline falls 2 s after the 600 s BSEC ULP
+  // wake (e.g. from prior radio latency) must coalesce into the same wake
+  // instead of sleeping 2 s and waking again for a raw-fallback heater pulse.
+  resetBoot();
+  sensor::savedConfig.environmentalSensorType = lil::protocol::EnvironmentalSensorType::kBme680;
+  sensor::savedConfig.sleepSeconds = 600;
+  sensor::batteries.push_back({true,3500});
+  assert(boot() == 300);
+  // Simulate 2 s of radio/boot offset on lastReportLogicalMs.
+  rtcState.lastReportLogicalMs += 2000;
+  // Wake at +300 s: still 302 s until report -> pure maintenance, no radio.
+  resetBoot(false); testMillis -= 86400000 - 300000;
+  sensor::batteries.push_back({true,3500});
+  assert(boot() == 300 && sensorStarts == 1 && normalExchanges == 0 && radioStarts == 0);
+  // Wake at +600 s: only 2 s until report (<= 15 s coalesce window) -> report
+  // immediately in this same wake and sleep 300 s (not 2 s).
+  resetBoot(false); testMillis -= 86400000 - 300000;
+  sensor::batteries.push_back({true,3500});
+  assert(boot() == 300 && sensorStarts == 1 && normalExchanges == 1 && radioStarts == 1);
   // Execute actual configuration application, including fixed -> auto changes.
   runtimeConfig = sensor::SensorRuntimeConfig{};
   lil::protocol::ConfigResponsePayload response{};

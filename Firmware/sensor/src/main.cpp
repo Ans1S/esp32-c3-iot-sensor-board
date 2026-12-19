@@ -6,9 +6,6 @@
 #include <esp_timer.h>
 #include <esp_sleep.h>
 #include <driver/gpio.h>
-#if defined(ESP_PLATFORM) && defined(CONFIG_PM_ENABLE)
-#include <esp_pm.h>
-#endif
 
 #include "adc_reader.h"
 #include "live_acquisition.h"
@@ -43,6 +40,10 @@ constexpr uint32_t kInitialSleepPhaseWindowMs = 1000UL;
 constexpr uint8_t kRecoveryChannelsPerReport = 3;
 constexpr uint8_t kSensorStartAttempts = 3;
 constexpr uint32_t kSensorRecoverySleepSeconds = 5;
+// Coalesce a scheduled BME680/BME688 report with the just-completed BSEC ULP
+// cycle when the report deadline falls within 15 seconds, eliminating a second
+// wake, second V4 ADC settle and second 320 C raw-fallback heater pulse.
+constexpr uint64_t kBme680ReportCoalesceMs = 15000ULL;
 
 struct RtcState {
   uint32_t signature;
@@ -261,12 +262,19 @@ bool releaseAssignmentWithButton() {
   if (digitalRead(9) != LOW && bootMs < 1000) {
     sensor::lowPowerSensorWaitUs((1000 - bootMs) * 1000U);
   }
-  if (digitalRead(9) != LOW) return false;
+  if (digitalRead(9) != LOW) {
+    pinMode(9, INPUT);
+    return false;
+  }
   const uint32_t started = millis();
   while (digitalRead(9) == LOW) {
-    if (millis() - started >= 10000) return false;
+    if (millis() - started >= 10000) {
+      pinMode(9, INPUT);
+      return false;
+    }
     sensor::lowPowerSensorWaitUs(50000);
   }
+  pinMode(9, INPUT);
   if (millis() - started < 5000) return false;
   auto candidate = runtimeConfig;
   candidate.stationKnown = candidate.provisioned = false;
@@ -1130,10 +1138,6 @@ void recoverReportChannel(lil::protocol::TelemetryPacket& packet,
 }  // namespace
 
 void setup() {
-#if defined(ESP_PLATFORM) && defined(CONFIG_PM_ENABLE)
-  const esp_pm_config_t pmConfig{80, 40, false};
-  (void)esp_pm_configure(&pmConfig);
-#endif
   sensor::beginOtaBootGuard();
   sensor::beginDiagnosticLogging();
   initializeRtcState();
@@ -1214,7 +1218,7 @@ void setup() {
     // Discovery must never start the optical LEDs.
     if (identityOnly) return {};
     return reportDue ? environmentalSensor.readForReport(runtimeConfig.temperatureOffsetC)
-                     : environmentalSensor.read();
+                     : environmentalSensor.readMaintenance();
   }();
   if (measurementDue) {
     if (identityOnly) {
@@ -1245,11 +1249,18 @@ void setup() {
     }
     environmentalSensor.end();
     // Preserve the original report timing when a long BME680 conversion
-    // crosses the configured deadline. This rare boundary case deliberately
-    // pays the full ADC settling time instead of delaying data by five minutes.
+    // crosses the configured deadline, and coalesce a fresh BSEC ULP cycle
+    // with an imminent report deadline (<= 15 s) to avoid a second wake.
     if (!reportDue) {
+      const uint64_t nowMs = logicalNowMs();
+      const uint64_t coalesceMs =
+          (energySavingMode && !sensorRecoveryWake &&
+           lil::protocol::isBoschGasSensor(detected) &&
+           environment.valid && !environment.bme680RawFallback)
+              ? kBme680ReportCoalesceMs
+              : 0ULL;
       reportDue = lil::power::reportDue(
-          rtcState.hasAttemptedReport, logicalNowMs(),
+          rtcState.hasAttemptedReport, nowMs + coalesceMs,
           rtcState.lastReportLogicalMs, runtimeConfig.sleepSeconds);
     }
     if (reportDue || continuousLive) battery = reportBattery();

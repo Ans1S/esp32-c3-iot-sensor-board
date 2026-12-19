@@ -45,9 +45,10 @@ channel is found, later stale-channel events test at most three other channels
 per scheduled report, with one maximum-power attempt each, and continue from a
 retained RTC cursor. This bounds steady-state failure energy without adding a
 separate retry wake. A one-time sub-second offset in the first deep-sleep
-interval staggers paired nodes without keeping their radios active. Both PCB
-targets run the CPU at 80 MHz, the lowest supported maximum frequency while
-ESP-NOW keeps the 80 MHz APB clock available.
+interval staggers paired nodes without keeping their radios active. Both PCB targets run the CPU at an 80 MHz base frequency (the lowest supported
+frequency that keeps the 80 MHz APB clock available for ESP-NOW) with QIO flash,
+and temporarily boost to 160 MHz only during CPU-bound BSEC2 math and OTA
+SHA-256 verification.
 
 The operating modes are intentionally mutually exclusive. Energy-saving mode
 requires all three persisted facts: `provisioned=true`, a valid station MAC and

@@ -169,38 +169,43 @@ bool Bme680Driver::begin(uint8_t address, float temperatureOffsetC, bool isBme68
   bsec_.~Bsec2();
   new (&bsec_) Bsec2();
   bsec_.allocateMemory(bsecMemory_);
-  bsecReady_ = beginBsec() && seedClockOverflowCounter();
-  if (bsecReady_) {
+  {
+    // Boost to 160 MHz for BSEC2 initialization, config blob and state restore
+    // (pure CPU-bound work on FPU-less RV32IMC). APB stays at 80 MHz.
+    CpuBoostGuard cpuBoost;
+    bsecReady_ = beginBsec() && seedClockOverflowCounter();
+    if (bsecReady_) {
 #if defined(ESP_PLATFORM)
-    const uint8_t* cfg = isBme688_ ? kBsecConfigBme688Ulp33v : kBsecConfigUlp33v;
+      const uint8_t* cfg = isBme688_ ? kBsecConfigBme688Ulp33v : kBsecConfigUlp33v;
 #else
-    const uint8_t* cfg = kBsecConfigUlp33v;
+      const uint8_t* cfg = kBsecConfigUlp33v;
 #endif
-    const bool configApplied = bsec_.setConfig(cfg);
-    if (!configApplied || bsec_.status < BSEC_OK) {
-      SENSOR_LOG_PRINTF("[BME680] BSEC configuration failed: %d\n",
-                        static_cast<int>(bsec_.status));
-      bsecReady_ = false;
+      const bool configApplied = bsec_.setConfig(cfg);
+      if (!configApplied || bsec_.status < BSEC_OK) {
+        SENSOR_LOG_PRINTF("[BME680] BSEC configuration failed: %d\n",
+                          static_cast<int>(bsec_.status));
+        bsecReady_ = false;
+      }
     }
-  }
-  if (bsecReady_) {
-    bsec_.setTemperatureOffset(temperatureOffsetC_);
-    restoreState();
+    if (bsecReady_) {
+      bsec_.setTemperatureOffset(temperatureOffsetC_);
+      restoreState();
 
-    bsecSensor outputs[] = {
-        BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE,
-        BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_HUMIDITY,
-        BSEC_OUTPUT_RAW_PRESSURE,
-        BSEC_OUTPUT_RAW_GAS,
-        BSEC_OUTPUT_STATIC_IAQ,
-        BSEC_OUTPUT_STABILIZATION_STATUS,
-        BSEC_OUTPUT_RUN_IN_STATUS,
-    };
-    bsecReady_ = bsec_.updateSubscription(
-        outputs, ARRAY_LEN(outputs), BSEC_SAMPLE_RATE_ULP);
-    if (!bsecReady_) {
-      SENSOR_LOG_PRINTF("[BME680] BSEC subscription failed: %d\n",
-                        static_cast<int>(bsec_.status));
+      bsecSensor outputs[] = {
+          BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_TEMPERATURE,
+          BSEC_OUTPUT_SENSOR_HEAT_COMPENSATED_HUMIDITY,
+          BSEC_OUTPUT_RAW_PRESSURE,
+          BSEC_OUTPUT_RAW_GAS,
+          BSEC_OUTPUT_STATIC_IAQ,
+          BSEC_OUTPUT_STABILIZATION_STATUS,
+          BSEC_OUTPUT_RUN_IN_STATUS,
+      };
+      bsecReady_ = bsec_.updateSubscription(
+          outputs, ARRAY_LEN(outputs), BSEC_SAMPLE_RATE_ULP);
+      if (!bsecReady_) {
+        SENSOR_LOG_PRINTF("[BME680] BSEC subscription failed: %d\n",
+                          static_cast<int>(bsec_.status));
+      }
     }
   }
   if (bsecReady_) {
@@ -332,6 +337,17 @@ void Bme680Driver::restoreState() {
   }
 }
 
+EnvironmentalReading Bme680Driver::readMaintenance() {
+  if (bsecReady_) {
+    return readBsec();
+  }
+  EnvironmentalReading reading{};
+  reading.sensorType = isBme688_
+      ? lil::protocol::EnvironmentalSensorType::kBme688
+      : lil::protocol::EnvironmentalSensorType::kBme680;
+  return reading;
+}
+
 EnvironmentalReading Bme680Driver::read() {
   if (bsecReady_) {
     EnvironmentalReading bsecReading = readBsec();
@@ -360,7 +376,13 @@ EnvironmentalReading Bme680Driver::readBsec() {
   const uint32_t startedMs = millis();
   for (;;) {
     if (measurementBudgetExpired()) return reading;
-    const bool ran = bsec_.run();
+    bool ran = false;
+    {
+      // Boost to 160 MHz for BSEC2 do_steps floating-point math. The internal
+      // forced-mode heater wait enters Light-sleep where CPU clocks are gated.
+      CpuBoostGuard cpuBoost;
+      ran = bsec_.run();
+    }
     if (!ran || bsec_.status < BSEC_OK ||
         bsec_.sensor.status < BME68X_OK) {
       SENSOR_LOG_PRINTF(

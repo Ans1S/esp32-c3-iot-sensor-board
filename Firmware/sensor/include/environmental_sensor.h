@@ -20,6 +20,9 @@ class EnvironmentalSensor {
   // false is reserved for the acquisition owner immediately after pollLive().
   // Driver validity and sample-age checks still run for the snapshot.
   EnvironmentalReading read(bool pollFirst = true);
+  // Maintenance-only wake for Bosch gas sensors: skips untransmitted raw
+  // fallback heater pulses when BSEC defers to a future slot.
+  EnvironmentalReading readMaintenance();
   bool setCcs811Interval(uint32_t reportSeconds);
   EnvironmentalReading readContinuous();
   EnvironmentalReading readForReport(float temperatureOffsetC);

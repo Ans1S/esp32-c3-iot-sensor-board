@@ -43,10 +43,16 @@ void PowerController::prepareForDeepSleep() {
   adcPower(false);
   // Do not back-power the switched sensor rail through I2C pull-ups or pads.
 #ifdef ESP_PLATFORM
-  // Disable input buffers on floating I2C pads to avoid CMOS shoot-through
-  // current during deep sleep.
-  gpio_set_direction(kHardware.sdaPin, GPIO_MODE_DISABLE);
-  gpio_set_direction(kHardware.sclPin, GPIO_MODE_DISABLE);
+  // Disable input buffers and internal resistors on RTC GPIOs (GPIO3=ADC,
+  // GPIO4=SCL, GPIO5=SDA) so neither floating pads nor V3's permanent divider
+  // voltage cause CMOS shoot-through or resistor leakage during deep sleep.
+  const gpio_num_t rtcPins[] = {
+      kHardware.sdaPin, kHardware.sclPin, kHardware.adcPin};
+  for (const gpio_num_t pin : rtcPins) {
+    gpio_pullup_dis(pin);
+    gpio_pulldown_dis(pin);
+    gpio_set_direction(pin, GPIO_MODE_DISABLE);
+  }
 #else
   pinMode(static_cast<uint8_t>(kHardware.sdaPin), INPUT);
   pinMode(static_cast<uint8_t>(kHardware.sclPin), INPUT);

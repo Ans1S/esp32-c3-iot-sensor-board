@@ -23,7 +23,7 @@ inline uint32_t esp_random() { return 123; }
 inline int64_t esp_timer_get_time() { return int64_t(testMillis) * 1000; }
 inline void esp_restart() { throw Restarted{}; }
 constexpr int GPIO_NUM_9 = 9, GPIO_INTR_LOW_LEVEL = 0;
-constexpr int INPUT_PULLUP = 1, HIGH = 1, LOW = 0;
+constexpr int INPUT = 0, INPUT_PULLUP = 1, HIGH = 1, LOW = 0;
 inline uint32_t buttonPressMs = 0, buttonReleaseMs = 0;
 inline int digitalRead(int) { return testMillis >= buttonPressMs && testMillis < buttonReleaseMs ? LOW : HIGH; }
 inline void pinMode(int, int) {}
@@ -89,6 +89,7 @@ class EnvironmentalSensor {
   enum class StartMode : uint8_t { Acquire, Discovery, PairedWake };
   bool begin(PowerController&, lil::protocol::EnvironmentalSensorType, float, StartMode = StartMode::Acquire) { ++sensorStarts; powerOff = !sensorStartSucceeded; return sensorStartSucceeded; }
   EnvironmentalReading readForReport(float) { return read(); }
+  EnvironmentalReading readMaintenance() { return read(); }
   bool setCcs811Interval(uint32_t) { return !powerOff; }
   EnvironmentalReading readContinuous() { assert(!powerOff); ++ccsPoweredReports; return read(); }
   EnvironmentalReading read() {

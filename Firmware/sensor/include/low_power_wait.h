@@ -30,6 +30,24 @@ struct AwakeGuard {
   AwakeGuard& operator=(const AwakeGuard&) = delete;
 };
 
+#ifdef ESP_PLATFORM
+// Scoped 160 MHz CPU boost for pure CPU-bound bursts (BSEC2 math, OTA crypto)
+// on the 80 MHz base profile. APB stays at 80 MHz across both frequencies on
+// ESP32-C3, leaving I2C, ADC, timers, FreeRTOS ticks and Wi-Fi unaffected.
+void pushCpuBoost();
+void popCpuBoost();
+#else
+inline void pushCpuBoost() {}
+inline void popCpuBoost() {}
+#endif
+
+struct CpuBoostGuard {
+  CpuBoostGuard() { pushCpuBoost(); }
+  ~CpuBoostGuard() { popCpuBoost(); }
+  CpuBoostGuard(const CpuBoostGuard&) = delete;
+  CpuBoostGuard& operator=(const CpuBoostGuard&) = delete;
+};
+
 }  // namespace sensor
 
 extern "C" void wchargerBsecLowPowerWait(uint32_t periodUs);

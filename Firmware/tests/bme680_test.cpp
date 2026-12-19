@@ -147,6 +147,16 @@ int main() {
   assert(reading.valid && reading.bme680RawFallback && millis() - started == 130);
   assert(testBsec.runs == 1 && rawStarts == 1 && driver.recommendedSleepSeconds(300) == 300);
 
+  // On a maintenance-only wake (no report due), a future ULP slot or BSEC
+  // error must not fire an untransmitted 320 C raw-fallback heater pulse.
+  reset(); testBsec.emit = false; testBsec.nextCallNs = (testLogicalMs + 300000) * 1000000;
+  assert(driver.begin(0x76,0)); reading = driver.readMaintenance();
+  assert(!reading.valid && !reading.bme680RawFallback && rawStarts == 0 &&
+         driver.recommendedSleepSeconds(300) == 300);
+  reset(); testBsec.failRun = true;
+  assert(driver.begin(0x76,0)); reading = driver.readMaintenance();
+  assert(!reading.valid && rawStarts == 0);
+
   // Fractional BSEC deadlines round up before sleeping. A sub-millisecond
   // fraction just beyond the acquisition budget takes the immediate fallback.
   for (const uint32_t fractionNs : {0U, 1U, 999999U}) {

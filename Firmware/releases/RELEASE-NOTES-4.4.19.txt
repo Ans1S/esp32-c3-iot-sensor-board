@@ -1,0 +1,38 @@
+W-Charger 4.4.19 / 40419 - 2026-12-19
+
+Install the station application over USB on the compatible recording layout
+(offset 0x10000, preserving Wi-Fi, sensors, settings and history). Then upload
+the matching signed PCB V3 and/or PCB V4 sensor package on the station's
+Firmware updates page.
+
+Highlights since 4.4.18:
+- ESP32-C3 sensor V3/V4 CPU frequency & power optimization: switch both sensor
+  targets to an 80 MHz base CPU clock with QIO flash (retaining the 80 MHz APB
+  clock across I2C, ADC, timers and ESP-NOW), remove the dead CONFIG_PM_ENABLE
+  configuration block, and add a scoped 160 MHz CpuBoostGuard exclusively for
+  CPU-bound BSEC2 math and OTA SHA-256 verification.
+- BME680 / BME688 double-wake & double-heater fix: coalesce a fresh BSEC ULP
+  reading with any scheduled report due within 15 seconds (eliminating the
+  second wake, second V4 ADC settle and second 320 C raw-fallback heater pulse
+  on 600 s and 900 s reporting intervals), and skip untransmitted raw-fallback
+  heater pulses on maintenance-only wakes (readMaintenance()).
+- Light-sleep & deep-sleep hardening: check esp_light_sleep_start() return
+  codes with bounded retries on ESP_ERR_SLEEP_REJECT, lower the Light-sleep
+  threshold from 8 ms to 4 ms, drop CPU boost during cooperative fallback waits,
+  disable input buffers and internal pull-ups/pull-downs on RTC GPIOs
+  (GPIO3/GPIO4/GPIO5), explicitly clear stale wakeup sources and power down
+  XTAL, RC_FAST and VDDSDIO before deep sleep while preserving the 880f36f
+  gpio_hold_dis() / gpio_deep_sleep_hold_dis() fix.
+- ADC glitch resilience: bounded single re-measurement on ESP32-C3 hardware
+  when a burst exhibits > 120 mV trimmed pin spread, > 4,350 mV / out-of-range
+  readings, or < 2,800 mV before 24-hour protection, without smoothing genuine
+  cell voltages.
+- Verification: all 39 UBSan-sanitized C++ host suites, Python OTA/patch/
+  publication/upload checks, all 3 PlatformIO production builds, signed OTA
+  payload byte-exact verification and RISC-V ELF disassembly checks passed.
+- Preserves ESP-NOW protocol V5, V4 battery protection (2800/2950 mV), Bosch
+  forced/BSEC ULP schedules, SW2 recording semantics, station functionality and
+  the existing OTA signing identity.
+
+See Firmware/CHANGELOG.md for full details and Firmware/HARDWARE_TESTPLAN.md
+for physical hardware acceptance checks.

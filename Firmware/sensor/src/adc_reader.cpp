@@ -73,45 +73,82 @@ BatteryReading AdcReader::finishBatteryMeasurement(float calibrationFactor) {
     lowPowerSensorWaitUs(remainingUs);
   }
 
+  auto sampleBurst = [&](uint32_t& outSum, uint32_t& outHighest,
+                         uint32_t& outTrimmedSpread) {
+    uint32_t sum = 0;
+    uint32_t lowest = UINT32_MAX, secondLowest = UINT32_MAX;
+    uint32_t highest = 0, secondHighest = 0;
+    for (size_t i = 0; i < kSampleCount; ++i) {
+      const uint32_t sample = analogReadMilliVolts(static_cast<uint8_t>(kHardware.adcPin));
+      sum += sample;
+      if (sample < lowest) {
+        secondLowest = lowest;
+        lowest = sample;
+      } else if (sample < secondLowest) {
+        secondLowest = sample;
+      }
+      if (sample > highest) {
+        secondHighest = highest;
+        highest = sample;
+      } else if (sample > secondHighest) {
+        secondHighest = sample;
+      }
+      if (i + 1 < kSampleCount) delayMicroseconds(150);
+    }
+    outHighest = highest;
+    outTrimmedSpread = secondHighest >= secondLowest ? secondHighest - secondLowest : UINT32_MAX;
+    outSum = sum - (lowest + secondLowest + highest + secondHighest);
+  };
+
   uint32_t sum = 0;
-  uint32_t lowest = UINT32_MAX, secondLowest = UINT32_MAX;
-  uint32_t highest = 0, secondHighest = 0;
-  for (size_t i = 0; i < kSampleCount; ++i) {
-    const uint32_t sample = analogReadMilliVolts(static_cast<uint8_t>(kHardware.adcPin));
-    sum += sample;
-    if (sample < lowest) {
-      secondLowest = lowest;
-      lowest = sample;
-    } else if (sample < secondLowest) {
-      secondLowest = sample;
-    }
-    if (sample > highest) {
-      secondHighest = highest;
-      highest = sample;
-    } else if (sample > secondHighest) {
-      secondHighest = sample;
-    }
-    if (i + 1 < kSampleCount) delayMicroseconds(150);
-  }
-  power_->adcPower(false);
-  measurementPending_ = false;
+  uint32_t highest = 0;
+  uint32_t trimmedSpread = 0;
+  sampleBurst(sum, highest, trimmedSpread);
 
   // The same two readings from each end of a sorted window are discarded,
   // including repeated extrema, without sorting or buffering the samples.
-  if (highest > UINT16_MAX) return reading;  // Reject out-of-range ADC results before scaling.
-  sum -= lowest + secondLowest + highest + secondHighest;
-  uint32_t factorBits;
-  static_assert(sizeof(factorBits) == sizeof(calibrationFactor));
-  memcpy(&factorBits, &calibrationFactor, sizeof(factorBits));
-  const uint32_t gain = lil::power::calibrationQ20(factorBits);
-  if (gain == 0) return reading;
-  const uint32_t batteryMillivolts = lil::power::batteryMillivolts(
-      sum, gain, kHardware.batteryDividerNumerator,
-      kHardware.batteryDividerDenominator);
+  auto evaluate = [&](uint32_t burstSum, uint32_t burstHighest) -> BatteryReading {
+    BatteryReading result{};
+    if (burstHighest > UINT16_MAX) return result;  // Reject out-of-range ADC results before scaling.
+    uint32_t factorBits;
+    static_assert(sizeof(factorBits) == sizeof(calibrationFactor));
+    memcpy(&factorBits, &calibrationFactor, sizeof(factorBits));
+    const uint32_t gain = lil::power::calibrationQ20(factorBits);
+    if (gain == 0) return result;
+    const uint32_t batteryMillivolts = lil::power::batteryMillivolts(
+        burstSum, gain, kHardware.batteryDividerNumerator,
+        kHardware.batteryDividerDenominator);
+    result.valid = batteryMillivolts >= 2000 && batteryMillivolts <= 5000;
+    result.millivolts = static_cast<uint16_t>(
+        batteryMillivolts > UINT16_MAX ? UINT16_MAX : batteryMillivolts);
+    return result;
+  };
 
-  reading.valid = batteryMillivolts >= 2000 && batteryMillivolts <= 5000;
-  reading.millivolts = static_cast<uint16_t>(
-      batteryMillivolts > UINT16_MAX ? UINT16_MAX : batteryMillivolts);
+  reading = evaluate(sum, highest);
+#ifdef ESP_PLATFORM
+  // Bounded single re-measurement on ESP32-C3 hardware when a burst exhibits
+  // excessive pin-voltage spread (> 120 mV across the 12 trimmed samples),
+  // an implausible high voltage (> 4350 mV or out-of-range), or a sub-2800 mV
+  // reading that would enter 24-hour battery protection, catching transient
+  // ADC glitches without smoothing genuine voltages.
+  constexpr uint32_t kMaxPlausibleSpreadMv = 120;
+  constexpr uint16_t kLowerConfirmCellMv = 2800;
+  constexpr uint16_t kUpperPlausibleCellMv = 4350;
+  if (!reading.valid || reading.millivolts < kLowerConfirmCellMv ||
+      reading.millivolts > kUpperPlausibleCellMv ||
+      trimmedSpread > kMaxPlausibleSpreadMv) {
+    delay(2);
+    sampleBurst(sum, highest, trimmedSpread);
+    reading = evaluate(sum, highest);
+    if (trimmedSpread > kMaxPlausibleSpreadMv) {
+      reading.valid = false;
+    }
+  }
+#else
+  (void)trimmedSpread;
+#endif
+  power_->adcPower(false);
+  measurementPending_ = false;
   return reading;
 }
 
