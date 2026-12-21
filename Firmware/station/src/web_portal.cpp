@@ -615,6 +615,7 @@ bool WebPortal::begin(StationConfig& config, ConfigStore& store,
   static constexpr ApiRoute routes[] = {
       {"/logout", HTTP_POST, &WebPortal::handleLogout},
       {"/api/history", HTTP_GET, &WebPortal::sendJsonHistory},
+      {"/api/sparklines", HTTP_GET, &WebPortal::sendSparklines},
       {"/api/recordings", HTTP_GET, &WebPortal::sendRecordings},
       {"/api/recording", HTTP_GET, &WebPortal::sendRecording},
       {"/api/motion-reference", HTTP_POST, &WebPortal::setMotionReference},
@@ -1610,6 +1611,55 @@ void WebPortal::setMotionReference() {
   const bool saved = SensorRegistry::parseMac(webArg(server_, "mac"), mac) && registry_->setMotionReference(mac, clear);
   sendJsonResult(saved, saved ? (clear ? "Motion reference cleared." : "All six axes are now relative to this resting position.") :
       "Could not set the reference. Keep the sensor still on the table and wait for a fresh motion reading.");
+}
+
+void WebPortal::sendSparklines() {
+  auto* history = registry_->normalHistory();
+  if (!history || !sensorViews_) {
+    sendNoCache(server_);
+    const SparklineWireHeader empty{kSparklineMagic, kSparklineVersion, 0};
+    server_.setContentLength(sizeof(empty));
+    server_.send(200, "application/octet-stream", "");
+    server_.sendContent(reinterpret_cast<const char*>(&empty), sizeof(empty));
+    return;
+  }
+  if (!sparklineBuf_) {
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) >
+        SparklineCache::kMaxWireBytes + 64U * 1024U) {
+      sparklineBuf_ = static_cast<uint8_t*>(
+          heap_caps_malloc(SparklineCache::kMaxWireBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    if (!sparklineBuf_) {
+      sparklineBuf_ = static_cast<uint8_t*>(
+          heap_caps_malloc(SparklineCache::kMaxWireBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    }
+  }
+  if (!sparklineBuf_) {
+    server_.send(503, "application/octet-stream", "");
+    return;
+  }
+  const size_t count = registry_->views(sensorViews_, kMaxSensors);
+  uint8_t macs[kMaxSensors][6]{};
+  size_t macCount = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if (sensorViews_[i].config.provisioned) {
+      memcpy(macs[macCount++], sensorViews_[i].config.mac, 6);
+    }
+  }
+  const size_t bytes = macCount
+      ? history->encodeSparklines(sparklineBuf_, SparklineCache::kMaxWireBytes, macs, macCount)
+      : 0;
+  sendNoCache(server_);
+  if (bytes >= sizeof(SparklineWireHeader)) {
+    server_.setContentLength(bytes);
+    server_.send(200, "application/octet-stream", "");
+    server_.sendContent(reinterpret_cast<const char*>(sparklineBuf_), bytes);
+  } else {
+    const SparklineWireHeader empty{kSparklineMagic, kSparklineVersion, 0};
+    server_.setContentLength(sizeof(empty));
+    server_.send(200, "application/octet-stream", "");
+    server_.sendContent(reinterpret_cast<const char*>(&empty), sizeof(empty));
+  }
 }
 
 void WebPortal::sendJsonHistory() {

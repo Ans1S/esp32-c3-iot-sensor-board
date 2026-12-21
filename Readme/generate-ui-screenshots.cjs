@@ -135,6 +135,38 @@ function demoResponse(url) {
     wifi: { connected: true, ssid: 'Demo Home Network', ip: '192.0.2.42', channel: 6 },
     cloud: {}
   };
+  else if (url.pathname === '/api/sparklines') {
+    const chunks = [];
+    const header = Buffer.alloc(8);
+    header.writeUInt32LE(0x31534357, 0);
+    header.writeUInt16LE(1, 4);
+    const active = demoSensors.filter(s => s.normalHistory);
+    header.writeUInt16LE(active.length, 6);
+    chunks.push(header);
+    const quantize = vals => {
+      const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+      return Buffer.from(vals.map(v => Math.max(0, Math.min(255, Math.round((v - min) * 255 / span)))));
+    };
+    for (const s of active) {
+      const pts = normalHistory(s.mac).slice(-24);
+      const series = [];
+      if (s.capabilities & 1) series.push([1, quantize(pts.map(p => p.temperature))]);
+      if (s.capabilities & 2) series.push([2, quantize(pts.map(p => p.humidity))]);
+      if (s.capabilities & 4) series.push([3, quantize(pts.map(p => p.pressure))]);
+      if (s.capabilities & 8) series.push([4, quantize(pts.map(p => p.iaq))]);
+      if (s.capabilities & 64) series.push([5, quantize(pts.map(p => p.gas))]);
+      if (s.capabilities & 16) series.push([6, quantize(pts.map((_, i) => s.batteryMv - i * 2))]);
+      const sh = Buffer.alloc(12);
+      s.mac.split(':').forEach((hex, idx) => sh.writeUInt8(parseInt(hex, 16), idx));
+      sh.writeUInt8(series.length, 6);
+      sh.writeUInt32LE(s.historyRevision || 1, 8);
+      chunks.push(sh);
+      for (const [metricId, buf] of series) {
+        chunks.push(Buffer.from([metricId, buf.length]), buf);
+      }
+    }
+    return { contentType: 'application/octet-stream', body: Buffer.concat(chunks) };
+  }
   else if (url.pathname === '/api/history') {
     const points = normalHistory(url.searchParams.get('mac'));
     const after = Number(url.searchParams.get('after') || 0);

@@ -4,6 +4,7 @@
 #include "app_config.h"
 #include "recording_protocol.h"
 #include "filesystem_guard.h"
+#include "sparkline_cache.h"
 
 namespace station {
 #pragma pack(push, 1)
@@ -79,6 +80,9 @@ class PagedHistory {
                                   uint32_t oldest, uint32_t limit,
                                   uint8_t* scratchBuf, size_t scratchCap,
                                   BinaryChunkEmitter emit, void* emitContext);
+  size_t encodeSparklines(uint8_t* out, size_t capacity,
+                          const uint8_t (*filterMacs)[6] = nullptr,
+                          size_t filterCount = 0);
  private:
   struct Page {
     uint8_t mac[6]{};
@@ -108,6 +112,8 @@ class PagedHistory {
   static void includeDurable(Node& node, const Page& page, size_t points);
   void rebuildDurable(Node& node) const;
   NormalHistoryInfo infoLocked(Node& node) const;
+  SparklineCache* ensureSparklineCache();
+  void hydrateSparklineLocked(const uint8_t mac[6]);
   std::array<Page, kMaxPages> pages_{};
   std::array<Node, kMaxSensors> nodes_{};
   size_t pageCount_ = 0;
@@ -139,6 +145,7 @@ class PagedHistory {
 #endif
   size_t cachedQuota_ = 0, budgetPages_ = kMaxPages, flushCursor_ = 0;
   uint32_t generation_ = 0;
+  SparklineCache* sparklines_ = nullptr;
   SemaphoreHandle_t mutex_ = nullptr;
   bool mounted_ = false;
 };

@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-146c43.svg)](LICENSE)
 ![Sensor](https://img.shields.io/badge/Sensor-ESP32--C3-146c43.svg)
 ![Station](https://img.shields.io/badge/Station-ESP32--S3-146c43.svg)
-[![Firmware](https://img.shields.io/badge/Firmware-4.4.18-146c43.svg)](Firmware/releases/README.md)
+[![Firmware](https://img.shields.io/badge/Firmware-4.4.19-146c43.svg)](Firmware/releases/README.md)
 
 **[Dashboard](#one-dashboard-for-the-whole-network)** · **[Hardware](#choose-your-sensor)** · **[Get started](#from-clone-to-first-measurement)** · **[Downloads](Firmware/releases/README.md)**
 
@@ -24,16 +24,16 @@ signed sensor updates. Optional ThingSpeak export adds cloud access.
   <img src="Readme/second-life-flow.svg" alt="Recovered battery powers a sensor node that sends measurements to the station" width="960">
 </p>
 
-## Firmware 4.4.18
+## Firmware 4.4.19
 
-Release **4.4.18 / 40418** (ESP-NOW protocol V5) adds dual-slot compressed OTA fleet updates, `WCH2` binary normal-history streaming, responsive UI improvements, and dual-core concurrency, stack, power and assembly optimizations across the ESP32-S3 station and ESP32-C3 PCB V3/V4 nodes while preserving all partition layouts, sensor schedules, V4 battery protection (2,800 / 2,950 mV) and OTA signing identity:
+Release **4.4.19 / 40419** (ESP-NOW protocol V5) builds on 4.4.18 with deep ESP32-C3 sensor energy optimizations and hardware-accelerated dashboard tile sparklines while preserving all partition layouts, sensor schedules, V4 battery protection (2,800 / 2,950 mV) and OTA signing identity:
 
-- **Station (ESP32-S3):** Dual-slot compressed OTA staging (simultaneous PCB V3 + V4 packages with automatic fleet rollout or single-target mode, Core 0 `ota-stage` compression worker + Core 1 `ota-prefetch` chunk reader, lock-free slot-generation validation, safe NVS rollback and stale-rollback protection), `WCH2` binary history streaming with concurrent-flush cursor safety, 4-slot atomic ESP-NOW batch recording pools, hardened `RecordingArchive` batch replay/overlap verification, responsive dashboard & dual-slot OTA UI, and peak stack-frame reduction (**3,040 B → 1,152 B**).
-- **Sensor nodes (ESP32-C3 V3/V4):** RAII V4 ADC divider MOSFET power-leak guard on early OTA aborts, `Journal::acknowledgeBatch()` state/bounds/commit guards, `RecordingStore::clearForReset()` stack reduction (**1,072 B → < 192 B**, peak node stack **720 B**), zero hot-loop hardware divisions (`Journal::peekBatch()` and constant `/ 104` reciprocal in IMU readout), inlined `Journal::Page::width()` and IEEE-754 float order comparisons (**−33 %** soft-FP calls in `PrecisionSensors::read()`).
+- **Sensor nodes (ESP32-C3 V3/V4):** 80 MHz base CPU clock with QIO flash and scoped 160 MHz `CpuBoostGuard` for BSEC2 math and OTA SHA-256 verification; BME680/BME688 600 s / 900 s report coalescing eliminating double wakes and double heater pulses; hardened `lowPowerSensorWaitUs()` (4 ms Light-sleep threshold, bounded retry); explicit RTC GPIO isolation and deep-sleep domain power-down; bounded single ADC re-measurement on glitch/spread/sub-2.8 V readings.
+- **Station (ESP32-S3):** Hardware-optimized PSRAM `SparklineCache` (Xtensa LX7 `min`/`max` + single-division Q16 quantization) served via the compact `WCS1` binary `/api/sparklines` endpoint, per-metric color-coded SVG background sparklines in overview tiles synchronized with detail and live charts, plus all 4.4.18 dual-slot compressed OTA staging and `WCH2` binary history streaming features.
 
 Update an installed station with a compatible recording layout over USB first (`python Firmware/upload.py station --application-only`). Then use **Firmware updates** to send each configured node its signed package. Blank boards require the initial USB installation.
 
-[Download 4.4.18](Firmware/releases/w-charger-4.4.18.zip) · [Installation and checksums](Firmware/releases/README.md) · [Changelog](Firmware/CHANGELOG.md) · [Deletion, reset and station transfer](Firmware/sensor/README.md#discovery-and-re-adding-sensors)
+[Download 4.4.19](Firmware/releases/w-charger-4.4.19.zip) · [Installation and checksums](Firmware/releases/README.md) · [Changelog](Firmware/CHANGELOG.md) · [Deletion, reset and station transfer](Firmware/sensor/README.md#discovery-and-re-adding-sensors)
 
 ### Commissioning introduced in 4.4.11
 
@@ -66,7 +66,7 @@ dark and system themes. Collection continues when the browser is closed.
 | --- | --- |
 | Add a node | **Find sensors** discovers nearby nodes. Name the device, choose its sensor and set its interval; no station address or Wi-Fi credentials are hard-coded into sensor firmware. |
 | Keep the overview tidy | **Arrange** saves order, visibility, columns and spacing on the station and exposes the dashboard refresh rate. Hidden nodes continue measuring; **Show hidden** brings them into view. |
-| Check measurements | Cards show current values, battery voltage and last contact. Details add radio strength, firmware, operating mode, pending settings and sensor/storage faults. |
+| Check measurements | Cards show current values with per-metric color-coded background sparklines, battery voltage and last contact. Details add radio strength, firmware, operating mode, pending settings and sensor/storage faults. |
 | Explore history | Choose a measurement and period, browse previous windows or return to **Now**. Previously loaded points are reused; longer periods fetch only missing history. Hover, tap or use arrow keys for exact values. |
 | Export data | **Display options & export** provides display filters and full retained-history CSV. Filters and the selected chart window preserve original cursor and export values. |
 | Adjust a sensor | **Device information & settings → Edit** changes type, name, interval and cloud fields. Calibration includes battery voltage, BME680 temperature compensation/IAQ reset and a separate motion zero reference. |

@@ -255,6 +255,7 @@ bool PagedHistory::begin(bool mounted) {
   cachedFreeBytesValid_ = false;
   clearPageCache();
 #endif
+  if (sparklines_) sparklines_->resetAll();
   if (!mounted_) return true;
   FilesystemGuard fs;
   DIR* directory=opendir(NORMAL_HISTORY_MOUNT_PATH);
@@ -363,6 +364,7 @@ void PagedHistory::resetForFactory() {
   cachedFreeBytesValid_ = false;
   clearPageCache();
 #endif
+  if (sparklines_) sparklines_->resetAll();
 }
 int PagedHistory::nodeIndex(const uint8_t mac[6]) const {
   for (size_t i=0;i<nodes_.size();++i) if(nodes_[i].enabled&&!memcmp(nodes_[i].mac,mac,6))return i;
@@ -553,6 +555,9 @@ bool PagedHistory::append(const uint8_t mac[6],uint32_t timestamp,const lil::pro
   }
   if(!n.pending)n.startedMs=millis();
   ++n.pending;n.lastTimestamp=timestamp;if(++n.revision==0)++n.revision;
+  if (auto* sc = ensureSparklineCache()) {
+    sc->pushSample(mac, timestamp, n.revision, telemetry);
+  }
   if(n.pending==bufferRows||(!batchImport&&interval>=60))return flushNode(n);
   return true;
 }
@@ -719,6 +724,7 @@ bool PagedHistory::clear(const uint8_t mac[6]) {
     node.writeFailed = false;
     if (++node.revision == 0) ++node.revision;
   }
+  if (sparklines_) sparklines_->clear(mac);
   return true;
 }
 void PagedHistory::includeDurable(Node& node, const Page& page, size_t points) {
@@ -1596,5 +1602,123 @@ PagedHistory::BinaryStreamResult PagedHistory::streamBinary(
 
   result.ok = !result.stale && !result.readError && !emitFailed;
   return result;
+}
+
+SparklineCache* PagedHistory::ensureSparklineCache() {
+  if (sparklines_) return sparklines_;
+#ifdef ESP_PLATFORM
+  void* mem = nullptr;
+  if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) >
+      sizeof(SparklineCache) + 256U * 1024U) {
+    mem = heap_caps_malloc(sizeof(SparklineCache),
+                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }
+  if (!mem) {
+    mem = heap_caps_malloc(sizeof(SparklineCache),
+                           MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  }
+  if (mem) sparklines_ = new (mem) SparklineCache();
+#else
+  sparklines_ = new (std::nothrow) SparklineCache();
+#endif
+  return sparklines_;
+}
+
+void PagedHistory::hydrateSparklineLocked(const uint8_t mac[6]) {
+  auto* sc = ensureSparklineCache();
+  if (!sc || sc->isHydrated(mac)) return;
+  const int index = nodeIndex(mac);
+  if (index < 0) return;
+  auto& node = nodes_[index];
+
+  // Clear any partial samples pushed by append() prior to initial hydration so
+  // the chronological replay below is never filtered by lastTimestamp.
+  sc->clear(mac);
+
+  // Collect newest pages covering at most SparklineCache::kPoints rows.
+  size_t pageIndices[4]{};
+  size_t selectedPages = 0;
+  size_t accumulated = node.pending;
+  for (size_t i = pageCount_; i > 0 && accumulated < SparklineCache::kPoints && selectedPages < 4; --i) {
+    const auto& page = pages_[i - 1];
+    if (memcmp(page.mac, mac, 6) != 0 || !page.count) continue;
+    pageIndices[selectedPages++] = i - 1;
+    accumulated += page.count;
+  }
+
+  // Feed selected pages in chronological order (oldest selected -> newest).
+  size_t skip = accumulated > SparklineCache::kPoints
+                    ? (accumulated - SparklineCache::kPoints)
+                    : 0;
+  NormalHistoryPoint point{};
+  for (size_t p = selectedPages; p > 0; --p) {
+    const auto& page = pages_[pageIndices[p - 1]];
+    const size_t startRow = skip < page.count ? skip : page.count;
+    skip = skip > page.count ? (skip - page.count) : 0;
+    if (startRow >= page.count) continue;
+
+    const uint8_t* cached = nullptr;
+#ifdef ESP_PLATFORM
+    cached = lookupPageCache(page);
+#endif
+    if (cached) {
+      for (size_t r = startRow; r < page.count; ++r) {
+        if (decode(cached + r * page.width, page.kind, point)) {
+          sc->pushSample(mac, point.timestamp, node.revision, point.telemetry);
+        }
+      }
+    } else if (mounted_) {
+      FilesystemGuard fs;
+      if (fs) {
+        char path[kHistoryPathCapacity];
+        pathFor(page.mac, page.generation, path);
+        FILE* file = fopen(path, "rb");
+        if (file) {
+          if (fseek(file, static_cast<long>(kHeaderBytes + startRow * page.width), SEEK_SET) == 0) {
+            PageRows rows(file, page.width, page.count - startRow);
+            while (const uint8_t* raw = rows.next()) {
+              if (decode(raw, page.kind, point)) {
+                sc->pushSample(mac, point.timestamp, node.revision, point.telemetry);
+              }
+            }
+          }
+          fclose(file);
+        }
+      }
+    }
+  }
+
+  // Include any buffered pending rows not yet flushed to a page.
+  if (node.buffer && node.pending > 0) {
+    const size_t startRow = skip < node.pending ? skip : 0;
+    for (size_t r = startRow; r < node.pending; ++r) {
+      if (decode(node.buffer + r * node.width, node.kind, point)) {
+        sc->pushSample(mac, point.timestamp, node.revision, point.telemetry);
+      }
+    }
+  }
+
+  sc->markHydrated(mac, node.revision);
+}
+
+size_t PagedHistory::encodeSparklines(uint8_t* out, size_t capacity,
+                                      const uint8_t (*filterMacs)[6],
+                                      size_t filterCount) {
+  if (!mutex_ || !out || capacity < sizeof(SparklineWireHeader)) return 0;
+  Guard lock(mutex_);
+  auto* sc = ensureSparklineCache();
+  if (!sc) return 0;
+  if (filterMacs && filterCount > 0) {
+    for (size_t i = 0; i < filterCount; ++i) {
+      if (!sc->isHydrated(filterMacs[i])) hydrateSparklineLocked(filterMacs[i]);
+    }
+  } else {
+    for (const auto& node : nodes_) {
+      if (node.enabled && !sc->isHydrated(node.mac)) {
+        hydrateSparklineLocked(node.mac);
+      }
+    }
+  }
+  return sc->encodeBinary(out, capacity, filterMacs, filterCount);
 }
 }  // namespace station

@@ -48,6 +48,7 @@ class WebPortal {
   void sendJsonStatus();
   void sendDiscoveryStatus();
   void sendJsonHistory();
+  void sendSparklines();
   void sendPagedHistory(const uint8_t mac[6]);
   void sendPagedHistoryBinary(const uint8_t mac[6]);
   char* ensureStatusChunkBuffer();
@@ -113,6 +114,7 @@ class WebPortal {
   char csrfToken_[33]{};
   SensorView* sensorViews_ = nullptr;
   char* statusChunkBuf_ = nullptr;
+  uint8_t* sparklineBuf_ = nullptr;
   DashboardLayout dashboardLayout_{};
   bool dashboardLayoutLoaded_ = false;
   bool otaUploadSeen_ = false;

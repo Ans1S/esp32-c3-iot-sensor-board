@@ -3,7 +3,7 @@
 The station uses the existing green light/dark design and a
 compact overview of sensor names and current readings. Click or tap anywhere
 on a sensor card for details, or anywhere on a measurement tile for that
-measurement's chart. **Arrange** saves order, visibility, spacing and column
+measurement's chart. Overview tiles render per-metric color-coded SVG background sparklines matching the detail and live charts, served from PSRAM (`SparklineCache`) via `GET /api/sparklines` (`WCS1`). **Arrange** saves order, visibility, spacing and column
 count on the station. Hidden sensors keep measuring and saving data.
 
 Battery tiles show estimated charge above the calibrated voltage. The browser

@@ -40,6 +40,7 @@ def main():
         "config_store": ["tests/config_store_test.cpp", "station/src/config_store.cpp",
                          "station/src/filesystem_guard.cpp", "shared/src/lil_protocol.cpp"],
         "web_input": ["tests/web_input_test.cpp"],
+        "sparkline_cache": ["tests/sparkline_cache_test.cpp"],
         "bme280": ["tests/bme280_test.cpp", "sensor/src/bme280_driver.cpp"],
         "extended_sensors": ["tests/extended_sensors_test.cpp", "sensor/src/extended_sensors.cpp",
                              "sensor/src/bme280_driver.cpp"],
