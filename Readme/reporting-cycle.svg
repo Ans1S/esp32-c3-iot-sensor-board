@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="282" viewBox="0 0 880 282" role="img" aria-labelledby="title desc">
+  <title id="title">Two sensors reporting every 15 minutes</title>
+  <desc id="desc">The BME280 sleeps between reports. The BME688 also wakes for local maintenance at minutes five and ten, without sending a radio report.</desc>
+  <rect width="880" height="282" rx="20" fill="#eff7f3"/>
+  <g font-family="Arial, sans-serif" font-size="28" fill="#17392e">
+    <g text-anchor="middle" fill="#435e55">
+      <text x="231" y="46">0 min</text>
+      <text x="423" y="46">5 min</text>
+      <text x="615" y="46">10 min</text>
+      <text x="807" y="46">15 min</text>
+    </g>
+    <path d="M231 60V196 M423 60V196 M615 60V196 M807 60V196" stroke="#b7cfc4" stroke-width="2" stroke-dasharray="4 6"/>
+    <g font-weight="bold" font-size="26">
+      <text x="32" y="105">BME280</text>
+      <text x="32" y="180">BME688</text>
+    </g>
+    <path d="M231 96H807 M231 171H807" stroke="#91afa1" stroke-width="6"/>
+    <g fill="#096744" stroke="#eff7f3" stroke-width="4">
+      <circle cx="231" cy="96" r="16"/><circle cx="807" cy="96" r="16"/>
+      <circle cx="231" cy="171" r="16"/><circle cx="807" cy="171" r="16"/>
+      <circle cx="43" cy="242" r="14"/>
+    </g>
+    <path d="M423 154l17 17-17 17-17-17z M615 154l17 17-17 17-17-17z M272 228l14 14-14 14-14-14z" fill="#b65c12" stroke="#eff7f3" stroke-width="3"/>
+    <path d="M570 242h44" stroke="#91afa1" stroke-width="6"/>
+    <text x="68" y="250">Report</text>
+    <text x="300" y="250">Maintenance</text>
+    <text x="633" y="250">Deep sleep</text>
+  </g>
+</svg>

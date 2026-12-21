@@ -66,9 +66,9 @@ class PublicationTests(unittest.TestCase):
         ignored = [".tools/ota/signing.key", "device-data/readings.json", "nvs.csv",
                    ".npmrc", "Readme/raw/dashboard.png", "Firmware/releases/flash-dump.bin",
                    "Firmware/releases/station-unreviewed.bin"]
-        public = ["Firmware/releases/station-4.4.17.bin", "Firmware/releases/station-4.4.18.bin",
-                  "Firmware/releases/sensor-v4-4.4.17.ota", "Firmware/ota_package.py",
-                  "Firmware/sensor/platformio.ini", "Readme/station-history-4.4.10.webp"]
+        public = ["Firmware/releases/station-4.4.19.bin", "Firmware/releases/station-4.4.18.bin",
+                  "Firmware/releases/sensor-v4-4.4.19.ota", "Firmware/ota_package.py",
+                  "Firmware/sensor/platformio.ini", "Readme/station-history-4.4.19.webp"]
         result = subprocess.run(
             ["git", "check-ignore", "--no-index", "-z", "--stdin"], cwd=guard.ROOT,
             input=("\0".join(ignored + public) + "\0").encode(),

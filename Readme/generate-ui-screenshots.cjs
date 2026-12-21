@@ -29,7 +29,7 @@ const common = {
   provisioned: true, seen: true, online: true, pcbVersion: 4,
   revision: 3, appliedRevision: 3, historyRevision: 1, operatingMode: 2,
   ageMs: 18000, rssi: -56, profileSlot: 255, uploadEnabled: false,
-  version: '4.4.10', build: 'demo-build-v4', live: false,
+  version: '4.4.19', build: 'demo-build-v4', live: false,
   normalHistory: true, temperatureField: 1, humidityField: 2,
   pressureField: 3, batteryField: 5
 };
@@ -54,7 +54,7 @@ const demoSensors = [
     signalRateKcps: 1464, ambientRateKcps: 176
   },
   {
-    ...common, mac: '02:00:00:00:10:04', name: 'Motion node', version: '4.4.5',
+    ...common, mac: '02:00:00:00:10:04', name: 'Motion node', version: '4.4.18',
     sensorType: 3, configuredSensorType: 3, capabilities: 144,
     sleepSeconds: 10, batteryMv: 3900, operatingMode: 4,
     ax: 0.12, ay: -0.24, az: 1.0, gx: 12, gy: -24, gz: 0,
@@ -87,16 +87,21 @@ function normalHistory(mac) {
   const span = sensor.sleepSeconds < 60 ? 3600000 : 2 * 86400000;
   const count = Math.floor(span / step) + 1;
   return Array.from({ length: count }, (_, index) => {
-    const wave = Math.sin(index / 9) * 0.55 + Math.cos(index / 23) * 0.2;
+    const age = count - 1 - index;
+    const wave = Math.sin(age / 9) * 0.55 + Math.sin(age / 23) * 0.2 + Math.sin(age / 2) * 0.06;
     return {
       t: fixedNow - (count - 1 - index) * step,
       ax: wave * 0.1, ay: wave * 0.2, az: 1 + wave * 0.02,
       gx: wave * 3, gy: wave * 2, gz: wave,
       temperature: (sensor.temperature || 22) + wave,
       humidity: (sensor.humidity || 48) - wave * 3.2,
-      pressure: (sensor.pressure || 1012) + Math.cos(index / 8) * 1.3,
-      iaq: 42 + Math.round(16 + wave * 26), gas: 126.4 + wave * 7,
-      battery: sensor.batteryMv / 1000, sensorType: sensor.sensorType,
+      pressure: (sensor.pressure || 1012) + Math.sin(age / 8) * 1.3,
+      iaq: 42 + Math.round(Math.abs(wave) * 38), gas: 126.4 + wave * 7,
+      battery: (sensor.batteryMv + Math.floor(age / 25)) / 1000,
+      distanceMm: 623 + Math.round(12 * Math.sin(age / 3)),
+      signalRate: 1464 + Math.round(50 * wave), ambientRate: 176 + Math.round(9 * Math.sin(age / 4)),
+      spectralClear: 7300 + Math.round(wave * 850), spectralNir: 650 + Math.round(70 * Math.sin(age / 5)),
+      sensorType: sensor.sensorType,
       pcbVersion: sensor.pcbVersion
     };
   });
@@ -156,6 +161,13 @@ function demoResponse(url) {
       if (s.capabilities & 8) series.push([4, quantize(pts.map(p => p.iaq))]);
       if (s.capabilities & 64) series.push([5, quantize(pts.map(p => p.gas))]);
       if (s.capabilities & 16) series.push([6, quantize(pts.map((_, i) => s.batteryMv - i * 2))]);
+      if (s.sensorType === 9) {
+        series.push([9, quantize(pts.map(p => p.distanceMm))],
+          [10, quantize(pts.map(p => p.signalRate))], [13, quantize(pts.map(p => p.ambientRate))]);
+      }
+      if (s.sensorType === 10) {
+        series.push([11, quantize(pts.map(p => p.spectralClear))], [12, quantize(pts.map(p => p.spectralNir))]);
+      }
       const sh = Buffer.alloc(12);
       s.mac.split(':').forEach((hex, idx) => sh.writeUInt8(parseInt(hex, 16), idx));
       sh.writeUInt8(series.length, 6);
@@ -186,12 +198,12 @@ function demoResponse(url) {
     const points = recordingPoints.slice(offset, offset + 128);
     body = { ...recording, nextOffset: offset + points.length, points };
   } else if (url.pathname === '/api/ota') body = {
-    available: true, mac: demoSensors[3].mac, targetVersion: '4.4.10', targetRelease: 40410,
+    available: true, mac: demoSensors[3].mac, targetVersion: '4.4.19', targetRelease: 40419,
     state: 'Waiting for next contact', bytes: 0,
-    total: fs.statSync(path.join(repoRoot, 'Firmware/releases/sensor-v4-4.4.10.ota')).size,
+    total: fs.statSync(path.join(repoRoot, 'Firmware/releases/sensor-v4-4.4.19.ota')).size,
     reason: 'The signed package is stored on the station. The sensor will request it at its next scheduled contact.',
     nodes: demoSensors.map(sensor => ({ mac: sensor.mac, pcb: sensor.pcbVersion,
-      version: sensor.version, release: sensor.version === '4.4.5' ? 40405 : 40410, build: sensor.build }))
+      version: sensor.version, release: sensor.version === '4.4.18' ? 40418 : 40419, build: sensor.build }))
   };
   else if (url.pathname === '/favicon.ico') return { contentType: 'image/x-icon', body: '' };
   else throw new Error('Missing public fixture for ' + url.pathname);
@@ -219,7 +231,7 @@ async function saveWebp(page, name, options = {}) {
     await page.setViewportSize({ width: viewport.width, height });
   }
   const png = await page.screenshot({ animations: 'disabled', ...options });
-  const output = path.join(__dirname, name + '-4.4.10.webp');
+  const output = path.join(__dirname, name + '-4.4.19.webp');
   await sharp(png).webp({ quality: 88, effort: 6 }).toFile(output);
   if (options.fullPage) await page.setViewportSize(viewport);
   console.log('Created ' + path.relative(repoRoot, output));
@@ -234,6 +246,17 @@ async function generateScreenshots() {
       locale: 'en-US', timezoneId: 'UTC'
     });
     const page = await context.newPage();
+    async function mobile(name, theme) {
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 412, height: 774 });
+      await page.evaluate(theme => {
+        document.documentElement.dataset.theme = theme;
+        window.scrollTo(0, 0);
+      }, theme);
+      await saveWebp(page, 'station-mobile-' + name);
+      await page.setViewportSize(viewport);
+      await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    }
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(now => {
       const NativeDate = Date;
@@ -253,14 +276,16 @@ async function generateScreenshots() {
     await page.goto(origin + '/dashboard');
     await page.locator('.sensorSummary').first().waitFor();
     assert.equal(await page.locator('.sensorSummary').count(), 3);
+    await page.waitForFunction(() => Object.keys(sparkData).length > 0);
     const grid = await page.locator('#sensorGrid').boundingBox();
     await saveWebp(page, 'station-overview', {
       clip: { x: 0, y: 0, width: 1280, height: Math.ceil(grid.y + grid.height + 48) }
     });
 
+    await mobile('overview', 'dark');
     await page.locator('.sensorSummary').nth(1).locator('.meta').click();
     await page.evaluate(() => loadFirmwareVersions());
-    await page.locator('[data-firmware]').first().filter({ hasText: 'Software 4.4.10' }).waitFor();
+    await page.locator('[data-firmware]').first().filter({ hasText: 'Software 4.4.19' }).waitFor({ state: 'attached' });
     await page.locator('.historySvg').waitFor();
     await page.waitForFunction(mac => (stationHistory[mac] || []).length > 0
       && historyRevisions[mac] != null, demoSensors[1].mac);
@@ -268,27 +293,32 @@ async function generateScreenshots() {
     await page.evaluate(() => window.scrollTo(0, 0));
     await saveWebp(page, 'station-history', { fullPage: true });
 
+    await mobile('history', 'light');
     await page.goto(origin + '/dashboard');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.locator('#settings.view.on').waitFor();
-    await saveWebp(page, 'station-settings', { clip: { x: 0, y: 0, width: 1280, height: 1000 } });
+    await saveWebp(page, 'station-settings', { clip: { x: 0, y: 0, width: 1280, height: 640 } });
+    await mobile('settings', 'dark');
 
     await page.goto(origin + '/dashboard');
     await page.locator('.sensorSummary').first().waitFor();
     await page.evaluate(mac => openSensorDetail(mac), demoSensors[3].mac);
     await page.evaluate(() => loadFirmwareVersions());
-    await page.locator('[data-firmware]').first().filter({ hasText: 'Software 4.4.5' }).waitFor();
+    await page.locator('[data-firmware]').first().filter({ hasText: 'Software 4.4.18' }).waitFor({ state: 'attached' });
     await page.getByLabel('Recording selection').selectOption(recording.session);
     await page.waitForFunction(() => document.querySelector('.recordingCharts svg.liveSvg')
       && !recordingViews['02:00:00:00:10:04'].busy);
     await page.locator('.currentReadings > summary').click();
     await page.getByLabel('Recording view', { exact: true }).selectOption('minute');
     await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; window.scrollTo(0, 0); });
-    await saveWebp(page, 'station-recording', { fullPage: true });
+    const charts = await page.locator('.recordingCharts').first().boundingBox();
+    await saveWebp(page, 'station-recording', { fullPage: true, clip: {
+      x: charts.x - 16, y: charts.y - 12, width: charts.width + 32, height: charts.height + 24
+    } });
 
     await page.goto(origin + '/updates?mac=' + encodeURIComponent(demoSensors[3].mac));
     await page.locator('#stateBadge').filter({ hasText: 'Waiting for next contact' }).waitFor();
-    await page.locator('#file').setInputFiles(path.join(repoRoot, 'Firmware/releases/sensor-v4-4.4.10.ota'));
+    await page.locator('#file').setInputFiles(path.join(repoRoot, 'Firmware/releases/sensor-v4-4.4.19.ota'));
     await page.waitForFunction(() => document.getElementById('compatibilityValue').textContent === 'Compatible');
     await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; window.scrollTo(0, 0); });
     await saveWebp(page, 'station-ota', { fullPage: true });
